@@ -20,14 +20,39 @@ def db_session():
 
 
 def test_offer_service_active_verification(db_session: Session):
-    """Verifies that active offers are retrieved for PRJ_029, and never fabricated for others."""
-    # Positive case: PRJ_029 Godrej Aristocrat
-    offers = OfferService.get_active_offers_for_project(db_session, "PRJ_029")
-    assert len(offers) >= 1
-    first_offer = offers[0]
-    assert first_offer["project_id"] == "PRJ_029"
-    assert "Godrej Aristocrat" in first_offer["property_name"]
-    assert first_offer["is_active"] is True
+    """Verifies that inactive/unverified offers are filtered out, and active offers are returned."""
+    # Inactive/Unverified case: PRJ_029 Godrej Aristocrat was marked inactive due to lack of official evidence
+    inactive_offers = OfferService.get_active_offers_for_project(db_session, "PRJ_029")
+    assert len(inactive_offers) == 0
+
+    # Test fixture case: create an active verified offer temporarily
+    test_offer = PropertyOffer(
+        project_id="PRJ_TEST_VERIFIED",
+        property_name="Verified Test Project",
+        offer_title="Official Verified Developer Benefit",
+        discount_type="percentage",
+        discount_value=1.5,
+        price_applicability="Base Selling Price (BSP)",
+        complimentary_benefit="Complimentary Parking",
+        valid_from=date(2026, 1, 1),
+        valid_until=date(2026, 12, 31),
+        eligibility_conditions="Confirmed by official developer circular DC/2026/01.",
+        official_source="Developer Circular DC/2026/01",
+        last_verified_at=datetime.now(timezone.utc),
+        verified_by_user="admin@brainmagic.com",
+        is_active=True,
+    )
+    db_session.add(test_offer)
+    db_session.commit()
+
+    try:
+        offers = OfferService.get_active_offers_for_project(db_session, "PRJ_TEST_VERIFIED")
+        assert len(offers) == 1
+        assert offers[0]["project_id"] == "PRJ_TEST_VERIFIED"
+        assert offers[0]["is_active"] is True
+    finally:
+        db_session.delete(test_offer)
+        db_session.commit()
 
     # Negative case: non-existent project returns strictly empty list (no fabricated offers)
     no_offers = OfferService.get_active_offers_for_project(db_session, "PRJ_99999_NON_EXISTENT")
@@ -36,20 +61,41 @@ def test_offer_service_active_verification(db_session: Session):
 
 def test_tool_get_property_offers_dispatch(db_session: Session):
     """Verifies tool_get_property_offers returns structured responses and exact anti-hallucination guidance."""
-    # 1. Existing verified offer
+    # 1. Project without active offer (e.g. PRJ_029 or PRJ_001) returns strictly safe negative response
     input_args = GetPropertyOffersToolInput(project_identifier="PRJ_029")
     resp = tool_get_property_offers(db_session, input_args)
     assert resp.success is True
-    assert resp.data["has_offers"] is True
-    assert "confirmed developer offer" in resp.data["voice_grounding"].lower()
-    assert "terms and conditions apply" in resp.data["voice_grounding"].lower()
+    assert resp.data["has_offers"] is False
+    assert resp.data["voice_grounding"] == "I don't have a confirmed offer for this property right now."
+    assert "never fabricate" in resp.anti_hallucination_guidance.lower()
 
-    # 2. Project without active offer
-    input_no_offer = GetPropertyOffersToolInput(project_identifier="PRJ_001")
-    resp_no_offer = tool_get_property_offers(db_session, input_no_offer)
-    assert resp_no_offer.success is True
-    assert resp_no_offer.data["has_offers"] is False
-    assert resp_no_offer.data["voice_grounding"] == "I don't have a confirmed offer for this property right now."
+    # 2. Verified active project returns confirmed offer details
+    test_offer = PropertyOffer(
+        project_id="PRJ_TEMP_ACTIVE",
+        property_name="Verified Active Project",
+        offer_title="Official Privilege",
+        discount_type="percentage",
+        discount_value=2.0,
+        price_applicability="Base Selling Price (BSP)",
+        valid_from=date(2026, 1, 1),
+        valid_until=date(2026, 12, 31),
+        eligibility_conditions="Official terms apply.",
+        official_source="Official Developer Bulletin",
+        last_verified_at=datetime.now(timezone.utc),
+        is_active=True,
+    )
+    db_session.add(test_offer)
+    db_session.commit()
+
+    try:
+        input_active = GetPropertyOffersToolInput(project_identifier="PRJ_TEMP_ACTIVE")
+        resp_active = tool_get_property_offers(db_session, input_active)
+        assert resp_active.success is True
+        assert resp_active.data["has_offers"] is True
+        assert "confirmed developer offer" in resp_active.data["voice_grounding"].lower()
+    finally:
+        db_session.delete(test_offer)
+        db_session.commit()
 
 
 def test_agent_dispatcher_registers_get_property_offers(db_session: Session):
@@ -60,7 +106,9 @@ def test_agent_dispatcher_registers_get_property_offers(db_session: Session):
         raw_arguments={"project_identifier": "PRJ_029"}
     )
     assert result.success is True
-    assert result.data["has_offers"] is True
+    # Since PRJ_029 is unverified/inactive, has_offers is False
+    assert result.data["has_offers"] is False
+    assert result.data["voice_grounding"] == "I don't have a confirmed offer for this property right now."
 
 
 @pytest.mark.asyncio
