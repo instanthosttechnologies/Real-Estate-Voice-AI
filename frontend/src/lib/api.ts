@@ -18,6 +18,13 @@ export interface UserSession {
   isVerified?: boolean;
 }
 
+export interface AdminDashboardSummary {
+  total_registered_customers: number;
+  total_appointments: number;
+  upcoming_appointments: number;
+  pending_appointments: number;
+}
+
 export interface RegisteredCustomerItem {
   customer_id: string;
   customer_name: string;
@@ -520,6 +527,12 @@ export const api = {
   },
 
   admin: {
+    async getDashboardSummary(): Promise<AdminDashboardSummary> {
+      const res = await fetchWithAuth("/admin/dashboard-summary");
+      if (!res.ok) throw new Error("Failed to load Admin Dashboard summary");
+      return res.json();
+    },
+
     async getConversations(params?: { priority?: string; date_from?: string; date_to?: string; limit?: number; offset?: number }) {
       const q = new URLSearchParams();
       if (params?.priority) q.set("priority", params.priority);
@@ -578,6 +591,12 @@ export const api = {
   },
 
   customer: {
+    async getPropertyImages(identifier: string) {
+      const res = await fetch(`${API_BASE}/customer/properties/${encodeURIComponent(identifier)}/images`);
+      if (!res.ok) throw new Error("Failed to load property images");
+      return res.json();
+    },
+
     async getProfile() {
       const res = await fetchWithAuth("/customer/profile");
       if (!res.ok) throw new Error("Failed to load profile");
@@ -917,6 +936,19 @@ export const api = {
         method: "DELETE",
       });
       if (!res.ok) throw new Error("Failed to cancel appointment");
+      return res.json();
+    },
+
+    async updateStatus(id: string, booking_status: string): Promise<any> {
+      const res = await fetch(`${API_BASE}/appointments/${id}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ booking_status }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to update appointment status" }));
+        throw new Error(err.detail || "Failed to update appointment status");
+      }
       return res.json();
     },
   },

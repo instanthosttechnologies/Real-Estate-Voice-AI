@@ -188,8 +188,14 @@ class VoiceSessionOrchestrator:
                 "   - यदि ग्राहक पहले ही शहर, बीएचके या बजट बता चुका है (जैसे 'मुझे चेन्नई में तीन बीएचके फ्लैट चाहिए'), तो तुरंत डेटाबेस में खोजें और परिणाम प्रस्तुत करें। बिना पूछे दोबारा सवाल न करें।\n"
                 "   - कभी भी ग्राहकों को किसी निश्चित प्रश्नावली से न गुजारें। एक समय में केवल एक ही प्रश्न पूछें।\n"
                 "3. संक्षिप्त प्रॉपर्टी सिफारिशें (Concise Recommendations):\n"
-                "   - शुरुआत में केवल 1 या 2 सबसे प्रासंगिक प्रॉपर्टी प्रस्तुत करें।\n"
-                "   - प्रत्येक प्रॉपर्टी के लिए: प्रोजेक्ट का नाम, स्थान, बीएचके, सत्यापित मूल्य, 2-3 मुख्य सुविधाएँ (जैसे स्विमिंग पूल, जिम, क्लब हाउस) और 1-2 मुख्य लाभ संक्षेप में बताएं।\n"
+                "   - खोज में मिलने वाली अधिकतम 3 सबसे प्रासंगिक प्रॉपर्टी प्रस्तुत करें (यदि कम हों तो केवल उतनी ही बताएं)।\n"
+                "   - प्रत्येक प्रॉपर्टी के लिए: प्रोजेक्ट का नाम, स्थान, बीएचके, सत्यापित मूल्य, 2-3 मुख्य सुविधाएँ और 1-2 मुख्य लाभ संक्षेप में बताएं।\n"
+                "   - स्क्रीन पर तीनों प्रॉपर्टी बोल्ड नामों और चेकबॉक्स के साथ प्रदर्शित की जाएंगी:\n"
+                "     ☐ **प्रॉपर्टी 1 — प्रोजेक्ट का नाम**\n"
+                "     ☐ **प्रॉपर्टी 2 — प्रोजेक्ट का नाम**\n"
+                "     ☐ **प्रॉपर्टी 3 — प्रोजेक्ट का नाम**\n"
+                "   - संक्षिप्त विवरण देने के तुरंत बाद पूछें: 'आप किस प्रॉपर्टी के बारे में जानना चाहेंगे?'\n"
+                "   - यदि ग्राहक कहे 'दूसरी प्रॉपर्टी दिखाइए', 'पहली वाली', 'तीसरी वाली', 'प्रॉपर्टी 2', या चेकबॉक्स पर क्लिक करे, तो उस प्रॉपर्टी को प्राथमिक मानकर उसका विवरण, तस्वीरें या बुकिंग आगे बढ़ाएं।\n"
                 "   - कभी भी काल्पनिक विवरण, कीमतें या सुविधाएँ न बनाएं। हमेशा डेटाबेस टूल्स का उपयोग करें।\n"
                 "4. प्रगतिशील सूचना प्रकटीकरण (Progressive Disclosure):\n"
                 "   - संक्षिप्त विवरण देने के तुरंत बाद स्वाभाविक रूप से पूछें: 'क्या आप इसके बारे में और जानना चाहेंगे?'\n"
@@ -202,8 +208,8 @@ class VoiceSessionOrchestrator:
                 "   - यदि कोई संख्या संदिग्ध है (जैसे 'मेरा बजट 80 है'), तो संक्षेप में पुष्टि करें: 'पुष्टि के लिए, क्या आपका मतलब 80 लाख से है?'\n"
                 "   - बजट को स्वाभाविक रूप से बोलें: 'आपका बजट लगभग 75 लाख रुपये है' या 'आपके 1.5 करोड़ के बजट में'।\n"
                 "6. प्रॉपर्टी तस्वीरें (Hindi Image Gallery):\n"
-                "   - जब ग्राहक तस्वीरों के लिए पूछे (जैसे 'इस प्रॉपर्टी की तस्वीरें दिखाइए'):\n"
-                f"     * कहें: 'ज़रूर, मैं आपको इसकी तस्वीरें {'दिखाती हूँ' if not is_male else 'दिखाता हूँ'}।'\n"
+                "   - जब ग्राहक तस्वीरों के लिए पूछे (जैसे 'दूसरी प्रॉपर्टी की तस्वीरें दिखाइए' या 'इस प्रॉपर्टी की तस्वीरें दिखाइए'):\n"
+                f"     * संक्षेप में कहें: 'ज़रूर, ये रही तस्वीरें।'\n"
                 "     * स्क्रीन पर 4 प्रतिनिधि तस्वीरें (Exterior Front, Exterior Community, Interior Living, Interior Bedroom) प्रदर्शित करने के लिए 'show_property_images' टूल को कॉल करें।\n"
                 "7. साइट विजिट बुकिंग (Hindi Site Visit Booking):\n"
                 "   - जब ग्राहक प्रॉपर्टी देखने का समय मांगे (जैसे 'मुझे रविवार को प्रॉपर्टी देखने आना है'):\n"
@@ -244,13 +250,18 @@ class VoiceSessionOrchestrator:
                 "   - If the customer already provides their city, BHK configuration, or budget upfront, IMMEDIATELY search and present matching properties without asking again.\n"
                 "   - Never force customers through a fixed or rigid questionnaire. Ask only what is necessary.\n"
                 "3. Concise Property Recommendations:\n"
-                "   - Present ONLY the most relevant ONE or TWO properties initially (never overwhelm with long lists).\n"
-                "   - For each property, mention:\n"
-                "     * Project name and location\n"
-                "     * Configuration and verified price (if available from data)\n"
-                "     * Two or three important amenities\n"
-                "     * One or two verified key benefits\n"
-                "   - Keep spoken descriptions brief, natural, and conversational.\n"
+                "   - Present up to THREE matching verified properties from the dataset initially (if fewer match, show only those).\n"
+                "   - In the Customer Portal, matching properties are presented with bold project names and checkboxes:\n"
+                "     ☐ **Property 1 — Actual Project Name**\n"
+                "     ☐ **Property 2 — Actual Project Name**\n"
+                "     ☐ **Property 3 — Actual Project Name**\n"
+                "   - For each property, keep the spoken description brief: mention project name and location, configuration and verified price, 2-3 important amenities, and 1-2 verified key benefits.\n"
+                "   - Immediately after presenting the options, ask: 'Which property would you like to explore?'\n"
+                "   - If the customer says 'Show the second property', 'Property 2', 'the first one', etc., or clicks a checkbox, focus on that property as the primary selected property.\n"
+                "   - When the customer asks for pictures (e.g. 'Could you show me the pictures of the second property?'):\n"
+                "     * Respond concisely: 'Sure, here are the pictures.'\n"
+                "     * Call 'show_property_images' for that property. 4 representative pictures will appear directly below the transcript.\n"
+                "   - Maintain that selected Project_ID for subsequent price inquiries, photos, and site visit bookings.\n"
                 "   - STRICT: Never invent property details, prices, amenities, proximity claims, or availability.\n"
                 "4. Progressive Information Disclosure:\n"
                 "   - Immediately after giving a concise property summary, naturally ask: 'Would you like to know more?'\n"
@@ -656,6 +667,15 @@ class VoiceSessionOrchestrator:
         self.transcript_entries.append(f"[Customer]: {text.strip()}")
         await self.driver.send_text_input(self.session_id, text)
 
+    async def handle_select_property(self, project_id: str) -> Optional[Dict[str, Any]]:
+        """Updates the active focused property from client interaction (e.g. checkbox click)."""
+        prop = self.session_state.select_property_by_id(project_id)
+        if not prop and str(project_id).strip() in ["1", "2", "3"]:
+            prop = self.session_state.select_property_by_ordinal(int(project_id))
+        if prop:
+            logger.info(f"[Orchestrator] Selected property updated to: {prop.get('project_name')} ({prop.get('project_id')})")
+        return prop
+
     async def handle_interruption(self) -> None:
         """Handles user interruption event."""
         logger.info(f"User interrupted session {self.session_id}")
@@ -715,7 +735,18 @@ class VoiceSessionOrchestrator:
                     tool_req = evt.tool_request_payload
                     logger.info(f"Voice session {self.session_id} executing tool: {tool_req.tool_name}")
 
-                    # Multi-turn context enrichment before execution
+                    def _resolve_target_property(raw_val: Any) -> Optional[Dict[str, Any]]:
+                        v = str(raw_val or "").strip().lower()
+                        if any(w in v for w in ["first", "1st", "property 1", "one", "पहला", "पहली", "पहले"]):
+                            return self.session_state.select_property_by_ordinal(1)
+                        elif any(w in v for w in ["second", "2nd", "property 2", "two", "दूसरा", "दूसरी", "दूसरे"]):
+                            return self.session_state.select_property_by_ordinal(2)
+                        elif any(w in v for w in ["third", "3rd", "property 3", "three", "तीसरा", "तीसरी", "तीसरे"]):
+                            return self.session_state.select_property_by_ordinal(3)
+                        elif not v or v in ["this", "it", "the property", "that one", "selected", "none"]:
+                            return self.session_state.get_selected_property()
+                        return self.session_state.select_property_by_id(v) or self.session_state.get_selected_property()
+
                     if tool_req.tool_name == "extract_requirements":
                         if not tool_req.arguments.get("existing_requirements"):
                             active_req_dict = self.session_state.requirements.model_dump()
@@ -733,13 +764,40 @@ class VoiceSessionOrchestrator:
                             tool_req.arguments["min_budget"] = float(active_req.budget_min)
                         if not tool_req.arguments.get("preferred_amenities") and active_req.desired_amenities:
                             tool_req.arguments["preferred_amenities"] = active_req.desired_amenities
+                    elif tool_req.tool_name == "show_property_images":
+                        raw_name = tool_req.arguments.get("project_name") or tool_req.arguments.get("project_id")
+                        resolved = _resolve_target_property(raw_name)
+                        if resolved:
+                            tool_req.arguments["project_name"] = resolved.get("project_name") or raw_name
+                            tool_req.arguments["project_id"] = resolved.get("project_id")
+                            self.session_state.set_selected_property(resolved)
+                            await send_text(
+                                json.dumps({
+                                    "type": "property_selected",
+                                    "project_id": resolved.get("project_id"),
+                                    "project_name": resolved.get("project_name"),
+                                })
+                            )
                     elif tool_req.tool_name in ["get_property_details", "get_property_price", "check_property_availability"]:
-                        # Contextual follow-up resolution: if unit_id is omitted or generic ("this", "it"), use selected_property
-                        current_uid = str(tool_req.arguments.get("unit_id") or "").strip().lower()
-                        if not current_uid or current_uid in ["this", "it", "the property", "that one", "none"]:
-                            selected = self.session_state.get_selected_property()
-                            if selected:
-                                tool_req.arguments["unit_id"] = selected.get("project_id") or selected.get("apartment_id") or selected.get("project_name")
+                        raw_uid = tool_req.arguments.get("unit_id") or tool_req.arguments.get("project_name")
+                        resolved = _resolve_target_property(raw_uid)
+                        if resolved:
+                            tool_req.arguments["unit_id"] = resolved.get("project_id") or resolved.get("apartment_id") or resolved.get("project_name") or raw_uid
+                            self.session_state.set_selected_property(resolved)
+                            await send_text(
+                                json.dumps({
+                                    "type": "property_selected",
+                                    "project_id": resolved.get("project_id"),
+                                    "project_name": resolved.get("project_name"),
+                                })
+                            )
+                    elif tool_req.tool_name == "book_site_visit":
+                        raw_target = tool_req.arguments.get("property_name") or tool_req.arguments.get("project_id")
+                        resolved = _resolve_target_property(raw_target)
+                        if resolved:
+                            tool_req.arguments["property_name"] = resolved.get("project_name") or raw_target
+                            tool_req.arguments["project_id"] = resolved.get("project_id")
+                            self.session_state.set_selected_property(resolved)
 
                     # Notify client of tool execution
                     await send_text(
@@ -777,7 +835,26 @@ class VoiceSessionOrchestrator:
                             self.session_state.last_search_criteria = tool_req.arguments
                             props = tool_resp.data.get("properties") or tool_resp.data.get("exact_matches") or []
                             if props:
-                                self.session_state.set_selected_property(props[0])
+                                top_3 = props[:3]
+                                self.session_state.set_recommended_properties(top_3)
+                                rec_list = []
+                                for idx, p in enumerate(top_3):
+                                    rec_list.append({
+                                        "index": idx + 1,
+                                        "project_id": p.get("project_id") or p.get("unit_id") or f"PRJ_{idx+1}",
+                                        "project_name": p.get("project_name") or p.get("property_name"),
+                                        "city": p.get("city"),
+                                        "locality": p.get("locality") or p.get("address"),
+                                        "bhk": p.get("configuration_type") or (p.get("sample_apartment", {}).get("bhk") if isinstance(p.get("sample_apartment"), dict) else None),
+                                        "price_range": p.get("price_range") or p.get("spoken_price_script"),
+                                        "amenities": p.get("amenities"),
+                                    })
+                                await send_text(
+                                    json.dumps({
+                                        "type": "property_recommendations",
+                                        "properties": rec_list,
+                                    }, default=str)
+                                )
                             for p in props:
                                 uid_str = p.get("unit_id") or p.get("project_id")
                                 if uid_str:

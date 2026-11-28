@@ -10,7 +10,7 @@ import { PropertyImageGallery, PropertyGalleryData } from "@/components/Property
 import { VoiceClient, VoiceState } from "@/lib/voice-client";
 import { RobotState, mapBackendEventToRobotState, ROBOT_STATE_CONFIGS } from "@/lib/robot-state-machine";
 import { useAuth } from "@/lib/auth-context";
-import { clearStoredSession, getValidAccessToken } from "@/lib/api";
+import { clearStoredSession, getValidAccessToken, api } from "@/lib/api";
 import {
   Mic,
   MicOff,
@@ -28,6 +28,11 @@ import {
   MessageSquare,
   Trash2,
   RefreshCw,
+  Languages,
+  CheckSquare,
+  Square,
+  MapPin,
+  Building2,
 } from "lucide-react";
 
 export interface LiveTranscriptMessage {
@@ -58,6 +63,12 @@ export default function CustomerPortal() {
   const [activeGallery, setActiveGallery] = useState<PropertyGalleryData | null>(null);
   const [micPermissionGranted, setMicPermissionGranted] = useState<boolean | null>(null);
 
+  // Recommended properties with checkboxes & primary selection
+  const [recommendedProperties, setRecommendedProperties] = useState<any[]>([]);
+  const [selectedPropertyIds, setSelectedPropertyIds] = useState<Set<string>>(new Set());
+  const [primarySelectedProperty, setPrimarySelectedProperty] = useState<any | null>(null);
+  const [language, setLanguage] = useState<"en-US" | "hi-IN">("en-US");
+
   // Live conversation transcripts
   const [transcripts, setTranscripts] = useState<LiveTranscriptMessage[]>([]);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
@@ -66,6 +77,52 @@ export default function CustomerPortal() {
   const voiceClientRef = useRef<VoiceClient | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const initWatchdogRef = useRef<NodeJS.Timeout | null>(null);
+
+  const handleLanguageChange = (newLang: "en-US" | "hi-IN") => {
+    setLanguage(newLang);
+    if (voiceClientRef.current) {
+      voiceClientRef.current.setLanguage(newLang, newLang === "hi-IN" ? "kiara" : "matthew");
+    }
+  };
+
+  const handleTogglePropertySelection = async (property: any) => {
+    const pid = property.project_id || property.unit_id;
+    if (!pid) return;
+
+    const isCurrentlyChecked = selectedPropertyIds.has(pid);
+    const nextSet = new Set(selectedPropertyIds);
+
+    if (isCurrentlyChecked) {
+      nextSet.delete(pid);
+      setSelectedPropertyIds(nextSet);
+      if (primarySelectedProperty?.project_id === pid) {
+        const nextPrimary = recommendedProperties.find((p) => nextSet.has(p.project_id || p.unit_id));
+        setPrimarySelectedProperty(nextPrimary || null);
+        if (nextPrimary) {
+          const nextPid = nextPrimary.project_id || nextPrimary.unit_id;
+          voiceClientRef.current?.selectProperty(nextPid);
+          try {
+            const imgData = await api.customer.getPropertyImages(nextPid);
+            if (imgData && imgData.images && imgData.images.length > 0) {
+              setActiveGallery(imgData);
+            }
+          } catch (e) {}
+        }
+      }
+    } else {
+      nextSet.add(pid);
+      setSelectedPropertyIds(nextSet);
+      setPrimarySelectedProperty(property);
+      voiceClientRef.current?.selectProperty(pid);
+      // Load corresponding pictures for newly selected primary property
+      try {
+        const imgData = await api.customer.getPropertyImages(pid);
+        if (imgData && imgData.images && imgData.images.length > 0) {
+          setActiveGallery(imgData);
+        }
+      } catch (e) {}
+    }
+  };
 
   useEffect(() => {
     if (session?.fullName) {
@@ -165,6 +222,8 @@ export default function CustomerPortal() {
     const client = new VoiceClient({
       sessionId,
       accessToken: validToken,
+      language,
+      voiceId: language === "hi-IN" ? "kiara" : "matthew",
       onSessionStarted: (serverCustomerName) => {
         if (initWatchdogRef.current) {
           clearTimeout(initWatchdogRef.current);
@@ -178,6 +237,26 @@ export default function CustomerPortal() {
         setTimeout(() => {
           setRobotState((curr) => (curr === "GREETING" ? "LISTENING" : curr));
         }, 2000);
+      },
+      onPropertyRecommendations: (props) => {
+        if (props && props.length > 0) {
+          setRecommendedProperties(props);
+          setSelectedPropertyIds(new Set([props[0].project_id]));
+          setPrimarySelectedProperty(props[0]);
+        }
+      },
+      onPropertySelected: (projectId, projectName) => {
+        setSelectedPropertyIds((prev) => {
+          const next = new Set(prev);
+          next.add(projectId);
+          return next;
+        });
+        const match = recommendedProperties.find((p) => p.project_id === projectId || p.unit_id === projectId);
+        if (match) {
+          setPrimarySelectedProperty(match);
+        } else if (projectName) {
+          setPrimarySelectedProperty({ project_id: projectId, project_name: projectName });
+        }
       },
       onStateChange: (state) => {
         setVoiceState(state);
@@ -223,6 +302,24 @@ export default function CustomerPortal() {
         setRobotState("THINKING");
       },
       onToolComplete: (toolName, success, data) => {
+        if (toolName === "search_properties" && data) {
+          const props = data.properties || data.exact_matches || [];
+          if (props.length > 0) {
+            const top3 = props.slice(0, 3).map((p: any, idx: number) => ({
+              index: idx + 1,
+              project_id: p.project_id || p.unit_id || `PRJ_${idx + 1}`,
+              project_name: p.project_name || p.property_name,
+              city: p.city,
+              locality: p.locality || p.address,
+              bhk: p.configuration_type || (p.sample_apartment?.bhk ? `${p.sample_apartment.bhk} BHK` : null),
+              price_range: p.price_range || p.spoken_price_script,
+              amenities: p.amenities,
+            }));
+            setRecommendedProperties(top3);
+            setSelectedPropertyIds(new Set([top3[0].project_id]));
+            setPrimarySelectedProperty(top3[0]);
+          }
+        }
         if ((toolName === "show_property_images" || toolName === "get_property_details") && data) {
           if (data.images && data.images.length > 0) {
             setActiveGallery(data);
@@ -465,8 +562,36 @@ export default function CustomerPortal() {
               </p>
             </div>
 
-            {/* Display Mode Controls (Available before start; locked during active conversation to avoid disruption) */}
-            <div className="flex items-center space-x-3">
+            {/* Display Mode & Language Controls */}
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Language Selector */}
+              <div className="inline-flex rounded-full border border-sky-100 bg-sky-50/60 p-0.5 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => handleLanguageChange("en-US")}
+                  className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
+                    language === "en-US"
+                      ? "bg-white text-sky-900 shadow-xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Languages className="w-3.5 h-3.5 text-sky-600" />
+                  <span>English</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLanguageChange("hi-IN")}
+                  className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
+                    language === "hi-IN"
+                      ? "bg-white text-sky-900 shadow-xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Languages className="w-3.5 h-3.5 text-sky-600" />
+                  <span>हिंदी</span>
+                </button>
+              </div>
+
               <div className="inline-flex rounded-full border border-sky-100 bg-sky-50/60 p-0.5 text-xs font-semibold">
                 <button
                   type="button"
@@ -571,10 +696,10 @@ export default function CustomerPortal() {
             {conversationStarted && avatarMode === "robot" && (
               <div
                 key="panel-live-conversation"
-                className="lg:col-span-7 order-2 lg:order-1 flex flex-col h-[540px] pr-0 lg:pr-8 border-t lg:border-t-0 lg:border-r border-sky-100 pt-6 lg:pt-0 animate-in fade-in slide-in-from-left-4 relative"
+                className="lg:col-span-7 order-2 lg:order-1 flex flex-col pr-0 lg:pr-8 border-t lg:border-t-0 lg:border-r border-sky-100 pt-6 lg:pt-0 animate-in fade-in slide-in-from-left-4 relative"
               >
                 {/* Header */}
-                <div className="flex items-center justify-between pb-4 border-b border-sky-50">
+                <div className="flex items-center justify-between pb-3 border-b border-sky-50">
                   <div className="flex items-center space-x-2.5">
                     <div className="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center">
                       <MessageSquare className="w-4 h-4" />
@@ -606,131 +731,220 @@ export default function CustomerPortal() {
                 </div>
 
                 {/* Single Continuous Conversation Stream */}
-                <div
-                  ref={transcriptScrollRef}
-                  onScroll={(e) => {
-                    const target = e.currentTarget;
-                    const isAtBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 40;
-                    setUserScrolledUp(!isAtBottom);
-                  }}
-                  className="flex-1 overflow-y-auto py-3 pr-2 divide-y divide-sky-100/60 scroll-smooth"
-                >
-                  {transcripts.length === 0 ? (
-                    <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-500">
-                      <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center mb-3 shadow-xs border border-sky-100">
-                        {voiceState === "listening" ? (
-                          <Mic className="w-6 h-6 text-emerald-600 animate-pulse" />
+                <div className="relative mt-3">
+                  <div
+                    ref={transcriptScrollRef}
+                    onScroll={(e) => {
+                      const target = e.currentTarget;
+                      const isAtBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 40;
+                      setUserScrolledUp(!isAtBottom);
+                    }}
+                    className="h-[340px] overflow-y-auto py-3 px-3 divide-y divide-sky-100/60 scroll-smooth rounded-2xl bg-slate-50/50 border border-sky-100/70"
+                  >
+                    {transcripts.length === 0 ? (
+                      <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-500">
+                        <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center mb-3 shadow-xs border border-sky-100">
+                          {voiceState === "listening" ? (
+                            <Mic className="w-6 h-6 text-emerald-600 animate-pulse" />
+                          ) : (
+                            <Sparkles className="w-6 h-6" />
+                          )}
+                        </div>
+                        {voiceState === "connecting" ? (
+                          <>
+                            <h3 className="font-semibold text-slate-800 text-sm mb-1">Connecting to Voice AI...</h3>
+                            <p className="text-xs text-slate-500 max-w-xs">
+                              Establishing real-time secure audio stream. Please wait...
+                            </p>
+                          </>
+                        ) : voiceState === "listening" ? (
+                          <>
+                            <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold mb-2 animate-pulse">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                              <span>Microphone Active</span>
+                            </div>
+                            <h3 className="font-semibold text-slate-800 text-sm mb-1">I&apos;m Listening — Go Ahead and Speak</h3>
+                            <p className="text-xs text-slate-500 max-w-xs">
+                              Say &quot;Hello&quot; or ask about available 2BHK, 3BHK, luxury villas, or budget options.
+                            </p>
+                          </>
+                        ) : voiceState === "thinking" ? (
+                          <>
+                            <h3 className="font-semibold text-slate-800 text-sm mb-1">Processing Your Request...</h3>
+                            <p className="text-xs text-slate-500 max-w-xs">
+                              Searching verified inventory and property records...
+                            </p>
+                          </>
+                        ) : voiceState === "speaking" ? (
+                          <>
+                            <h3 className="font-semibold text-slate-800 text-sm mb-1">Advisor is Speaking...</h3>
+                            <p className="text-xs text-slate-500 max-w-xs">
+                              Listen to the response or speak anytime to interrupt.
+                            </p>
+                          </>
                         ) : (
-                          <Sparkles className="w-6 h-6" />
+                          <>
+                            <h3 className="font-semibold text-slate-800 text-sm mb-1">
+                              {isSessionActive ? "Initializing Conversation..." : "No Active Conversation"}
+                            </h3>
+                            <p className="text-xs text-slate-500 max-w-xs">
+                              {isSessionActive
+                                ? "Connecting to Voice AI. The robot will welcome you shortly."
+                                : "Start the conversation to speak directly with our AI advisor."}
+                            </p>
+                          </>
                         )}
                       </div>
-                      {voiceState === "connecting" ? (
-                        <>
-                          <h3 className="font-semibold text-slate-800 text-sm mb-1">Connecting to Voice AI...</h3>
-                          <p className="text-xs text-slate-500 max-w-xs">
-                            Establishing real-time secure audio stream. Please wait...
-                          </p>
-                        </>
-                      ) : voiceState === "listening" ? (
-                        <>
-                          <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold mb-2 animate-pulse">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                            <span>Microphone Active</span>
-                          </div>
-                          <h3 className="font-semibold text-slate-800 text-sm mb-1">I&apos;m Listening — Go Ahead and Speak</h3>
-                          <p className="text-xs text-slate-500 max-w-xs">
-                            Say &quot;Hello&quot; or ask about available 2BHK, 3BHK, luxury villas, or budget options.
-                          </p>
-                        </>
-                      ) : voiceState === "thinking" ? (
-                        <>
-                          <h3 className="font-semibold text-slate-800 text-sm mb-1">Processing Your Request...</h3>
-                          <p className="text-xs text-slate-500 max-w-xs">
-                            Searching verified inventory and property records...
-                          </p>
-                        </>
-                      ) : voiceState === "speaking" ? (
-                        <>
-                          <h3 className="font-semibold text-slate-800 text-sm mb-1">Advisor is Speaking...</h3>
-                          <p className="text-xs text-slate-500 max-w-xs">
-                            Listen to the response or speak anytime to interrupt.
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          <h3 className="font-semibold text-slate-800 text-sm mb-1">
-                            {isSessionActive ? "Initializing Conversation..." : "No Active Conversation"}
-                          </h3>
-                          <p className="text-xs text-slate-500 max-w-xs">
-                            {isSessionActive
-                              ? "Connecting to Voice AI. The robot will welcome you shortly."
-                              : "Start the conversation to speak directly with our AI advisor."}
-                          </p>
-                        </>
-                      )}
-                    </div>
-                  ) : (
-                    transcripts.map((entry) => {
-                      const isRobot = entry.role === "assistant";
-                      return (
-                        <div key={entry.id} className="py-3.5 first:pt-1 last:pb-2 animate-in fade-in duration-200">
-                          {/* Speaker Label (Uppercase) & Timestamp */}
-                          <div className="flex items-center space-x-2">
-                            {isRobot ? (
-                              <>
-                                <div className="w-5 h-5 rounded-md bg-sky-600 text-white flex items-center justify-center">
-                                  <Bot className="w-3 h-3" />
-                                </div>
-                                <span className="text-xs font-bold text-sky-800 tracking-wider">ROBOT</span>
-                              </>
-                            ) : (
-                              <>
-                                <div className="w-5 h-5 rounded-md bg-emerald-600 text-white flex items-center justify-center">
-                                  <User className="w-3 h-3" />
-                                </div>
-                                <span className="text-xs font-bold text-emerald-800 tracking-wider">CUSTOMER</span>
-                              </>
-                            )}
-                            <span className="text-[10px] text-slate-400 font-normal">{entry.timestamp}</span>
-                          </div>
-
-                          {/* Message Content: Normal Sentence Case inside Quotation Marks */}
-                          <div className="text-sm text-slate-800 leading-relaxed mt-1.5 pl-7">
-                            <p className="whitespace-pre-wrap font-normal">
-                              {formatTranscriptDisplay(entry.text, entry.isFinal, entry.role)}
-                              {!entry.isFinal && (
-                                <span
-                                  className={`inline-block w-1.5 h-3.5 ml-1.5 rounded-full align-middle animate-pulse ${
-                                    isRobot ? "bg-sky-500" : "bg-emerald-500"
-                                  }`}
-                                />
+                    ) : (
+                      transcripts.map((entry) => {
+                        const isRobot = entry.role === "assistant";
+                        return (
+                          <div
+                            key={entry.id}
+                            className={`p-3 my-2 rounded-2xl border transition-all animate-in fade-in duration-200 ${
+                              isRobot
+                                ? "bg-sky-50/70 border-sky-100 text-slate-900"
+                                : "bg-emerald-50/70 border-emerald-100 text-slate-900"
+                            }`}
+                          >
+                            {/* Speaker Label (Uppercase) & Timestamp */}
+                            <div className="flex items-center space-x-2">
+                              {isRobot ? (
+                                <>
+                                  <div className="w-5 h-5 rounded-md bg-sky-600 text-white flex items-center justify-center shadow-xs">
+                                    <Bot className="w-3 h-3" />
+                                  </div>
+                                  <span className="text-xs font-bold text-sky-800 tracking-wider">ROBOT</span>
+                                </>
+                              ) : (
+                                <>
+                                  <div className="w-5 h-5 rounded-md bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                                    <User className="w-3 h-3" />
+                                  </div>
+                                  <span className="text-xs font-bold text-emerald-800 tracking-wider">CUSTOMER</span>
+                                </>
                               )}
-                            </p>
+                              <span className="text-[10px] text-slate-400 font-normal">{entry.timestamp}</span>
+                            </div>
+
+                            {/* Message Content: Clean ChatGPT-style rendering */}
+                            <div className="text-sm text-slate-800 leading-relaxed mt-1.5 pl-7">
+                              <p className="whitespace-pre-wrap font-normal">
+                                {entry.text}
+                                {!entry.isFinal && (
+                                  <span
+                                    className={`inline-block w-1.5 h-3.5 ml-1.5 rounded-full align-middle animate-pulse ${
+                                      isRobot ? "bg-sky-500" : "bg-emerald-500"
+                                    }`}
+                                  />
+                                )}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Floating "Latest messages" button when customer scrolled up */}
+                  {userScrolledUp && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserScrolledUp(false);
+                        if (transcriptScrollRef.current) {
+                          transcriptScrollRef.current.scrollTo({
+                            top: transcriptScrollRef.current.scrollHeight,
+                            behavior: "smooth",
+                          });
+                        }
+                      }}
+                      className="absolute bottom-4 right-4 bg-slate-900 text-white text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5 hover:bg-slate-800 transition-all z-10"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                      <span>Latest messages</span>
+                    </button>
                   )}
                 </div>
 
-                {/* Floating "Latest messages" button when customer scrolled up */}
-                {userScrolledUp && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserScrolledUp(false);
-                      if (transcriptScrollRef.current) {
-                        transcriptScrollRef.current.scrollTo({
-                          top: transcriptScrollRef.current.scrollHeight,
-                          behavior: "smooth",
-                        });
-                      }
-                    }}
-                    className="absolute bottom-5 right-8 bg-slate-900 text-white text-xs font-semibold px-3 py-1.5 rounded-full shadow-lg flex items-center space-x-1.5 hover:bg-slate-800 transition-all z-10"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                    <span>Latest messages</span>
-                  </button>
+                {/* FEATURE 1: Three Property Recommendations With Checkboxes */}
+                {recommendedProperties.length > 0 && (
+                  <div className="mt-4 p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80 shadow-xs animate-in fade-in slide-in-from-bottom-2">
+                    <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-sky-100">
+                      <div className="flex items-center space-x-2 text-sky-900 font-bold text-xs uppercase tracking-wider">
+                        <Sparkles className="w-3.5 h-3.5 text-sky-600" />
+                        <span>Recommended Properties ({recommendedProperties.length})</span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 italic">Select one or more to explore</span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {recommendedProperties.map((prop, idx) => {
+                        const pid = prop.project_id || prop.unit_id || `PRJ_${idx + 1}`;
+                        const isChecked = selectedPropertyIds.has(pid);
+                        const isPrimary = primarySelectedProperty?.project_id === pid;
+
+                        return (
+                          <div
+                            key={pid}
+                            onClick={() => handleTogglePropertySelection(prop)}
+                            className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start space-x-3 ${
+                              isPrimary
+                                ? "bg-white border-sky-500 shadow-md ring-1 ring-sky-400"
+                                : isChecked
+                                ? "bg-sky-50/90 border-sky-300 shadow-xs"
+                                : "bg-white/90 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40"
+                            }`}
+                          >
+                            <div className="mt-0.5 text-sky-600 flex-shrink-0">
+                              {isChecked ? (
+                                <CheckSquare className="w-4 h-4 text-sky-600" />
+                              ) : (
+                                <Square className="w-4 h-4 text-slate-400 hover:text-sky-500" />
+                              )}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <span className="text-sm text-slate-900">
+                                  <span className="font-bold">Property {idx + 1} — {prop.project_name}</span>
+                                </span>
+                                {isPrimary && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">
+                                    Primary Focus
+                                  </span>
+                                )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                                {prop.locality && (
+                                  <span className="flex items-center gap-1">
+                                    <MapPin className="w-3 h-3 text-slate-400" />
+                                    {prop.locality}{prop.city ? `, ${prop.city}` : ""}
+                                  </span>
+                                )}
+                                {prop.bhk && (
+                                  <span className="font-medium text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
+                                    {prop.bhk}
+                                  </span>
+                                )}
+                                {prop.price_range && (
+                                  <span className="font-semibold text-emerald-700">
+                                    {prop.price_range}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* FEATURE 3: Property Pictures Below the Transcript */}
+                {activeGallery && (
+                  <div className="mt-4 animate-in fade-in slide-in-from-bottom-2">
+                    <PropertyImageGallery gallery={activeGallery} onClose={() => setActiveGallery(null)} />
+                  </div>
                 )}
               </div>
             )}
@@ -919,8 +1133,8 @@ export default function CustomerPortal() {
           </div>
         </div>
 
-        {/* Live Synchronized Representative Property Image Gallery */}
-        {activeGallery && (
+        {/* Live Synchronized Representative Property Image Gallery (fallback for Orb / Initial view) */}
+        {activeGallery && !(conversationStarted && avatarMode === "robot") && (
           <div className="mt-6 max-w-6xl mx-auto">
             <PropertyImageGallery gallery={activeGallery} onClose={() => setActiveGallery(null)} />
           </div>

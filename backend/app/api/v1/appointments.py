@@ -315,8 +315,39 @@ def cancel_appointment(
     cancel_note = f"\n[Cancelled on {datetime.now(timezone.utc).isoformat()}]"
     if reason:
         cancel_note += f" Reason: {reason}"
-    appt.customer_notes = (appt.customer_notes or "") + cancel_note
-
     db.commit()
     db.refresh(appt)
     return appt
+
+
+class UpdateAppointmentStatusRequest(BaseModel):
+    booking_status: str
+
+
+@router.patch("/{appointment_id}/status", response_model=AppointmentSchema)
+def update_appointment_status(
+    appointment_id: uuid.UUID,
+    payload: UpdateAppointmentStatusRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Updates appointment booking status (e.g. pending, confirmed, completed, cancelled)
+    with database-level persistence.
+    """
+    valid_statuses = {"pending", "confirmed", "completed", "cancelled", "rescheduled"}
+    st = payload.booking_status.lower().strip()
+    if st not in valid_statuses:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid status '{payload.booking_status}'. Must be one of: {', '.join(valid_statuses)}",
+        )
+    appt = db.get(Appointment, appointment_id)
+    if not appt:
+        raise HTTPException(status_code=404, detail="Appointment not found")
+
+    appt.booking_status = st
+    appt.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(appt)
+    return appt
+

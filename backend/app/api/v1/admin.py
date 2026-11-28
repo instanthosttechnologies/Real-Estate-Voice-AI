@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.orm import Session
 
@@ -12,6 +13,7 @@ from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.site_visit import SiteVisit
 from app.models.project import Project
+from app.models.appointment import Appointment
 from app.models.user import User
 from app.schemas.admin import (
     AdminConversationItem,
@@ -67,6 +69,49 @@ def format_budget_range(b_min: Optional[Any], b_max: Optional[Any]) -> Optional[
     except Exception:
         pass
     return None
+
+
+class AdminDashboardSummaryResponse(BaseModel):
+    total_registered_customers: int
+    total_appointments: int
+    upcoming_appointments: int
+    pending_appointments: int
+
+
+@router.get("/dashboard-summary", response_model=AdminDashboardSummaryResponse)
+def get_admin_dashboard_summary(
+    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    db: Session = Depends(get_db),
+):
+    """
+    Returns real database-backed operational metrics for the Admin Dashboard overview:
+    1. Total Registered Customers
+    2. Total Site Visit Appointments
+    3. Upcoming Site Visits
+    4. Pending Appointments
+    All metrics queried directly from PostgreSQL realestate_ai_dev.
+    """
+    today_val = date.today()
+    total_cust = db.scalar(select(func.count(Customer.id))) or 0
+    total_appt = db.scalar(select(func.count(Appointment.id))) or 0
+    upcoming_appt = db.scalar(
+        select(func.count(Appointment.id)).where(
+            Appointment.visit_date >= today_val,
+            Appointment.booking_status.in_(["confirmed", "pending", "rescheduled"]),
+        )
+    ) or 0
+    pending_appt = db.scalar(
+        select(func.count(Appointment.id)).where(
+            Appointment.booking_status == "pending"
+        )
+    ) or 0
+
+    return AdminDashboardSummaryResponse(
+        total_registered_customers=total_cust,
+        total_appointments=total_appt,
+        upcoming_appointments=upcoming_appt,
+        pending_appointments=pending_appt,
+    )
 
 
 @router.get("/conversations", response_model=List[AdminConversationItem])

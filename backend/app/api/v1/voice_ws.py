@@ -354,6 +354,19 @@ async def voice_websocket_endpoint(
                             continue
                         await orchestrator.handle_incoming_text(content)
 
+                    elif msg_type == "select_property":
+                        proj_id = payload_json.get("project_id")
+                        if proj_id:
+                            selected = await orchestrator.handle_select_property(str(proj_id))
+                            if selected:
+                                await websocket.send_text(
+                                    json.dumps({
+                                        "type": "property_selected",
+                                        "project_id": selected.get("project_id"),
+                                        "project_name": selected.get("project_name"),
+                                    })
+                                )
+
                     elif msg_type == "set_language":
                         new_lang = payload_json.get("language", "en-US")
                         new_voice = payload_json.get("voice_id")

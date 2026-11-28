@@ -9,6 +9,7 @@ import {
   RegisteredCustomerItem,
   CustomerPriorityRankingItem,
   CustomerDetailResponse,
+  AdminDashboardSummary,
 } from "@/lib/api";
 import {
   Users,
@@ -33,11 +34,28 @@ import {
   Check,
   CalendarCheck,
   Database,
+  Ticket,
+  ExternalLink,
+  XCircle,
 } from "lucide-react";
 import { DatasetManagement } from "@/components/DatasetManagement";
 
 export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<"registered" | "ranking" | "datasets">("registered");
+
+  // =========================================================================
+  // Summary Metrics State (Feature 5 - Real DB Counts)
+  // =========================================================================
+  const [summary, setSummary] = useState<AdminDashboardSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState<boolean>(true);
+
+  // =========================================================================
+  // Appointment Tickets State (Feature 4 - Real DB Appointments)
+  // =========================================================================
+  const [appointments, setAppointments] = useState<any[]>([]);
+  const [apptLoading, setApptLoading] = useState<boolean>(false);
+  const [apptStatusFilter, setApptStatusFilter] = useState<string>("all");
+  const [updatingApptId, setUpdatingApptId] = useState<string | null>(null);
 
   // =========================================================================
   // Table 1: All Registered Customers State
@@ -108,6 +126,53 @@ export default function AdminDashboard() {
       setRankLoading(false);
     }
   }, [rankSearch, rankTimeRange, rankPriorityFilter, rankLimit, rankOffset]);
+
+  // Fetch Operational Summary Metrics (Feature 5)
+  const fetchDashboardSummary = useCallback(async () => {
+    setSummaryLoading(true);
+    try {
+      const data = await api.admin.getDashboardSummary();
+      setSummary(data);
+    } catch (err) {
+      console.error("Error loading dashboard summary:", err);
+    } finally {
+      setSummaryLoading(false);
+    }
+  }, []);
+
+  // Fetch Appointment Tickets (Feature 4)
+  const fetchAppointments = useCallback(async () => {
+    setApptLoading(true);
+    try {
+      const res = await api.appointments.list({
+        status: apptStatusFilter !== "all" ? apptStatusFilter : undefined,
+        limit: 12,
+      });
+      setAppointments(res.items || []);
+    } catch (err) {
+      console.error("Error loading appointment tickets:", err);
+    } finally {
+      setApptLoading(false);
+    }
+  }, [apptStatusFilter]);
+
+  const handleUpdateApptStatus = async (appointmentId: string, newStatus: string) => {
+    setUpdatingApptId(appointmentId);
+    try {
+      await api.appointments.updateStatus(appointmentId, newStatus);
+      await fetchAppointments();
+      await fetchDashboardSummary();
+    } catch (err: any) {
+      alert(err.message || "Failed to update appointment status");
+    } finally {
+      setUpdatingApptId(null);
+    }
+  };
+
+  useEffect(() => {
+    fetchDashboardSummary();
+    fetchAppointments();
+  }, [fetchDashboardSummary, fetchAppointments]);
 
   useEffect(() => {
     if (activeTab === "registered") {
@@ -186,13 +251,280 @@ export default function AdminDashboard() {
               Operational Admin Dashboard
             </h1>
             <p className="mt-1 text-sm text-slate-600">
-              Operational triage and customer prioritization. Click any customer name to expand full records inline.
+              Operational triage, customer prioritization, and appointment management.
             </p>
           </div>
 
           <div className="flex items-center space-x-2 text-xs font-semibold px-3 py-1.5 rounded-lg border border-sky-200 bg-white shadow-xs text-slate-700">
             <ShieldAlert className="w-4 h-4 text-sky-600" />
             <span>Transcripts & Audio Strictly Restricted</span>
+          </div>
+        </div>
+
+        {/* Feature 5: Professional Summary Metric Cards (PostgreSQL DB counts) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+          {/* Card 1: Total Registered Customers */}
+          <div className="bg-white rounded-xl border border-sky-100 p-5 shadow-xs hover:border-sky-300 transition-all">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Total Customers
+              </span>
+              <div className="p-2 rounded-lg bg-sky-50 text-sky-600">
+                <Users className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="mt-3 flex items-baseline">
+              <span className="text-2xl sm:text-3xl font-black text-slate-900">
+                {summaryLoading ? "..." : summary?.total_registered_customers ?? regTotal}
+              </span>
+              <span className="ml-2 text-xs font-medium text-slate-500">Registered</span>
+            </div>
+          </div>
+
+          {/* Card 2: Total Site Visit Appointments */}
+          <div className="bg-white rounded-xl border border-sky-100 p-5 shadow-xs hover:border-sky-300 transition-all">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Site Visit Appointments
+              </span>
+              <div className="p-2 rounded-lg bg-emerald-50 text-emerald-600">
+                <CalendarCheck className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="mt-3 flex items-baseline">
+              <span className="text-2xl sm:text-3xl font-black text-slate-900">
+                {summaryLoading ? "..." : summary?.total_appointments ?? appointments.length}
+              </span>
+              <span className="ml-2 text-xs font-medium text-slate-500">Total Booked</span>
+            </div>
+          </div>
+
+          {/* Card 3: Upcoming Site Visits */}
+          <div className="bg-white rounded-xl border border-sky-100 p-5 shadow-xs hover:border-sky-300 transition-all">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Upcoming Visits
+              </span>
+              <div className="p-2 rounded-lg bg-sky-50 text-sky-600">
+                <Clock className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="mt-3 flex items-baseline">
+              <span className="text-2xl sm:text-3xl font-black text-sky-700">
+                {summaryLoading ? "..." : summary?.upcoming_appointments ?? 0}
+              </span>
+              <span className="ml-2 text-xs font-medium text-slate-500">Upcoming</span>
+            </div>
+          </div>
+
+          {/* Card 4: Pending Appointments */}
+          <div className="bg-white rounded-xl border border-sky-100 p-5 shadow-xs hover:border-sky-300 transition-all">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Pending Confirmation
+              </span>
+              <div className="p-2 rounded-lg bg-amber-50 text-amber-600">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="mt-3 flex items-baseline">
+              <span className="text-2xl sm:text-3xl font-black text-amber-600">
+                {summaryLoading ? "..." : summary?.pending_appointments ?? 0}
+              </span>
+              <span className="ml-2 text-xs font-medium text-slate-500">Action Required</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Feature 4: Confirmed Appointment Tickets Section */}
+        <div className="mb-8 bg-white border border-sky-100 rounded-2xl shadow-sm overflow-hidden">
+          <div className="p-4 sm:p-6 border-b border-sky-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-center space-x-3">
+              <div className="p-2 rounded-lg bg-sky-50 text-sky-600">
+                <Ticket className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Appointment Tickets</h2>
+                <p className="text-xs text-slate-500">
+                  Confirmed and pending site visit tickets with customer contact and status controls.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center space-x-3">
+              {/* Filter */}
+              <div className="flex items-center space-x-1.5">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Status:</span>
+                <select
+                  value={apptStatusFilter}
+                  onChange={(e) => setApptStatusFilter(e.target.value)}
+                  className="py-1 px-2.5 border border-slate-200 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium"
+                >
+                  <option value="all">All</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="pending">Pending</option>
+                  <option value="completed">Completed</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+
+              <Link
+                href="/admin/calendar"
+                className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold border border-emerald-200 transition-colors"
+              >
+                <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Calendar View</span>
+                <ExternalLink className="w-3 h-3 text-emerald-500" />
+              </Link>
+            </div>
+          </div>
+
+          {/* Appointment Tickets Grid / List */}
+          <div className="p-4 sm:p-6 bg-slate-50/50">
+            {apptLoading ? (
+              <div className="py-10 text-center">
+                <RefreshCw className="w-6 h-6 text-sky-600 animate-spin mx-auto mb-2" />
+                <p className="text-xs text-slate-500">Loading appointment tickets...</p>
+              </div>
+            ) : appointments.length === 0 ? (
+              <div className="py-10 text-center bg-white rounded-xl border border-dashed border-slate-200">
+                <Ticket className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                <p className="text-sm font-semibold text-slate-700">No appointment tickets found</p>
+                <p className="text-xs text-slate-400 mt-1">Book site visits via the Customer Voice Portal to generate tickets.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {appointments.map((appt) => {
+                  const currentStatus = (appt.booking_status || appt.status || "confirmed").toLowerCase();
+                  const statusColors: Record<string, string> = {
+                    confirmed: "bg-emerald-50 text-emerald-700 border-emerald-200 ring-1 ring-emerald-300",
+                    pending: "bg-amber-50 text-amber-700 border-amber-200 ring-1 ring-amber-300",
+                    completed: "bg-sky-50 text-sky-700 border-sky-200 ring-1 ring-sky-300",
+                    cancelled: "bg-slate-100 text-slate-600 border-slate-200",
+                  };
+                  const badgeClass = statusColors[currentStatus] || "bg-slate-100 text-slate-600 border-slate-200";
+
+                  const phoneDisplay = appt.contact_number || appt.customer_phone;
+                  const propertyDisplay = appt.property_name || appt.property_title || "Site Visit";
+                  const locationDisplay = appt.city || appt.property_location;
+                  const dateDisplay = appt.visit_date || appt.appointment_date;
+                  const timeDisplay = appt.visit_time || appt.time_slot;
+
+                  return (
+                    <div
+                      key={appt.id}
+                      className="bg-white rounded-xl border border-sky-100 p-4 shadow-2xs hover:shadow-sm hover:border-sky-300 transition-all flex flex-col justify-between"
+                    >
+                      <div>
+                        {/* Header: Ticket ID & Status */}
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
+                          <div className="flex items-center space-x-1.5">
+                            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400">ID:</span>
+                            <span className="font-mono text-xs font-extrabold text-slate-800 bg-slate-100 px-2 py-0.5 rounded">
+                              {appt.booking_id || `BK-${appt.id.slice(0, 8).toUpperCase()}`}
+                            </span>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border capitalize ${badgeClass}`}>
+                            {currentStatus}
+                          </span>
+                        </div>
+
+                        {/* Customer Information */}
+                        <div className="mb-3 space-y-1">
+                          <p className="text-sm font-bold text-slate-900 flex items-center">
+                            <Users className="w-3.5 h-3.5 text-sky-600 mr-1.5 shrink-0" />
+                            <span>{appt.customer_name || "Valued Customer"}</span>
+                          </p>
+                          {phoneDisplay && (
+                            <p className="text-xs text-slate-600 flex items-center">
+                              <Phone className="w-3.5 h-3.5 text-slate-400 mr-1.5 shrink-0" />
+                              <span>{phoneDisplay}</span>
+                            </p>
+                          )}
+                          {appt.customer_email && (
+                            <p className="text-xs text-slate-600 flex items-center truncate">
+                              <Mail className="w-3.5 h-3.5 text-slate-400 mr-1.5 shrink-0" />
+                              <span className="truncate">{appt.customer_email}</span>
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Property & Appointment Schedule */}
+                        <div className="bg-slate-50/80 rounded-lg p-2.5 mb-3 space-y-1.5 border border-slate-100">
+                          <div className="flex items-center text-xs font-semibold text-slate-800">
+                            <Building className="w-3.5 h-3.5 text-sky-600 mr-1.5 shrink-0" />
+                            <span className="truncate">{propertyDisplay}</span>
+                          </div>
+                          {locationDisplay && (
+                            <div className="flex items-center text-[11px] text-slate-500">
+                              <MapPin className="w-3 h-3 text-slate-400 mr-1.5 shrink-0" />
+                              <span className="truncate">{locationDisplay}</span>
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between text-xs font-medium text-slate-700 pt-1 border-t border-slate-200/60">
+                            <span className="flex items-center">
+                              <Calendar className="w-3.5 h-3.5 text-emerald-600 mr-1 shrink-0" />
+                              {dateDisplay || "Date scheduled"}
+                            </span>
+                            <span className="flex items-center text-slate-600">
+                              <Clock className="w-3 h-3 text-slate-400 mr-1 shrink-0" />
+                              {timeDisplay || "Time slot"}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Status Action Buttons */}
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1 text-[11px]">
+                        <span className="text-[10px] text-slate-400 font-semibold uppercase">Action:</span>
+                        <div className="flex items-center space-x-1">
+                          {currentStatus !== "confirmed" && (
+                            <button
+                              disabled={updatingApptId === appt.id}
+                              onClick={() => handleUpdateApptStatus(appt.id, "confirmed")}
+                              className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold transition-colors disabled:opacity-50"
+                              title="Mark Confirmed"
+                            >
+                              Confirm
+                            </button>
+                          )}
+                          {currentStatus !== "completed" && currentStatus !== "cancelled" && (
+                            <button
+                              disabled={updatingApptId === appt.id}
+                              onClick={() => handleUpdateApptStatus(appt.id, "completed")}
+                              className="px-2 py-0.5 rounded bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-semibold transition-colors disabled:opacity-50"
+                              title="Mark Completed"
+                            >
+                              Complete
+                            </button>
+                          )}
+                          {currentStatus !== "cancelled" && (
+                            <button
+                              disabled={updatingApptId === appt.id}
+                              onClick={() => handleUpdateApptStatus(appt.id, "cancelled")}
+                              className="px-2 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold transition-colors disabled:opacity-50"
+                              title="Cancel Ticket"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                          {currentStatus !== "pending" && (
+                            <button
+                              disabled={updatingApptId === appt.id}
+                              onClick={() => handleUpdateApptStatus(appt.id, "pending")}
+                              className="px-2 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 font-semibold transition-colors disabled:opacity-50"
+                              title="Mark Pending"
+                            >
+                              Pending
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 

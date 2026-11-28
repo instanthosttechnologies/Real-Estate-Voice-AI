@@ -126,9 +126,9 @@ def test_scenario_b_immediate_criteria_provided_skips_clarification():
     )
     resp = tool_search_properties(db=None, args=args)
     assert resp.success is True
-    # At most 2 properties presented
-    assert len(resp.data["exact_matches"]) <= 2
-    assert "Would you like to know more?" in resp.data["voice_grounding"]
+    # At most 3 properties presented (Feature 1: up to 3 recommendations)
+    assert len(resp.data["exact_matches"]) <= 3
+    assert ("Would you like to know more?" in resp.data["voice_grounding"] or "Which property would you like to explore?" in resp.data["voice_grounding"])
 
 
 # --- Scenario C: Customer requests additional amenities ---
@@ -136,7 +136,7 @@ def test_scenario_b_immediate_criteria_provided_skips_clarification():
 def test_scenario_c_customer_requests_additional_amenities():
     """
     Scenario C: Customer requests properties with specific amenities (e.g. gym, swimming pool).
-    Search returns filtered properties, presenting 1-2 units and asking 'Would you like to know more?'.
+    Search returns filtered properties, presenting up to 3 units and asking which to explore.
     """
     args = SearchPropertiesToolInput(
         city="Gurugram",
@@ -145,10 +145,10 @@ def test_scenario_c_customer_requests_additional_amenities():
     )
     resp = tool_search_properties(db=None, args=args)
     assert resp.success is True
-    assert len(resp.data["exact_matches"]) <= 2
+    assert len(resp.data["exact_matches"]) <= 3
     # Verify amenities and progressive disclosure question
     assert "Key amenities include" in resp.data["voice_grounding"]
-    assert "Would you like to know more?" in resp.data["voice_grounding"]
+    assert ("Would you like to know more?" in resp.data["voice_grounding"] or "Which property would you like to explore?" in resp.data["voice_grounding"])
 
 
 # --- Scenario D: Customer asks for construction or payment plans ---

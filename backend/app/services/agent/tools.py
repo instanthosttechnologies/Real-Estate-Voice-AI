@@ -121,9 +121,10 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
         )
         if demo_matches:
             voice_lines = []
-            # Present only the most relevant one or two properties initially
-            top_matches = demo_matches[:2]
-            for p in top_matches:
+            # Feature 1: Present up to three properties if limit > 2 or not specified, else respect limit
+            max_rec = min(int(args.limit), 3) if args.limit is not None else 3
+            top_matches = demo_matches[:max_rec]
+            for idx, p in enumerate(top_matches):
                 raw_amenities = str(p.get("amenities") or "")
                 amenity_list = [a.strip() for a in raw_amenities.replace(";", ",").split(",") if a.strip()]
                 top_amenities = ", ".join(amenity_list[:3]) if amenity_list else "clubhouse and landscaped gardens"
@@ -142,11 +143,12 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     benefit += f", possession scheduled for {possession}"
 
                 voice_lines.append(
-                    f"{p['project_name']} in {p['locality']}, {p['city']}: {cfg_str}{price_script}. "
+                    f"Property {idx + 1}: {p['project_name']} in {p['locality']}, {p['city']}: {cfg_str}{price_script}. "
                     f"Key amenities include {top_amenities}, {benefit}."
                 )
 
-            grounding_text = " ".join(voice_lines) + " Would you like to know more?"
+            closing_prompt = "Would you like to know more?" if len(top_matches) == 1 else "Which property would you like to explore?"
+            grounding_text = " ".join(voice_lines) + " " + closing_prompt
             return AgentToolResponse(
                 tool_name="search_properties",
                 success=True,
@@ -162,11 +164,11 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     "voice_grounding": grounding_text,
                 },
                 anti_hallucination_guidance=(
-                    "Present only the most relevant 1 or 2 properties initially. "
+                    "Present up to three verified properties from exact_matches with bold names and checkboxes. "
                     "For each property, mention: Project name and location, configuration and verified price, "
                     "2-3 important amenities, and 1-2 verified key benefits. "
-                    "After giving this concise summary, naturally ask: 'Would you like to know more?' "
-                    "Only expand on construction plans, floor plans, payment plans, or specifications when requested. "
+                    "After giving this concise summary, naturally ask: 'Which property would you like to explore?' "
+                    "When the customer chooses a property (e.g. 'Show the second property' or clicks a checkbox), focus on that property. "
                     "Never invent property details, prices, or amenities."
                 ),
             )

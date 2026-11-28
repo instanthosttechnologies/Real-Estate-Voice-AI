@@ -506,16 +506,54 @@ class MockVoiceDriver(VoiceDriver):
                     ),
                 )
             )
-        elif "price" in t or "cost" in t or "कीमत" in t or "दाम" in t:
-            reply_delta = "मैं नवीनतम मूल्य निर्धारण विवरण प्राप्त कर सकती हूँ। क्या आप यूनिट आईडी या प्रोजेक्ट का नाम बता सकते हैं?" if is_hindi else "I can certainly retrieve the latest active pricing breakdown. Could you provide the unit ID or property name?"
+        elif any(w in t for w in ["picture", "photo", "image", "gallery", "तस्वीर", "तस्वीरें", "फोटो"]):
+            target = "the second property" if any(w in t for w in ["second", "2nd", "दूसरी"]) else (
+                "the third property" if any(w in t for w in ["third", "3rd", "तीसरी"]) else (
+                    "the first property" if any(w in t for w in ["first", "1st", "पहली"]) else None
+                )
+            )
             await queue.put(
                 VoiceServerEvent(
-                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                    event_type=VoiceEventType.TOOL_USE_REQUEST,
                     session_id=session_id,
-                    transcript_payload=TranscriptDeltaPayload(
-                        role="assistant",
-                        delta=reply_delta,
-                        is_final=True,
+                    tool_request_payload=ToolUseRequestPayload(
+                        tool_name="show_property_images",
+                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
+                        arguments={"project_name": target} if target else {},
+                    ),
+                )
+            )
+        elif any(w in t for w in ["show the", "tell me about the", "select the", "choose the"]) and any(w in t for w in ["property", "second", "third", "first", "प्रॉपर्टी", "दूसरी", "तीसरी", "पहली"]):
+            target = "the second property" if any(w in t for w in ["second", "2nd", "दूसरी"]) else (
+                "the third property" if any(w in t for w in ["third", "3rd", "तीसरी"]) else (
+                    "the first property" if any(w in t for w in ["first", "1st", "पहली"]) else None
+                )
+            )
+            await queue.put(
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TOOL_USE_REQUEST,
+                    session_id=session_id,
+                    tool_request_payload=ToolUseRequestPayload(
+                        tool_name="get_property_details",
+                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
+                        arguments={"unit_id": target} if target else {},
+                    ),
+                )
+            )
+        elif "price" in t or "cost" in t or "कीमत" in t or "दाम" in t:
+            target = "the second property" if any(w in t for w in ["second", "2nd", "दूसरी"]) else (
+                "the third property" if any(w in t for w in ["third", "3rd", "तीसरी"]) else (
+                    "the first property" if any(w in t for w in ["first", "1st", "पहली"]) else None
+                )
+            )
+            await queue.put(
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TOOL_USE_REQUEST,
+                    session_id=session_id,
+                    tool_request_payload=ToolUseRequestPayload(
+                        tool_name="get_property_price",
+                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
+                        arguments={"unit_id": target} if target else {},
                     ),
                 )
             )
@@ -600,22 +638,38 @@ class MockVoiceDriver(VoiceDriver):
                         price_str = str(p.get("base_price", ""))
 
                     if is_hindi:
-                        reply = (
-                            f"मैंने हमारे सत्यापित डेटाबेस में {len(props)} प्रॉपर्टी खोजी हैं। "
-                            f"जैसे कि {p.get('property_name', 'प्रोजेक्ट')} में {p.get('configuration_type', '')} लेआउट "
-                            f"उपलब्ध है। क्या आप इसके बारे में और जानना चाहेंगे?"
-                        )
+                        if len(props) == 1:
+                            reply = (
+                                f"मैंने हमारे सत्यापित डेटाबेस में 1 प्रॉपर्टी खोजी हैं। "
+                                f"जैसे कि {p.get('property_name', 'प्रोजेक्ट')} में {p.get('configuration_type', '')} लेआउट उपलब्ध है। "
+                                f"क्या आप इसके बारे में और जानना चाहेंगे?"
+                            )
+                        else:
+                            reply = (
+                                f"मैंने हमारे सत्यापित डेटाबेस में {len(props)} प्रॉपर्टी खोजी हैं। "
+                                f"जैसे कि {p.get('property_name', 'प्रोजेक्ट')} में {p.get('configuration_type', '')} लेआउट उपलब्ध है। "
+                                f"आप किस प्रॉपर्टी के बारे में जानना चाहेंगे?"
+                            )
                     else:
+                        unit_str = f" Unit {p.get('unit_number')}" if p.get("unit_number") else ""
+                        top_names = [f"Property {i+1} — {x.get('property_name') or x.get('project_name')}" for i, x in enumerate(props[:3])]
+                        summary_props = ", ".join(top_names)
                         reply = (
-                            f"I found {len(props)} verified properties in our database. "
-                            f"For example, {p.get('property_name', 'Tower')} Unit {p.get('unit_number', '')} "
-                            f"offers a {p.get('configuration_type', '')} layout at {p.get('currency', '$')} "
-                            f"{price_str}. All details come directly from our verified inventory."
+                            f"I found {len(props)} verified matching properties: {summary_props}{unit_str}. "
+                            f"Which property would you like to explore?"
                         )
                 else:
                     reply = "मैंने सत्यापित रिकॉर्ड देखे, लेकिन इस विवरण से मेल खाती कोई प्रॉपर्टी नहीं मिली। क्या आप बजट या लोकेशन बदलना चाहेंगे?" if is_hindi else "I checked our live records, but no properties currently match those exact specifications. Would you like to adjust your budget or location?"
             elif tool_name == "show_property_images":
-                reply = "ज़रूर, मैं आपको इसकी तस्वीरें दिखाती हूँ।" if is_hindi else "Certainly! Here are representative pictures of the property on your screen."
+                reply = "ज़रूर, ये रही तस्वीरें।" if is_hindi else "Sure, here are the pictures."
+            elif tool_name == "get_property_price":
+                pname = data.get("property_name") or data.get("project_name") or "the selected property"
+                price_val = data.get("formatted_price") or data.get("spoken_price_script") or data.get("price_range") or "₹85 Lakhs"
+                reply = f"{pname} का सत्यापित मूल्य {price_val} है।" if is_hindi else f"The verified price for {pname} is {price_val}."
+            elif tool_name == "get_property_details":
+                pname = data.get("property_name") or data.get("project_name") or "the selected property"
+                cfg = data.get("configuration_type") or "2 BHK"
+                reply = f"{pname} एक शानदार प्रोजेक्ट है जिसमें {cfg} विन्यास उपलब्ध है।" if is_hindi else f"{pname} offers {cfg} layouts with verified amenities."
             elif tool_name == "book_site_visit":
                 if is_hindi:
                     reply = (

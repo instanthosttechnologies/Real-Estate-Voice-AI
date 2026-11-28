@@ -30,6 +30,7 @@ class SessionState(BaseModel):
     viewed_properties: List[uuid.UUID] = Field(default_factory=list)
     compared_properties: List[uuid.UUID] = Field(default_factory=list)
     last_search_criteria: Optional[Dict[str, Any]] = None
+    recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     selected_property: Optional[Dict[str, Any]] = None  # Active property context for follow-up questions
     booked_visit_id: Optional[uuid.UUID] = None
     clarification_questions_count: int = 0
@@ -38,6 +39,38 @@ class SessionState(BaseModel):
     is_active: bool = True
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     last_updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def set_recommended_properties(self, props: List[Dict[str, Any]]) -> None:
+        """Stores up to 3 recommended properties for quick ordinal and checkbox selection."""
+        self.recommended_properties = list(props[:3])
+        if self.recommended_properties and not self.selected_property:
+            self.selected_property = self.recommended_properties[0]
+        self.last_updated_at = datetime.now(timezone.utc)
+
+    def select_property_by_ordinal(self, ordinal: int) -> Optional[Dict[str, Any]]:
+        """
+        Selects a property by 1-based index (e.g. 1 for first, 2 for second, 3 for third).
+        Returns the selected property dict or None if out of bounds.
+        """
+        idx = ordinal - 1
+        if 0 <= idx < len(self.recommended_properties):
+            prop = self.recommended_properties[idx]
+            self.selected_property = prop
+            self.last_updated_at = datetime.now(timezone.utc)
+            return prop
+        return None
+
+    def select_property_by_id(self, project_id: str) -> Optional[Dict[str, Any]]:
+        """Selects a property by Project_ID or matching name."""
+        pid_clean = str(project_id).strip().lower()
+        for prop in self.recommended_properties:
+            cur_id = str(prop.get("project_id") or prop.get("unit_id") or "").strip().lower()
+            cur_name = str(prop.get("project_name") or prop.get("property_name") or "").strip().lower()
+            if pid_clean == cur_id or pid_clean == cur_name or pid_clean in cur_name:
+                self.selected_property = prop
+                self.last_updated_at = datetime.now(timezone.utc)
+                return prop
+        return None
 
     def set_selected_property(self, property_data: Dict[str, Any]) -> None:
         """Sets the active focused property for seamless follow-up questions."""

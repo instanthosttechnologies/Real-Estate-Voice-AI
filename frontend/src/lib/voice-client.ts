@@ -19,6 +19,8 @@ export interface VoiceClientOptions {
   onError?: (error: string) => void;
   onSiteVisitBooked?: (bookingData: any) => void;
   onPropertyGallery?: (galleryData: any) => void;
+  onPropertyRecommendations?: (properties: any[]) => void;
+  onPropertySelected?: (projectId: string, projectName?: string) => void;
   onToolStart?: (toolName: string) => void;
   onToolComplete?: (toolName: string, success: boolean, data: any) => void;
   onSessionWarning?: (message: string, remainingSeconds: number) => void;
@@ -59,6 +61,8 @@ export class VoiceClient {
   private onError?: (error: string) => void;
   private onSiteVisitBooked?: (bookingData: any) => void;
   private onPropertyGallery?: (galleryData: any) => void;
+  private onPropertyRecommendations?: (properties: any[]) => void;
+  private onPropertySelected?: (projectId: string, projectName?: string) => void;
   private onToolStart?: (toolName: string) => void;
   private onToolComplete?: (toolName: string, success: boolean, data: any) => void;
   private onSessionWarning?: (message: string, remainingSeconds: number) => void;
@@ -74,6 +78,8 @@ export class VoiceClient {
     this.onError = options.onError;
     this.onSiteVisitBooked = options.onSiteVisitBooked;
     this.onPropertyGallery = options.onPropertyGallery;
+    this.onPropertyRecommendations = options.onPropertyRecommendations;
+    this.onPropertySelected = options.onPropertySelected;
     this.onToolStart = options.onToolStart;
     this.onToolComplete = options.onToolComplete;
     this.onSessionWarning = options.onSessionWarning;
@@ -137,6 +143,17 @@ export class VoiceClient {
           type: "set_language",
           language,
           voice_id: voiceId,
+        })
+      );
+    }
+  }
+
+  public selectProperty(projectId: string): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          type: "select_property",
+          project_id: projectId,
         })
       );
     }
@@ -321,6 +338,14 @@ export class VoiceClient {
 
       case "show_property_gallery":
         this.onPropertyGallery?.(msg);
+        break;
+
+      case "property_recommendations":
+        this.onPropertyRecommendations?.(msg.properties || []);
+        break;
+
+      case "property_selected":
+        this.onPropertySelected?.(msg.project_id, msg.project_name);
         break;
 
       case "site_visit_booked":

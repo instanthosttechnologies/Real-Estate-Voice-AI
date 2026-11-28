@@ -20,6 +20,15 @@ from sqlalchemy.orm import Session
 router = APIRouter(prefix="/customer", tags=["Customer Portal"])
 
 
+@router.get("/properties/{project_identifier}/images")
+def get_project_images(project_identifier: str):
+    """Retrieves 4 representative property images for a project identifier."""
+    from app.services.real_estate.demo_dataset import DemoDatasetService
+    demo_svc = DemoDatasetService.get_instance()
+    res = demo_svc.get_property_images(project_identifier)
+    return res
+
+
 @router.get("/profile", response_model=CustomerProfileResponse)
 def get_customer_profile(
     current_customer: Customer = Depends(get_current_customer),
