@@ -39,9 +39,10 @@ import {
   XCircle,
 } from "lucide-react";
 import { DatasetManagement } from "@/components/DatasetManagement";
+import { VerifiedOffersManagement } from "@/components/VerifiedOffersManagement";
 
 export default function AdminDashboard() {
-  const [activeTab, setActiveTab] = useState<"registered" | "ranking" | "datasets">("registered");
+  const [activeTab, setActiveTab] = useState<"registered" | "ranking" | "datasets" | "offers">("registered");
 
   // =========================================================================
   // Summary Metrics State (Feature 5 - Real DB Counts)
@@ -583,6 +584,20 @@ export default function AdminDashboard() {
             >
               <Database className="w-4 h-4 text-sky-600" />
               <span>AI Knowledge / Dataset Management</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setActiveTab("offers");
+              }}
+              className={`py-4 px-1 inline-flex items-center space-x-2 border-b-2 font-medium text-sm transition-colors ${
+                activeTab === "offers"
+                  ? "border-sky-600 text-sky-600 font-semibold"
+                  : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300"
+              }`}
+            >
+              <Ticket className="w-4 h-4 text-amber-600" />
+              <span>Verified Promotional Offers</span>
             </button>
 
             <Link
@@ -1328,6 +1343,13 @@ export default function AdminDashboard() {
         {/* ==================================================================== */}
         {activeTab === "datasets" && (
           <DatasetManagement />
+        )}
+
+        {/* ==================================================================== */}
+        {/* TAB 4: VERIFIED PROMOTIONAL OFFERS MANAGEMENT                       */}
+        {/* ==================================================================== */}
+        {activeTab === "offers" && (
+          <VerifiedOffersManagement />
         )}
       </div>
     </ProtectedRoute>

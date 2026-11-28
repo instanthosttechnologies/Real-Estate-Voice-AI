@@ -159,6 +159,17 @@ export class VoiceClient {
     }
   }
 
+  public sendTextMessage(text: string): void {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(
+        JSON.stringify({
+          type: "text",
+          content: text,
+        })
+      );
+    }
+  }
+
   public async start(): Promise<void> {
     if (this.isConnected) return;
     this.setState("connecting");

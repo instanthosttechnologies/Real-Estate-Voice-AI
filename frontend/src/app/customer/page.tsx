@@ -33,6 +33,11 @@ import {
   Square,
   MapPin,
   Building2,
+  Home,
+  Briefcase,
+  Factory,
+  Tag,
+  BadgePercent,
 } from "lucide-react";
 
 export interface LiveTranscriptMessage {
@@ -68,6 +73,8 @@ export default function CustomerPortal() {
   const [selectedPropertyIds, setSelectedPropertyIds] = useState<Set<string>>(new Set());
   const [primarySelectedProperty, setPrimarySelectedProperty] = useState<any | null>(null);
   const [language, setLanguage] = useState<"en-US" | "hi-IN">("en-US");
+  const [selectedCategory, setSelectedCategory] = useState<"residential" | "commercial" | "industrial" | null>(null);
+  const [activeOffers, setActiveOffers] = useState<any[]>([]);
 
   // Live conversation transcripts
   const [transcripts, setTranscripts] = useState<LiveTranscriptMessage[]>([]);
@@ -107,6 +114,14 @@ export default function CustomerPortal() {
               setActiveGallery(imgData);
             }
           } catch (e) {}
+          try {
+            const offersData = await api.customer.getPropertyOffers(nextPid);
+            setActiveOffers(offersData || []);
+          } catch (e) {
+            setActiveOffers([]);
+          }
+        } else {
+          setActiveOffers([]);
         }
       }
     } else {
@@ -121,6 +136,149 @@ export default function CustomerPortal() {
           setActiveGallery(imgData);
         }
       } catch (e) {}
+      // Load verified offers for newly selected primary property
+      try {
+        const offersData = await api.customer.getPropertyOffers(pid);
+        setActiveOffers(offersData || []);
+      } catch (e) {
+        setActiveOffers([]);
+      }
+    }
+  };
+
+  const handleSelectCategory = (cat: "residential" | "commercial" | "industrial") => {
+    setSelectedCategory(cat);
+
+    const categoryProjects: Record<string, any[]> = {
+      residential: [
+        {
+          project_id: "PRJ_029",
+          project_name: "Godrej Aristocrat",
+          locality: "Sector 49, Golf Course Extension Road",
+          city: "Gurugram",
+          bhk: "3 BHK, 4 BHK Luxury",
+          price_range: "₹3.85 Cr – ₹5.50 Cr",
+          developer_name: "Godrej Properties",
+          amenities: "Clubhouse, Infinity Swimming Pool, Forest Trail, 24/7 Security",
+          possession_status: "December 2028",
+        },
+        {
+          project_id: "PRJ_098",
+          project_name: "Sobha Neopolis",
+          locality: "Panathur, Outer Ring Road",
+          city: "Bengaluru",
+          bhk: "2 BHK, 3 BHK, 4 BHK",
+          price_range: "₹1.75 Cr – ₹3.40 Cr",
+          developer_name: "Sobha Limited",
+          amenities: "Greek-Themed Clubhouse, Olympic Lap Pool, Tennis Court, Co-Working Lounge",
+          possession_status: "Ready for possession",
+        },
+        {
+          project_id: "PRJ_001",
+          project_name: "DLF The Arbour",
+          locality: "Sector 63, Golf Course Extension",
+          city: "Gurugram",
+          bhk: "4 BHK Ultra-Luxury",
+          price_range: "₹7.50 Cr – ₹9.00 Cr",
+          developer_name: "DLF Homes",
+          amenities: "Multi-Tier Clubhouse, Spa, Private Elevator Lobby, Concierge",
+          possession_status: "Mid 2027",
+        },
+      ],
+      commercial: [
+        {
+          project_id: "PRJ_015",
+          project_name: "DLF Cyber City",
+          locality: "DLF Phase 2",
+          city: "Gurugram",
+          bhk: "Grade-A Corporate Offices & Showrooms",
+          price_range: "₹2.50 Cr – ₹12.00 Cr",
+          developer_name: "DLF Commercial",
+          amenities: "High-Speed Elevators, Central HVAC, 100% Power Backup, Ample Parking",
+          possession_status: "Ready for possession",
+        },
+        {
+          project_id: "PRJ_074",
+          project_name: "Prestige Tech Park",
+          locality: "Marathahalli - Sarjapur Ring Road",
+          city: "Bengaluru",
+          bhk: "IT Tech Park & Commercial Spaces",
+          price_range: "₹1.80 Cr – ₹8.50 Cr",
+          developer_name: "Prestige Group",
+          amenities: "Food Court, Fiber Connectivity, EV Charging Stations, 24/7 Access",
+          possession_status: "Ready for possession",
+        },
+        {
+          project_id: "PRJ_042",
+          project_name: "Oberoi Commerz",
+          locality: "Goregaon East",
+          city: "Mumbai",
+          bhk: "Premium Executive Suites & Retail",
+          price_range: "₹3.20 Cr – ₹15.00 Cr",
+          developer_name: "Oberoi Realty",
+          amenities: "LEED Gold Certified, Grand Triple-Height Lobby, Valet Parking",
+          possession_status: "Ready for possession",
+        },
+      ],
+      industrial: [
+        {
+          project_id: "PRJ_112",
+          project_name: "Mahindra World City Industrial Park",
+          locality: "Chengalpattu",
+          city: "Chennai",
+          bhk: "Industrial Land & Manufacturing Units",
+          price_range: "₹4.50 Cr – ₹22.00 Cr",
+          developer_name: "Mahindra Lifespaces",
+          amenities: "Heavy Vehicle Freight Corridors, Dedicated Substation, Water Treatment",
+          possession_status: "Ready for possession",
+        },
+        {
+          project_id: "PRJ_115",
+          project_name: "ESR Oragadam Industrial Logistics",
+          locality: "Oragadam Industrial Corridor",
+          city: "Chennai",
+          bhk: "Grade-A Logistics & Warehousing Hub",
+          price_range: "₹5.20 Cr – ₹18.00 Cr",
+          developer_name: "ESR India",
+          amenities: "Dock Levelers, 12m Clear Height, FM2 Super Flat Flooring, Fire Sprinklers",
+          possession_status: "Ready for possession",
+        },
+        {
+          project_id: "PRJ_128",
+          project_name: "IndoSpace Industrial & Logistics Park",
+          locality: "Bavla Industrial Area",
+          city: "Ahmedabad",
+          bhk: "Industrial Factory & Logistics Sheds",
+          price_range: "₹3.80 Cr – ₹14.50 Cr",
+          developer_name: "IndoSpace",
+          amenities: "Container Parking, 24/7 CCTV Surveillance, High-Strength Flooring",
+          possession_status: "Ready for possession",
+        },
+      ],
+    };
+
+    const props = categoryProjects[cat] || [];
+    setRecommendedProperties(props);
+    setSelectedPropertyIds(new Set());
+    setPrimarySelectedProperty(null);
+    setActiveOffers([]);
+    setActiveGallery(null);
+
+    // If voice session is active, communicate selection to the voice AI
+    if (voiceClientRef.current && isSessionActive) {
+      const msg =
+        cat === "residential"
+          ? language === "hi-IN"
+            ? "मुझे आवासीय (residential) प्रॉपर्टी खोजनी है।"
+            : "I'm looking for residential property."
+          : cat === "commercial"
+          ? language === "hi-IN"
+            ? "मुझे वाणिज्यिक (commercial) प्रॉपर्टी खोजनी है।"
+            : "I'm looking for commercial property."
+          : language === "hi-IN"
+          ? "मुझे औद्योगिक (industrial) प्रॉपर्टी खोजनी है।"
+          : "I'm looking for industrial property.";
+      voiceClientRef.current.sendTextMessage(msg);
     }
   };
 
@@ -238,14 +396,21 @@ export default function CustomerPortal() {
           setRobotState((curr) => (curr === "GREETING" ? "LISTENING" : curr));
         }, 2000);
       },
-      onPropertyRecommendations: (props) => {
+      onPropertyRecommendations: async (props) => {
         if (props && props.length > 0) {
           setRecommendedProperties(props);
-          setSelectedPropertyIds(new Set([props[0].project_id]));
+          const firstPid = props[0].project_id || props[0].unit_id;
+          setSelectedPropertyIds(new Set([firstPid]));
           setPrimarySelectedProperty(props[0]);
+          try {
+            const offersData = await api.customer.getPropertyOffers(firstPid);
+            setActiveOffers(offersData || []);
+          } catch (e) {
+            setActiveOffers([]);
+          }
         }
       },
-      onPropertySelected: (projectId, projectName) => {
+      onPropertySelected: async (projectId, projectName) => {
         setSelectedPropertyIds((prev) => {
           const next = new Set(prev);
           next.add(projectId);
@@ -256,6 +421,12 @@ export default function CustomerPortal() {
           setPrimarySelectedProperty(match);
         } else if (projectName) {
           setPrimarySelectedProperty({ project_id: projectId, project_name: projectName });
+        }
+        try {
+          const offersData = await api.customer.getPropertyOffers(projectId);
+          setActiveOffers(offersData || []);
+        } catch (e) {
+          setActiveOffers([]);
         }
       },
       onStateChange: (state) => {
@@ -679,6 +850,226 @@ export default function CustomerPortal() {
           </div>
         )}
 
+        {/* Three-Category Property Catalogue (Dark Themed) */}
+        <div className="mb-6 p-5 sm:p-6 rounded-2xl bg-slate-900 border border-slate-800 text-white shadow-xl">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-800">
+            <div>
+              <div className="flex items-center gap-2 text-sky-400 text-xs font-bold uppercase tracking-wider">
+                <Building2 className="w-4 h-4 text-sky-400" />
+                <span>Property Catalogue</span>
+              </div>
+              <h2 className="text-lg font-bold text-white mt-0.5">Explore by Property Category</h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Select a category below or ask the voice assistant: &quot;What type of property are you looking for?&quot;
+              </p>
+            </div>
+            {selectedCategory && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCategory(null);
+                  setRecommendedProperties([]);
+                  setSelectedPropertyIds(new Set());
+                  setPrimarySelectedProperty(null);
+                  setActiveOffers([]);
+                }}
+                className="self-start sm:self-center text-xs text-slate-400 hover:text-slate-200 underline decoration-dotted"
+              >
+                Clear filter
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            {/* Residential Card */}
+            <div
+              onClick={() => handleSelectCategory("residential")}
+              className={`p-4 rounded-xl border transition-all cursor-pointer relative overflow-hidden group ${
+                selectedCategory === "residential"
+                  ? "bg-slate-800/90 border-sky-400 shadow-lg shadow-sky-950/50 ring-2 ring-sky-500/40"
+                  : "bg-slate-800/40 border-slate-700/70 hover:border-sky-400/60 hover:bg-slate-800/70"
+              }`}
+            >
+              <div className="flex items-start justify-between">
+                <div className="w-10 h-10 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center border border-sky-400/30 group-hover:scale-105 transition-transform">
+                  <Home className="w-5 h-5 text-sky-400" />
+                </div>
+                {selectedCategory === "residential" && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-400/20 text-sky-300 border border-sky-400/40">
+                    Selected
+                  </span>
+                )}
+              </div>
+              <h3 className="font-bold text-base text-white mt-3">Residential</h3>
+              <p className="text-xs text-sky-300/80 font-medium mt-0.5">Apartment • Villa • Independent House</p>
+              <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
+                Premium family living with luxury amenities, green open spaces, and modern layouts.
+              </p>
+            </div>
+
+            {/* Commercial Card */}
+            <div
+              onClick={() => handleSelectCategory("commercial")}
+              className={`p-4 rounded-xl border transition-all cursor-pointer relative overflow-hidden group ${
+                selectedCategory === "commercial"
+                  ? "bg-slate-800/90 border-emerald-400 shadow-lg shadow-emerald-950/50 ring-2 ring-emerald-500/40"
+                  : "bg-slate-800/40 border-slate-700/70 hover:border-emerald-400/60 hover:bg-slate-800/70"
+              }`}
+            >
+              <div className="flex items-start justify-between">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-400/30 group-hover:scale-105 transition-transform">
+                  <Briefcase className="w-5 h-5 text-emerald-400" />
+                </div>
+                {selectedCategory === "commercial" && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
+                    Selected
+                  </span>
+                )}
+              </div>
+              <h3 className="font-bold text-base text-white mt-3">Commercial</h3>
+              <p className="text-xs text-emerald-300/80 font-medium mt-0.5">Office • Shop • Showroom</p>
+              <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
+                Grade-A corporate office suites, retail shops, and high-footfall business showrooms.
+              </p>
+            </div>
+
+            {/* Industrial Card */}
+            <div
+              onClick={() => handleSelectCategory("industrial")}
+              className={`p-4 rounded-xl border transition-all cursor-pointer relative overflow-hidden group ${
+                selectedCategory === "industrial"
+                  ? "bg-slate-800/90 border-purple-400 shadow-lg shadow-purple-950/50 ring-2 ring-purple-500/40"
+                  : "bg-slate-800/40 border-slate-700/70 hover:border-purple-400/60 hover:bg-slate-800/70"
+              }`}
+            >
+              <div className="flex items-start justify-between">
+                <div className="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-400 flex items-center justify-center border border-purple-400/30 group-hover:scale-105 transition-transform">
+                  <Factory className="w-5 h-5 text-purple-400" />
+                </div>
+                {selectedCategory === "industrial" && (
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-400/20 text-purple-300 border border-purple-400/40">
+                    Selected
+                  </span>
+                )}
+              </div>
+              <h3 className="font-bold text-base text-white mt-3">Industrial</h3>
+              <p className="text-xs text-purple-300/80 font-medium mt-0.5">Warehouse • Factory • Industrial Land</p>
+              <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
+                State-of-the-art logistics hubs, manufacturing factories, and heavy industrial land.
+              </p>
+            </div>
+          </div>
+
+          {/* Matching Properties with Checkboxes for Selected Category */}
+          {recommendedProperties.length > 0 && (
+            <div className="mt-5 pt-4 border-t border-slate-800 animate-in fade-in slide-in-from-bottom-2">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center space-x-2 text-sky-400 font-bold text-xs uppercase tracking-wider">
+                  <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+                  <span>
+                    Matching {selectedCategory ? `${selectedCategory.charAt(0).toUpperCase() + selectedCategory.slice(1)} ` : ""}Properties ({recommendedProperties.length})
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-400 italic">
+                  Select a property to explore verified pricing and promotional offers
+                </span>
+              </div>
+
+              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
+                {recommendedProperties.map((prop, idx) => {
+                  const pid = prop.project_id || prop.unit_id || `PRJ_${idx + 1}`;
+                  const isChecked = selectedPropertyIds.has(pid);
+                  const isPrimary = primarySelectedProperty?.project_id === pid;
+
+                  return (
+                    <div
+                      key={pid}
+                      onClick={() => handleTogglePropertySelection(prop)}
+                      className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col space-y-2 ${
+                        isPrimary
+                          ? "bg-slate-800 border-sky-400 shadow-md ring-1 ring-sky-500"
+                          : isChecked
+                          ? "bg-slate-800/80 border-sky-500/60"
+                          : "bg-slate-800/40 border-slate-700/80 hover:border-slate-600 hover:bg-slate-800/60"
+                      }`}
+                    >
+                      <div className="flex items-start space-x-3">
+                        <div className="mt-0.5 text-sky-400 flex-shrink-0">
+                          {isChecked ? (
+                            <CheckSquare className="w-4 h-4 text-sky-400" />
+                          ) : (
+                            <Square className="w-4 h-4 text-slate-500 hover:text-sky-400" />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <span className="text-sm text-white">
+                              <span className="font-bold">Property {idx + 1} — {prop.project_name}</span>
+                            </span>
+                            {isPrimary && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                                Primary Focus
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+                            {prop.locality && (
+                              <span className="flex items-center gap-1 text-slate-400">
+                                <MapPin className="w-3 h-3 text-slate-500" />
+                                {prop.locality}{prop.city ? `, ${prop.city}` : ""}
+                              </span>
+                            )}
+                            {prop.bhk && (
+                              <span className="font-medium text-slate-200 bg-slate-700/60 px-1.5 py-0.5 rounded">
+                                {prop.bhk}
+                              </span>
+                            )}
+                            {prop.price_range && (
+                              <span className="font-semibold text-emerald-400">
+                                {prop.price_range}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Verified Promotional Offers Pill / Card */}
+                      {isPrimary && activeOffers.length > 0 && (
+                        <div className="mt-2 p-3 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 animate-in fade-in">
+                          <div className="flex items-center gap-1.5 font-bold text-[11px] uppercase tracking-wider text-amber-400">
+                            <Tag className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Verified Developer Offer</span>
+                            <span className="text-[9px] bg-amber-400/20 text-amber-300 px-1.5 py-0.5 rounded-full font-semibold border border-amber-400/40">
+                              Confirmed
+                            </span>
+                          </div>
+                          {activeOffers.map((off) => (
+                            <div key={off.id} className="mt-1.5 text-xs">
+                              <p className="font-bold text-white">{off.offer_title}</p>
+                              <p className="text-slate-300 text-[11px] mt-0.5">
+                                {off.discount_value !== null && (
+                                  <span className="font-semibold text-emerald-400">
+                                    {off.discount_type === "percentage" ? `${off.discount_value}% Off` : `₹${off.discount_value.toLocaleString()} Off`} on {off.price_applicability} •{" "}
+                                  </span>
+                                )}
+                                {off.complimentary_benefit && <span>{off.complimentary_benefit} • </span>}
+                                <span className="text-slate-400">Valid until {off.valid_until}</span>
+                              </p>
+                              {off.eligibility_conditions && (
+                                <p className="text-[10px] text-slate-400 mt-1 italic">{off.eligibility_conditions}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* ONE Unified Main Conversation Container */}
         <div
           className={`bg-white border border-sky-100 rounded-3xl shadow-sm transition-all duration-500 ease-in-out p-6 sm:p-8 relative overflow-hidden ${
@@ -934,6 +1325,36 @@ export default function CustomerPortal() {
                                   </span>
                                 )}
                               </div>
+
+                              {/* Verified Promotional Offers Pill / Card */}
+                              {isPrimary && activeOffers.length > 0 && (
+                                <div className="mt-2.5 p-2.5 rounded-lg bg-amber-500/10 border border-amber-400/40 text-amber-900">
+                                  <div className="flex items-center gap-1.5 font-bold text-[11px] uppercase tracking-wider text-amber-800">
+                                    <Tag className="w-3.5 h-3.5 text-amber-600" />
+                                    <span>Verified Developer Offer</span>
+                                    <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full font-semibold border border-amber-300">
+                                      Confirmed
+                                    </span>
+                                  </div>
+                                  {activeOffers.map((off) => (
+                                    <div key={off.id} className="mt-1 text-xs">
+                                      <p className="font-bold text-slate-900">{off.offer_title}</p>
+                                      <p className="text-slate-700 text-[11px] mt-0.5">
+                                        {off.discount_value !== null && (
+                                          <span className="font-semibold text-emerald-700">
+                                            {off.discount_type === "percentage" ? `${off.discount_value}% Off` : `₹${off.discount_value.toLocaleString()} Off`} on {off.price_applicability} •{" "}
+                                          </span>
+                                        )}
+                                        {off.complimentary_benefit && <span>{off.complimentary_benefit} • </span>}
+                                        <span className="text-slate-500">Valid until {off.valid_until}</span>
+                                      </p>
+                                      {off.eligibility_conditions && (
+                                        <p className="text-[10px] text-slate-500 mt-0.5 italic">{off.eligibility_conditions}</p>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </div>
                         );

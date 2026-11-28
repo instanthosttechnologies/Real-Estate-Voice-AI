@@ -647,3 +647,69 @@ def get_customer_operational_details(
         site_visits=visit_summaries,
     )
 
+
+class CreateOfferRequest(BaseModel):
+    project_id: str
+    property_name: str
+    offer_title: str
+    discount_type: str = "percentage"
+    discount_value: Optional[float] = None
+    price_applicability: str = "Base Selling Price (BSP)"
+    complimentary_benefit: Optional[str] = None
+    valid_from: date
+    valid_until: date
+    eligibility_conditions: str = "Subject to official developer terms."
+    official_source: str = "Developer Official Bulletin"
+    is_active: bool = True
+
+
+@router.get("/offers")
+def list_admin_offers(
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_role(["admin", "super_owner", "super_admin", "sales_manager"])),
+):
+    from app.models.offer import PropertyOffer
+    offers = db.execute(select(PropertyOffer).order_by(PropertyOffer.created_at.desc())).scalars().all()
+    return [
+        {
+            "id": str(o.id),
+            "project_id": o.project_id,
+            "property_name": o.property_name,
+            "offer_title": o.offer_title,
+            "discount_type": o.discount_type,
+            "discount_value": float(o.discount_value) if o.discount_value is not None else None,
+            "price_applicability": o.price_applicability,
+            "complimentary_benefit": o.complimentary_benefit,
+            "valid_from": o.valid_from.isoformat(),
+            "valid_until": o.valid_until.isoformat(),
+            "eligibility_conditions": o.eligibility_conditions,
+            "official_source": o.official_source,
+            "last_verified_at": o.last_verified_at.isoformat() if o.last_verified_at else None,
+            "verified_by_user": o.verified_by_user,
+            "is_active": o.is_active,
+        }
+        for o in offers
+    ]
+
+
+@router.post("/offers")
+def create_admin_offer(
+    payload: CreateOfferRequest,
+    db: Session = Depends(get_db),
+    current_admin: User = Depends(require_role(["admin", "super_owner", "super_admin", "sales_manager"])),
+):
+    from app.services.real_estate.offer_service import OfferService
+    offer = OfferService.create_offer(
+        db=db,
+        data=payload.model_dump(),
+        verified_by=current_admin.email or current_admin.full_name or "admin",
+    )
+    return {
+        "id": str(offer.id),
+        "project_id": offer.project_id,
+        "property_name": offer.property_name,
+        "offer_title": offer.offer_title,
+        "is_active": offer.is_active,
+    }
+
+

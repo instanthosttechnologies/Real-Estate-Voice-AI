@@ -157,3 +157,11 @@ def list_customer_site_visits(
         .all()
     )
     return visits
+
+
+@router.get("/properties/{project_identifier}/offers")
+def get_project_offers(project_identifier: str, db: Session = Depends(get_db)):
+    """Retrieves verified promotional offers for a project identifier."""
+    from app.services.real_estate.offer_service import OfferService
+    return OfferService.get_active_offers_for_project(db, project_identifier)
+

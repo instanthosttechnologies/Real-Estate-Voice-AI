@@ -37,6 +37,10 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "Retrieve the active verified price and breakdown (base price, maintenance, taxes) for a property unit. "
         "Guarantees that expired or inactive prices are never quoted."
     ),
+    "get_property_offers": (
+        "Retrieve confirmed developer promotional offers, discounts, or complimentary benefits for a property. "
+        "Returns only strictly verified active offers; never fabricates discounts."
+    ),
     "check_property_availability": (
         "Check the real-time availability status ('available', 'reserved', 'sold', 'blocked') of a property unit."
     ),

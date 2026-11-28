@@ -24,6 +24,7 @@ from app.schemas.agent_tools import (
     ExtractRequirementsToolInput,
     GetPropertyDetailsToolInput,
     GetPropertyPriceToolInput,
+    GetPropertyOffersToolInput,
     RescheduleSiteVisitToolInput,
     SearchPropertiesToolInput,
     ShowPropertyImagesToolInput,
@@ -532,6 +533,55 @@ def tool_get_property_price(db: Session, args: GetPropertyPriceToolInput) -> Age
         },
         anti_hallucination_guidance="Quote the exact numbers returned above. Do not promise unverified discounts."
     )
+
+
+def tool_get_property_offers(db: Optional[Session], args: GetPropertyOffersToolInput) -> AgentToolResponse:
+    from app.services.real_estate.offer_service import OfferService
+    offers = OfferService.get_active_offers_for_project(db, args.project_identifier)
+    if offers:
+        first_offer = offers[0]
+        offer_desc = f"{first_offer['offer_title']}"
+        if first_offer.get("discount_value"):
+            if first_offer.get("discount_type") == "percentage":
+                offer_desc += f", offering {first_offer['discount_value']}% off on {first_offer['price_applicability']}"
+            else:
+                offer_desc += f", offering ₹{first_offer['discount_value']:,.0f} off on {first_offer['price_applicability']}"
+        if first_offer.get("complimentary_benefit"):
+            offer_desc += f" along with {first_offer['complimentary_benefit']}"
+        if first_offer.get("valid_until"):
+            offer_desc += f", valid until {first_offer['valid_until']}"
+
+        grounding_text = (
+            f"There is a confirmed developer offer for {first_offer['property_name']}: {offer_desc}. "
+            "Terms and conditions apply."
+        )
+        return AgentToolResponse(
+            tool_name="get_property_offers",
+            success=True,
+            data={
+                "project_identifier": args.project_identifier,
+                "has_offers": True,
+                "offers": offers,
+                "voice_grounding": grounding_text,
+            },
+            anti_hallucination_guidance=(
+                "Quote only confirmed offers from the returned data. "
+                "Mention the offer briefly in one sentence. "
+                "Never invent unverified discounts or promotional benefits."
+            ),
+        )
+    else:
+        return AgentToolResponse(
+            tool_name="get_property_offers",
+            success=True,
+            data={
+                "project_identifier": args.project_identifier,
+                "has_offers": False,
+                "offers": [],
+                "voice_grounding": "I don't have a confirmed offer for this property right now.",
+            },
+            anti_hallucination_guidance="Inform the customer: 'I don't have a confirmed offer for this property right now.' Never fabricate or guess discounts."
+        )
 
 
 def tool_check_property_availability(db: Session, args: CheckPropertyAvailabilityToolInput) -> AgentToolResponse:

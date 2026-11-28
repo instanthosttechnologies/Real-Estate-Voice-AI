@@ -588,12 +588,34 @@ export const api = {
       if (!res.ok) throw new Error("Failed to load customer details");
       return res.json();
     },
+
+    async getOffers() {
+      const res = await fetchWithAuth("/admin/offers");
+      if (!res.ok) throw new Error("Failed to load promotional offers");
+      return res.json();
+    },
+
+    async createOffer(payload: any) {
+      const res = await fetchWithAuth("/admin/offers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error("Failed to create promotional offer");
+      return res.json();
+    },
   },
 
   customer: {
     async getPropertyImages(identifier: string) {
       const res = await fetch(`${API_BASE}/customer/properties/${encodeURIComponent(identifier)}/images`);
       if (!res.ok) throw new Error("Failed to load property images");
+      return res.json();
+    },
+
+    async getPropertyOffers(identifier: string) {
+      const res = await fetch(`${API_BASE}/customer/properties/${encodeURIComponent(identifier)}/offers`);
+      if (!res.ok) return [];
       return res.json();
     },
 

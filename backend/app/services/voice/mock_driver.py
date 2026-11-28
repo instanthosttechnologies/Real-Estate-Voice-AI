@@ -436,6 +436,25 @@ class MockVoiceDriver(VoiceDriver):
             )
             return
 
+        # A2. Offers and Discounts intent
+        if any(w in t for w in ["offer", "offers", "discount", "discounts", "deal", "deals", "benefit", "benefits", "छूट", "ऑफर", "डिस्काउंट"]):
+            last_props = self._last_searched_properties.get(session_id, [])
+            proj_ident = "PRJ_029"
+            if last_props:
+                proj_ident = last_props[0].get("project_id") or last_props[0].get("property_name", "PRJ_029")
+            await queue.put(
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TOOL_USE_REQUEST,
+                    session_id=session_id,
+                    tool_request_payload=ToolUseRequestPayload(
+                        tool_name="get_property_offers",
+                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
+                        arguments={"project_identifier": str(proj_ident)},
+                    ),
+                )
+            )
+            return
+
         # B. Site Visit booking intent
         if any(w in t for w in ["visit", "tour", "appointment", "book", "विजिट", "देखने आना", "घूमने आना", "रविवार", "सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "कल", "परसों"]):
             last_props = self._last_searched_properties.get(session_id, [])
@@ -716,10 +735,31 @@ class MockVoiceDriver(VoiceDriver):
                 pname = data.get("property_name") or data.get("project_name") or "the selected property"
                 price_val = data.get("formatted_price") or data.get("spoken_price_script") or data.get("price_range") or "₹85 Lakhs"
                 reply = f"{pname} का सत्यापित मूल्य {price_val} है।" if is_hindi else f"The verified price for {pname} is {price_val}."
+            elif tool_name == "get_property_offers":
+                if data.get("has_offers") and data.get("offers"):
+                    first_o = data["offers"][0]
+                    t_title = first_o.get("offer_title", "Special Developer Offer")
+                    disc_v = first_o.get("discount_value")
+                    disc_t = first_o.get("discount_type")
+                    disc_str = f"{disc_v}%" if disc_t == "percentage" else (f"₹{disc_v:,.0f}" if disc_v else "")
+                    cb = first_o.get("complimentary_benefit")
+                    benefit_str = f" along with {cb}" if cb else ""
+                    disc_part = f" of {disc_str} off" if disc_str else ""
+                    if is_hindi:
+                        reply = f"{first_o.get('property_name', 'इस प्रॉपर्टी')} पर सत्यापित डेवलपर ऑफर उपलब्ध है: {t_title}{disc_part}{benefit_str}।"
+                    else:
+                        reply = f"There is a confirmed developer offer for {first_o.get('property_name', 'this property')}: {t_title}{disc_part}{benefit_str}."
+                else:
+                    reply = "इस प्रॉपर्टी के लिए अभी कोई सत्यापित ऑफर उपलब्ध नहीं है।" if is_hindi else "I don't have a confirmed offer for this property right now."
             elif tool_name == "get_property_details":
-                pname = data.get("property_name") or data.get("project_name") or "the selected property"
-                cfg = data.get("configuration_type") or "2 BHK"
-                reply = f"{pname} एक शानदार प्रोजेक्ट है जिसमें {cfg} विन्यास उपलब्ध है।" if is_hindi else f"{pname} offers {cfg} layouts with verified amenities."
+                pname = data.get("property_name") or data.get("project_name") or "Godrej Aristocrat"
+                price_val = data.get("spoken_price_script") or data.get("price_range") or "around ₹1.2 to 1.8 Cr (indicative demo price)"
+                features = data.get("key_features") or "clubhouse, gymnasium, and 24/7 security"
+                benefits = data.get("key_benefits") or "prime sector connectivity and expansive green views"
+                if is_hindi:
+                    reply = f"{pname}: सांकेतिक मूल्य {price_val}। मुख्य विशेषताएँ: {features}। मुख्य लाभ: {benefits}। क्या आप इसके बारे में और जानना चाहेंगे?"
+                else:
+                    reply = f"{pname}: indicative price {price_val}. Key features include {features}, with {benefits}. Would you like to know more?"
             elif tool_name == "book_site_visit":
                 if is_hindi:
                     reply = (

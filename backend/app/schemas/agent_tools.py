@@ -45,6 +45,10 @@ class GetPropertyPriceToolInput(BaseModel):
     unit_id: str = Field(..., description="Unique UUID or identifier of the property unit")
 
 
+class GetPropertyOffersToolInput(BaseModel):
+    project_identifier: str = Field(..., description="Project_ID (e.g. 'PRJ_029') or project name (e.g. 'Godrej Aristocrat')")
+
+
 class CheckPropertyAvailabilityToolInput(BaseModel):
     unit_id: str = Field(..., description="Unique UUID or identifier of the property unit")
 
