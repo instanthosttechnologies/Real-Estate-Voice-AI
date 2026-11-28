@@ -60,14 +60,14 @@ def test_case_a_hindi_initial_greeting_female():
         voice_id="kiara",
     )
     preamble = orch._build_system_preamble()
-    expected = "नमस्ते! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
+    expected = "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
     assert expected in preamble
     assert "कर सकती हूँ" in preamble
 
     # With customer name
     orch.customer_name = "रमेश"
     preamble_named = orch._build_system_preamble()
-    assert "नमस्ते रमेश जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?" in preamble_named
+    assert "स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते रमेश जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?" in preamble_named
 
 
 def test_case_a_hindi_initial_greeting_male():
@@ -81,13 +81,13 @@ def test_case_a_hindi_initial_greeting_male():
         voice_id="arjun",
     )
     preamble = orch._build_system_preamble()
-    expected = "नमस्ते! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
+    expected = "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
     assert expected in preamble
     assert "कर सकता हूँ" in preamble
 
     orch.customer_name = "सुरेश"
     preamble_named = orch._build_system_preamble()
-    assert "नमस्ते सुरेश जी! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?" in preamble_named
+    assert "स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते सुरेश जी! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?" in preamble_named
 
 
 # ---------------------------------------------------------------------------

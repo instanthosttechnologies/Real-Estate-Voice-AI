@@ -149,14 +149,14 @@ class MockVoiceDriver(VoiceDriver):
 
         if is_hindi:
             if is_male:
-                greeting = f"नमस्ते {display_name} जी! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?" if display_name else "नमस्ते! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
+                greeting = f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {display_name} जी! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?" if display_name else "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
             else:
-                greeting = f"नमस्ते {display_name} जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?" if display_name else "नमस्ते! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
+                greeting = f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {display_name} जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?" if display_name else "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
         else:
             if display_name:
-                greeting = f"Hello {display_name}! I'm your property assistant. How can I help you?"
+                greeting = f"Welcome! Thank you for being here, {display_name}. I'm your property assistant. How can I help you?"
             else:
-                greeting = "Hello, I'm your property assistant. How can I help you?"
+                greeting = "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
 
         await queue.put(
             VoiceServerEvent(
@@ -457,8 +457,27 @@ class MockVoiceDriver(VoiceDriver):
             )
             return
 
+        # B2. Broad "I'm looking for a property" inquiry -> Ask property category
+        is_broad_property_interest = (
+            ("looking for a property" in t or "i am looking for a property" in t or "need a property" in t or "want a property" in t or "buying a property" in t or "interested in a property" in t or "प्रॉपर्टी चाहिए" in t or "प्रॉपर्टी देख रहा" in t or "property chahiye" in t)
+            and not any(k in t for k in ["residential", "commercial", "industrial", "2bhk", "3bhk", "1bhk", "flat", "office", "plot", "rent", "lease"])
+        )
+        if is_broad_property_interest:
+            if is_hindi:
+                reply = "क्या आप आवासीय (residential), वाणिज्यिक (commercial), या औद्योगिक (industrial) प्रॉपर्टी देख रहे हैं?"
+            else:
+                reply = "Are you looking for residential, commercial, or industrial property?"
+            await queue.put(
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                    session_id=session_id,
+                    transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True),
+                )
+            )
+            return
+
         # C. Property Search intent
-        if any(w in t for w in ["search", "apartment", "flat", "bhk", "villa", "looking for", "property in", "budget", "प्रॉपर्टी", "फ्लैट", "अपार्टमेंट", "बीएचके", "चाहिए", "देखना", "बजट"]):
+        if any(w in t for w in ["search", "apartment", "flat", "bhk", "villa", "looking for", "property", "budget", "commercial", "residential", "industrial", "office", "प्रॉपर्टी", "फ्लैट", "अपार्टमेंट", "बीएचके", "चाहिए", "देखना", "बजट", "आवासीय", "वाणिज्यिक", "औद्योगिक"]):
             # Trigger search_properties
             city = None
             city_map = {
@@ -470,12 +489,37 @@ class MockVoiceDriver(VoiceDriver):
                 "gurgaon": "Gurugram", "gurugram": "Gurugram", "गुड़गांव": "Gurugram", "गुरुग्राम": "Gurugram",
                 "hyderabad": "Hyderabad", "हैदराबाद": "Hyderabad",
                 "kolkata": "Kolkata", "कोलकाता": "Kolkata",
+                "ahmedabad": "Ahmedabad", "अहमदाबाद": "Ahmedabad",
+                "noida": "Noida", "नोएडा": "Noida",
                 "seattle": "Seattle", "austin": "Austin", "denver": "Denver",
             }
             for c_kw, c_val in city_map.items():
                 if c_kw in t:
                     city = c_val
                     break
+
+            # If user specifies property type but no city/area, ask city/area
+            prop_type = None
+            if any(w in t for w in ["commercial", "वाणिज्यिक", "ऑफिस", "office"]):
+                prop_type = "commercial"
+            elif any(w in t for w in ["industrial", "औद्योगिक", "warehouse", "वेयरहाउस"]):
+                prop_type = "industrial"
+            elif any(w in t for w in ["residential", "आवासीय", "home", "flat", "apartment", "villa", "bhk"]):
+                prop_type = "residential"
+
+            if prop_type and not city and not any(k in t for k in ["gurugram", "chennai", "bengaluru", "mumbai", "pune", "delhi", "noida", "ahmedabad"]):
+                if is_hindi:
+                    reply = "आप किस शहर या इलाके में प्रॉपर्टी देखना पसंद करेंगे?"
+                else:
+                    reply = "Which city or area do you prefer?"
+                await queue.put(
+                    VoiceServerEvent(
+                        event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                        session_id=session_id,
+                        transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True),
+                    )
+                )
+                return
 
             config = None
             if any(w in t for w in ["2bhk", "2 bhk", "2 बीएचके", "दो बीएचके"]):
@@ -487,11 +531,14 @@ class MockVoiceDriver(VoiceDriver):
             elif any(w in t for w in ["4bhk", "4 bhk", "4 बीएचके", "चार बीएचके"]):
                 config = "4BHK"
 
+            show_all = any(w in t for w in ["all properties", "all listings", "list all", "show all", "list everything", "सारी प्रॉपर्टी", "सभी प्रॉपर्टी", "सब दिखाओ"])
             currency = "USD" if any(w in t for w in ["dollar", "usd", "$"]) else "INR"
 
-            args_dict: Dict[str, Any] = {"limit": 5, "currency": currency}
+            args_dict: Dict[str, Any] = {"limit": 100 if show_all else 5, "currency": currency, "show_all": show_all}
             if city:
                 args_dict["city"] = city
+            if prop_type:
+                args_dict["property_type"] = prop_type
             if config:
                 args_dict["configuration_type"] = config
 
@@ -659,7 +706,10 @@ class MockVoiceDriver(VoiceDriver):
                             f"Which property would you like to explore?"
                         )
                 else:
-                    reply = "मैंने सत्यापित रिकॉर्ड देखे, लेकिन इस विवरण से मेल खाती कोई प्रॉपर्टी नहीं मिली। क्या आप बजट या लोकेशन बदलना चाहेंगे?" if is_hindi else "I checked our live records, but no properties currently match those exact specifications. Would you like to adjust your budget or location?"
+                    if data.get("category_missing"):
+                        reply = data.get("voice_grounding") or ("मैंने हमारे सत्यापित डेटाबेस में देखा, लेकिन इस शहर में यह श्रेणी उपलब्ध नहीं है।" if is_hindi else "I checked our verified catalog, and we currently do not have listings in this category here. Would you like to check other categories or cities?")
+                    else:
+                        reply = "मैंने सत्यापित रिकॉर्ड देखे, लेकिन इस विवरण से मेल खाती कोई प्रॉपर्टी नहीं मिली। क्या आप बजट या लोकेशन बदलना चाहेंगे?" if is_hindi else "I checked our live records, but no properties currently match those exact specifications. Would you like to adjust your budget or location?"
             elif tool_name == "show_property_images":
                 reply = "ज़रूर, ये रही तस्वीरें।" if is_hindi else "Sure, here are the pictures."
             elif tool_name == "get_property_price":

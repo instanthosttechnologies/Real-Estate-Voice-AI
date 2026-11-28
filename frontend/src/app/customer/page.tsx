@@ -867,18 +867,20 @@ export default function CustomerPortal() {
                   )}
                 </div>
 
-                {/* FEATURE 1: Three Property Recommendations With Checkboxes */}
+                {/* FEATURE 1 & 7: Property Recommendations With Checkboxes (Scrollable when many listings) */}
                 {recommendedProperties.length > 0 && (
                   <div className="mt-4 p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80 shadow-xs animate-in fade-in slide-in-from-bottom-2">
                     <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-sky-100">
                       <div className="flex items-center space-x-2 text-sky-900 font-bold text-xs uppercase tracking-wider">
                         <Sparkles className="w-3.5 h-3.5 text-sky-600" />
-                        <span>Recommended Properties ({recommendedProperties.length})</span>
+                        <span>Matching Properties ({recommendedProperties.length})</span>
                       </div>
-                      <span className="text-[11px] text-slate-500 italic">Select one or more to explore</span>
+                      <span className="text-[11px] text-slate-500 italic">
+                        {recommendedProperties.length > 3 ? "Scroll to see all listings" : "Select one or more to explore"}
+                      </span>
                     </div>
 
-                    <div className="space-y-2">
+                    <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
                       {recommendedProperties.map((prop, idx) => {
                         const pid = prop.project_id || prop.unit_id || `PRJ_${idx + 1}`;
                         const isChecked = selectedPropertyIds.has(pid);

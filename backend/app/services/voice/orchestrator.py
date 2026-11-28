@@ -142,27 +142,27 @@ class VoiceSessionOrchestrator:
         # Dynamic welcome greeting resolution
         if is_hindi:
             if is_male:
-                base_greeting = "नमस्ते! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
+                base_greeting = "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
                 named_greeting = (
-                    f"नमस्ते {self.customer_name} जी! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
+                    f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {self.customer_name} जी! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
                     if self.customer_name else base_greeting
                 )
             else:
-                base_greeting = "नमस्ते! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
+                base_greeting = "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
                 named_greeting = (
-                    f"नमस्ते {self.customer_name} जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
+                    f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {self.customer_name} जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
                     if self.customer_name else base_greeting
                 )
         elif active_ds and active_ds.welcome_greeting:
             base_greeting = active_ds.welcome_greeting
             if self.customer_name:
-                named_greeting = f"Hello {self.customer_name}! {base_greeting}"
+                named_greeting = f"Welcome {self.customer_name}! {base_greeting}"
             else:
                 named_greeting = base_greeting
         else:
-            base_greeting = "Hello, I'm your property assistant. How can I help you?"
+            base_greeting = "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
             if self.customer_name:
-                named_greeting = f"Hello {self.customer_name}! I'm your property assistant. How can I help you?"
+                named_greeting = f"Welcome! Thank you for being here, {self.customer_name}. I'm your property assistant. How can I help you?"
             else:
                 named_greeting = base_greeting
 
@@ -182,21 +182,22 @@ class VoiceSessionOrchestrator:
                 "हिंदी वॉइस वार्तालाप दिशानिर्देश (CONCISE HINDI VOICE STRATEGY & GUIDELINES):\n"
                 f"{grammatical_directive}"
                 f"1. प्रारंभिक अभिवादन (Initial Greeting): हमेशा बातचीत की शुरुआत इस स्वाभाविक वाक्य से करें: '{base_greeting}'\n"
-                "2. अधिकतम दो प्रारंभिक स्पष्टीकरण प्रश्न (Max Two Initial Clarification Questions):\n"
-                "   - जब ग्राहक व्यापक या सामान्य रुचि व्यक्त करे (जैसे 'मुझे घर चाहिए' या 'फ्लैट देखना है'), उपयोगी परिणाम प्रस्तुत करने से पहले अधिकतम दो उच्च-मूल्य वाले स्पष्टीकरण प्रश्न पूछें।\n"
-                "   - उदाहरण: 'आप किस इलाके में प्रॉपर्टी देखना चाहेंगे?' और 'आप 2 BHK या 3 BHK देख रहे हैं?'\n"
-                "   - यदि ग्राहक पहले ही शहर, बीएचके या बजट बता चुका है (जैसे 'मुझे चेन्नई में तीन बीएचके फ्लैट चाहिए'), तो तुरंत डेटाबेस में खोजें और परिणाम प्रस्तुत करें। बिना पूछे दोबारा सवाल न करें।\n"
-                "   - कभी भी ग्राहकों को किसी निश्चित प्रश्नावली से न गुजारें। एक समय में केवल एक ही प्रश्न पूछें।\n"
-                "3. संक्षिप्त प्रॉपर्टी सिफारिशें (Concise Recommendations):\n"
-                "   - खोज में मिलने वाली अधिकतम 3 सबसे प्रासंगिक प्रॉपर्टी प्रस्तुत करें (यदि कम हों तो केवल उतनी ही बताएं)।\n"
-                "   - प्रत्येक प्रॉपर्टी के लिए: प्रोजेक्ट का नाम, स्थान, बीएचके, सत्यापित मूल्य, 2-3 मुख्य सुविधाएँ और 1-2 मुख्य लाभ संक्षेप में बताएं।\n"
-                "   - स्क्रीन पर तीनों प्रॉपर्टी बोल्ड नामों और चेकबॉक्स के साथ प्रदर्शित की जाएंगी:\n"
+                "2. संपत्ति प्रकार और स्थान स्पष्टीकरण (Max Two Initial Clarification Questions):\n"
+                "   - यदि ग्राहक कहे 'मुझे प्रॉपर्टी चाहिए' या 'I'm looking for a property', तो तुरंत पूछें:\n"
+                "     'क्या आप आवासीय (residential), वाणिज्यिक (commercial), या औद्योगिक (industrial) प्रॉपर्टी देख रहे हैं?'\n"
+                "   - इसके बाद ग्राहक से उनका पसंदीदा शहर या क्षेत्र पूछें (जैसे: 'आप किस शहर या इलाके में प्रॉपर्टी देखना पसंद करेंगे?')।\n"
+                "   - उपयोगी परिणाम प्रस्तुत करने से पहले अधिकतम दो आवश्यक स्पष्टीकरण प्रश्न पूछें।\n"
+                "   - खरीदना (buying), किराए पर लेना (renting) और लीज (leasing) को अलग-अलग प्राथमिकताओं के रूप में समझें, और केवल आवश्यकता पड़ने पर ही पूछें।\n"
+                "   - पहले से दी गई जानकारी को कभी न दोहराएं: यदि ग्राहक ने शहर, प्रकार, बीएचके या बजट पहले ही बता दिया है, तो बिना दोबारा पूछे तुरंत खोजें।\n"
+                "3. सत्यापित डेटाबेस सिफारिशें और अनुपलब्ध श्रेणी की व्याख्या (Verified Dataset Recommendations):\n"
+                "   - हमारे सत्यापित मास्टर डेटाबेस (BrainMagic_RealEstate.xlsx) में खोजें। स्क्रीन पर 3 सबसे उपयुक्त प्रॉपर्टी बोल्ड नामों और चेकबॉक्स के साथ दिखाएं:\n"
                 "     ☐ **प्रॉपर्टी 1 — प्रोजेक्ट का नाम**\n"
                 "     ☐ **प्रॉपर्टी 2 — प्रोजेक्ट का नाम**\n"
                 "     ☐ **प्रॉपर्टी 3 — प्रोजेक्ट का नाम**\n"
-                "   - संक्षिप्त विवरण देने के तुरंत बाद पूछें: 'आप किस प्रॉपर्टी के बारे में जानना चाहेंगे?'\n"
-                "   - यदि ग्राहक कहे 'दूसरी प्रॉपर्टी दिखाइए', 'पहली वाली', 'तीसरी वाली', 'प्रॉपर्टी 2', या चेकबॉक्स पर क्लिक करे, तो उस प्रॉपर्टी को प्राथमिक मानकर उसका विवरण, तस्वीरें या बुकिंग आगे बढ़ाएं।\n"
-                "   - कभी भी काल्पनिक विवरण, कीमतें या सुविधाएँ न बनाएं। हमेशा डेटाबेस टूल्स का उपयोग करें।\n"
+                "   - यदि ग्राहक किसी शहर की सभी प्रॉपर्टी देखने का अनुरोध करे (जैसे 'गुरुग्राम की सारी प्रॉपर्टी दिखाओ'), तो केवल तीन नहीं, बल्कि स्क्रॉलिंग या पेजिनेशन के साथ सभी उपलब्ध लिस्टिंग प्रस्तुत करें।\n"
+                "   - अनुपलब्ध वाणिज्यिक या औद्योगिक लिस्टिंग: यदि डेटाबेस में किसी शहर के लिए वाणिज्यिक या औद्योगिक लिस्टिंग उपलब्ध नहीं हैं, तो विनम्रतापूर्वक स्पष्ट करें (उदा. 'हमारे सत्यापित डेटाबेस में गुरुग्राम के लिए औद्योगिक लिस्टिंग उपलब्ध नहीं हैं। क्या आप वाणिज्यिक कार्यालय देखना चाहेंगे?')। कभी भी काल्पनिक प्रॉपर्टी न बनाएं।\n"
+                "   - ग्राहक को पहली, दूसरी या तीसरी प्रॉपर्टी को वॉइस ('दूसरी प्रॉपर्टी दिखाइए', 'प्रॉपर्टी 2') या ऑन-स्क्रीन चेकबॉक्स से चुनने दें।\n"
+                "   - संक्षिप्त विवरण दें: सटीक सत्यापित कीमत, महत्वपूर्ण सुविधाएँ और मुख्य लाभ। तस्वीरों के अनुरोध पर तस्वीरें दिखाएं ('ज़रूर, ये रही तस्वीरें।')।\n"
                 "4. प्रगतिशील सूचना प्रकटीकरण (Progressive Disclosure):\n"
                 "   - संक्षिप्त विवरण देने के तुरंत बाद स्वाभाविक रूप से पूछें: 'क्या आप इसके बारे में और जानना चाहेंगे?'\n"
                 "   - ग्राहक द्वारा अनुरोध किए जाने पर ही अतिरिक्त विवरण (फ्लोर प्लान, पेमेंट प्लान, स्पेसिफिकेशन) प्रदान करें।\n"
@@ -243,26 +244,25 @@ class VoiceSessionOrchestrator:
             preamble = (
                 f"{role_desc}\n\n"
                 "CONCISE, CUSTOMER-LED VOICE STRATEGY & CONVERSATIONAL GUIDELINES:\n"
-                "1. Initial Greeting: Always open warmly and briefly with: 'Hello, I'm your property assistant. How can I help you?'\n"
-                "2. Maximum Two Initial Clarification Questions:\n"
-                "   - When a customer expresses broad or general property interest (e.g., 'Looking for a home' or 'Show me apartments'), ask at most TWO high-value clarification questions before presenting useful results.\n"
-                "   - Dynamically select questions based on missing information (e.g., 'Which area would you prefer?' and 'Are you looking for a 2 BHK or 3 BHK?').\n"
-                "   - If the customer already provides their city, BHK configuration, or budget upfront, IMMEDIATELY search and present matching properties without asking again.\n"
-                "   - Never force customers through a fixed or rigid questionnaire. Ask only what is necessary.\n"
-                "3. Concise Property Recommendations:\n"
-                "   - Present up to THREE matching verified properties from the dataset initially (if fewer match, show only those).\n"
-                "   - In the Customer Portal, matching properties are presented with bold project names and checkboxes:\n"
+                "1. Initial Greeting: Always open warmly, politely, and briefly with: 'Welcome! Thank you for being here. I'm your property assistant. How can I help you?'\n"
+                "2. Dynamic Property Type & Location Inquiries (Max Two Initial Clarification Questions):\n"
+                "   - If a customer says 'I'm looking for a property' or expresses broad interest, ask immediately:\n"
+                "     'Are you looking for residential, commercial, or industrial property?'\n"
+                "   - Next, ask for the customer's preferred city or area (e.g., 'Which city or area do you prefer?').\n"
+                "   - Ask at most TWO necessary initial clarification questions before presenting useful results.\n"
+                "   - Understand buying, renting, and leasing as separate preferences, and ask about transaction type ONLY when needed (e.g. if the customer has not indicated whether they want to buy, rent, or lease).\n"
+                "   - Do NOT repeat information already given: If the customer already specifies their property type, city, area, BHK, or budget upfront (e.g. 'Looking for a 3BHK flat in Gurugram under 2 crores'), IMMEDIATELY search and present matching properties without re-asking any of those questions.\n"
+                "   - Never force customers through a fixed questionnaire. Ask only what is strictly necessary.\n"
+                "3. Verified Dataset Recommendations & Missing Category Handling:\n"
+                "   - Search the existing verified dataset (BrainMagic_RealEstate.xlsx). Display up to THREE matching properties with bold names and selection controls:\n"
                 "     ☐ **Property 1 — Actual Project Name**\n"
                 "     ☐ **Property 2 — Actual Project Name**\n"
                 "     ☐ **Property 3 — Actual Project Name**\n"
-                "   - For each property, keep the spoken description brief: mention project name and location, configuration and verified price, 2-3 important amenities, and 1-2 verified key benefits.\n"
-                "   - Immediately after presenting the options, ask: 'Which property would you like to explore?'\n"
-                "   - If the customer says 'Show the second property', 'Property 2', 'the first one', etc., or clicks a checkbox, focus on that property as the primary selected property.\n"
-                "   - When the customer asks for pictures (e.g. 'Could you show me the pictures of the second property?'):\n"
-                "     * Respond concisely: 'Sure, here are the pictures.'\n"
-                "     * Call 'show_property_images' for that property. 4 representative pictures will appear directly below the transcript.\n"
-                "   - Maintain that selected Project_ID for subsequent price inquiries, photos, and site visit bookings.\n"
-                "   - STRICT: Never invent property details, prices, amenities, proximity claims, or availability.\n"
+                "   - If the customer explicitly asks for ALL properties in a city (e.g., 'Show me all properties in Gurugram' or 'List everything in Chennai'), call search_properties with show_all=True or a high limit so that all matching available listings are displayed with scrolling/pagination, not just three.\n"
+                "   - Missing Commercial/Industrial Listings: If commercial or industrial listings are missing for a specified city in our verified dataset, politely explain that (e.g., 'I checked our verified catalog, and we currently do not have industrial listings in Gurugram. Would you like to check commercial spaces in Gurugram or explore industrial parks in Chennai and Ahmedabad?'). NEVER invent or hallucinate properties to fill gaps.\n"
+                "   - Let the customer select the first, second, or third property by voice ('Show the second property', 'Property 2') or on-screen controls.\n"
+                "   - Provide concise information: exact configured price, important amenities, and key benefits. Show matching pictures when requested ('Sure, here are the pictures.').\n"
+                "   - Maintain the selected Project_ID across turns for subsequent inquiries, pricing, photos, and site visit booking.\n"
                 "4. Progressive Information Disclosure:\n"
                 "   - Immediately after giving a concise property summary, naturally ask: 'Would you like to know more?'\n"
                 "   - Only expand when requested. If the customer asks for construction plans, floor plans, payment plans, detailed pricing breakdown, specifications, or nearby facilities, provide the requested information from verified dataset records.\n"
@@ -351,13 +351,13 @@ class VoiceSessionOrchestrator:
             if active_ds and active_ds.welcome_greeting:
                 base_greeting = active_ds.welcome_greeting
                 if self.customer_name:
-                    named_greeting = f"Hello {self.customer_name}! {base_greeting}"
+                    named_greeting = f"Welcome {self.customer_name}! {base_greeting}"
                 else:
                     named_greeting = base_greeting
             else:
-                base_greeting = "Hello, I'm your property assistant. How can I help you?"
+                base_greeting = "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
                 if self.customer_name:
-                    named_greeting = f"Hello {self.customer_name}! I'm your property assistant. How can I help you?"
+                    named_greeting = f"Welcome! Thank you for being here, {self.customer_name}. I'm your property assistant. How can I help you?"
                 else:
                     named_greeting = base_greeting
 

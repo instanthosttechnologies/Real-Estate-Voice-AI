@@ -107,6 +107,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
             if m:
                 bhk_val = int(m.group(1))
 
+        search_limit = 100 if getattr(args, "show_all", False) else args.limit
         demo_matches = demo_svc.search_properties(
             city=args.city,
             locality=args.location_query,
@@ -117,38 +118,52 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
             min_budget=float(args.min_budget) if args.min_budget else None,
             max_budget=float(args.max_budget) if args.max_budget else None,
             amenities=args.required_amenities,
-            limit=args.limit,
+            limit=search_limit,
         )
         if demo_matches:
             voice_lines = []
-            # Feature 1: Present up to three properties if limit > 2 or not specified, else respect limit
-            max_rec = min(int(args.limit), 3) if args.limit is not None else 3
-            top_matches = demo_matches[:max_rec]
-            for idx, p in enumerate(top_matches):
-                raw_amenities = str(p.get("amenities") or "")
-                amenity_list = [a.strip() for a in raw_amenities.replace(";", ",").split(",") if a.strip()]
-                top_amenities = ", ".join(amenity_list[:3]) if amenity_list else "clubhouse and landscaped gardens"
-
-                cfg_str = ""
-                if p.get("sample_apartment") and p["sample_apartment"].get("bhk"):
-                    cfg_str = f"{p['sample_apartment']['bhk']} BHK, "
-
-                price_script = p.get("spoken_price_script") or f"priced around {p.get('price_range')}"
-
-                possession = p.get("possession_status")
-                benefit = f"developed by {p['developer_name']}"
-                if possession and "ready" in str(possession).lower():
-                    benefit += ", ready for possession"
-                elif possession:
-                    benefit += f", possession scheduled for {possession}"
-
-                voice_lines.append(
-                    f"Property {idx + 1}: {p['project_name']} in {p['locality']}, {p['city']}: {cfg_str}{price_script}. "
-                    f"Key amenities include {top_amenities}, {benefit}."
+            # If show_all is requested, return all matching listings; otherwise present up to 3 recommendations
+            if getattr(args, "show_all", False):
+                top_matches = demo_matches
+                spoken_preview = demo_matches[:3]
+                for idx, p in enumerate(spoken_preview):
+                    cfg_str = f"{p['sample_apartment']['bhk']} BHK, " if (p.get("sample_apartment") and p["sample_apartment"].get("bhk")) else ""
+                    price_script = p.get("spoken_price_script") or f"priced around {p.get('price_range')}"
+                    voice_lines.append(f"Property {idx + 1}: {p['project_name']} in {p['locality']}, {p['city']}: {cfg_str}{price_script}.")
+                grounding_text = (
+                    f"I found {len(demo_matches)} matching properties in our verified catalog for {args.city or 'your search'}. "
+                    + " ".join(voice_lines)
+                    + f" All {len(demo_matches)} listings are displayed on your screen with scrolling. Which property would you like to explore?"
                 )
+            else:
+                max_rec = min(int(args.limit), 3) if args.limit is not None else 3
+                top_matches = demo_matches[:max_rec]
+                for idx, p in enumerate(top_matches):
+                    raw_amenities = str(p.get("amenities") or "")
+                    amenity_list = [a.strip() for a in raw_amenities.replace(";", ",").split(",") if a.strip()]
+                    top_amenities = ", ".join(amenity_list[:3]) if amenity_list else "clubhouse and landscaped gardens"
 
-            closing_prompt = "Would you like to know more?" if len(top_matches) == 1 else "Which property would you like to explore?"
-            grounding_text = " ".join(voice_lines) + " " + closing_prompt
+                    cfg_str = ""
+                    if p.get("sample_apartment") and p["sample_apartment"].get("bhk"):
+                        cfg_str = f"{p['sample_apartment']['bhk']} BHK, "
+
+                    price_script = p.get("spoken_price_script") or f"priced around {p.get('price_range')}"
+
+                    possession = p.get("possession_status")
+                    benefit = f"developed by {p['developer_name']}"
+                    if possession and "ready" in str(possession).lower():
+                        benefit += ", ready for possession"
+                    elif possession:
+                        benefit += f", possession scheduled for {possession}"
+
+                    voice_lines.append(
+                        f"Property {idx + 1}: {p['project_name']} in {p['locality']}, {p['city']}: {cfg_str}{price_script}. "
+                        f"Key amenities include {top_amenities}, {benefit}."
+                    )
+
+                closing_prompt = "Would you like to know more?" if len(top_matches) == 1 else "Which property would you like to explore?"
+                grounding_text = " ".join(voice_lines) + " " + closing_prompt
+
             return AgentToolResponse(
                 tool_name="search_properties",
                 success=True,
@@ -161,15 +176,41 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     "exact_matches": top_matches,
                     "properties": top_matches,
                     "all_matches": demo_matches,
+                    "show_all": getattr(args, "show_all", False),
                     "voice_grounding": grounding_text,
                 },
                 anti_hallucination_guidance=(
-                    "Present up to three verified properties from exact_matches with bold names and checkboxes. "
-                    "For each property, mention: Project name and location, configuration and verified price, "
-                    "2-3 important amenities, and 1-2 verified key benefits. "
-                    "After giving this concise summary, naturally ask: 'Which property would you like to explore?' "
-                    "When the customer chooses a property (e.g. 'Show the second property' or clicks a checkbox), focus on that property. "
-                    "Never invent property details, prices, or amenities."
+                    "Present verified properties from exact_matches with bold names and checkboxes. "
+                    "If show_all was requested, all matching properties are returned for scrollable display. "
+                    "Never invent unlisted properties, prices, or configurations."
+                ),
+            )
+        else:
+            # Polite explanation when listings for the requested category/city are missing in dataset
+            missing_category = args.property_type or "property"
+            city_str = f" in {args.city}" if args.city else ""
+            grounding_text = (
+                f"I checked our verified catalog, and we currently do not have {missing_category} listings{city_str}. "
+                "Would you like to explore residential or commercial options in this area, or check other locations?"
+            )
+            return AgentToolResponse(
+                tool_name="search_properties",
+                success=True,
+                data={
+                    "is_demo_mode": True,
+                    "dataset_grounded": True,
+                    "dataset_name": "BrainMagic_RealEstate_v10_Demo",
+                    "total_matches": 0,
+                    "total_exact_matches": 0,
+                    "exact_matches": [],
+                    "properties": [],
+                    "all_matches": [],
+                    "category_missing": True,
+                    "voice_grounding": grounding_text,
+                },
+                anti_hallucination_guidance=(
+                    "Politely inform the customer that no matching verified listings exist for this category/city. "
+                    "Offer verified alternatives from the dataset and NEVER invent unlisted properties."
                 ),
             )
     active_ds = get_active_dataset(db) if db is not None else None

@@ -18,11 +18,12 @@ from app.services.real_estate.site_visits import AvailableSlotsResponse, SiteVis
 # -----------------------------------------------------------------------------
 
 class SearchPropertiesToolInput(BaseModel):
-    city: Optional[str] = Field(None, description="City name e.g. 'Seattle', 'Austin'")
+    city: Optional[str] = Field(None, description="City name e.g. 'Gurugram', 'Bengaluru', 'Chennai'")
     location_query: Optional[str] = Field(None, description="Neighborhood, landmark, or zip code")
     company_name: Optional[str] = Field(None, description="Developer or company name")
     project_name: Optional[str] = Field(None, description="Project or community name")
-    property_type: Optional[str] = Field(None, description="Type e.g. 'apartment', 'villa', 'commercial'")
+    property_type: Optional[str] = Field(None, description="Category or type e.g. 'residential', 'commercial', 'industrial', 'apartment', 'villa', 'plot'")
+    transaction_type: Optional[str] = Field(None, description="Transaction preference e.g. 'buy', 'rent', 'lease'")
     configuration_type: Optional[str] = Field(None, description="e.g. '1BHK', '2BHK', '3BHK', 'Studio', 'Penthouse'")
     min_budget: Optional[Decimal] = Field(None, ge=0, description="Minimum price in currency")
     max_budget: Optional[Decimal] = Field(None, ge=0, description="Maximum price in currency")
@@ -31,7 +32,8 @@ class SearchPropertiesToolInput(BaseModel):
     max_carpet_area: Optional[Decimal] = Field(None, gt=0, description="Max carpet area in sqft")
     required_amenities: Optional[List[str]] = Field(default_factory=list, description="Amenities required e.g. ['Gym', 'Swimming Pool']")
     availability_status: Optional[str] = Field(default="available", description="'available', 'all'")
-    limit: int = Field(default=10, ge=1, le=50)
+    show_all: bool = Field(default=False, description="Set to True when customer explicitly asks for all properties in a city or area")
+    limit: int = Field(default=10, ge=1, le=100)
 
 
 class GetPropertyDetailsToolInput(BaseModel):

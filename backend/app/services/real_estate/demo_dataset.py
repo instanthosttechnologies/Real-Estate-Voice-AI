@@ -337,10 +337,23 @@ class DemoDatasetService:
             if project_name and project_name.lower() not in pname:
                 continue
 
-            # Property type
-            ptype = str(proj.get("Project_Type") or proj.get("Property_Category") or "").lower()
-            if property_type and property_type.lower() not in ptype:
-                continue
+            # Property category and type filtering (supports residential, commercial, industrial, etc.)
+            pcategory = str(proj.get("Property_Category") or "").lower()
+            ptype_raw = str(proj.get("Project_Type") or "").lower()
+            combined_type = f"{pcategory} {ptype_raw}"
+            if property_type:
+                target_type = property_type.lower().strip()
+                if target_type == "residential":
+                    if not ("residential" in combined_type or "apartment" in combined_type or "villa" in combined_type or "plot" in combined_type or "floor" in combined_type or "township" in combined_type):
+                        continue
+                elif target_type == "commercial":
+                    if not ("commercial" in combined_type or "office" in combined_type or "retail" in combined_type or "mall" in combined_type or "hotel" in combined_type):
+                        continue
+                elif target_type == "industrial":
+                    if not ("industrial" in combined_type or "infrastructure" in combined_type or "warehous" in combined_type or "shed" in combined_type or "data centre" in combined_type):
+                        continue
+                elif target_type not in combined_type:
+                    continue
 
             # Check matching demo apartments & configurations for BHK / budget
             apts = self.project_demo_apartments.get(proj_id, [])

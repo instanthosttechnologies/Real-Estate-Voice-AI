@@ -52,7 +52,7 @@ def enable_demo_mode():
 # --- 1. Initial Greeting Verification ---
 
 def test_initial_greeting_exact_wording():
-    """Verify that the initial greeting matches: 'Hello, I'm your property assistant. How can I help you?'"""
+    """Verify that the initial greeting matches: 'Welcome! Thank you for being here. I'm your property assistant. How can I help you?'"""
     orch = VoiceSessionOrchestrator(
         session_id="test_greet_exact",
         driver=MockVoiceDriver(),
@@ -61,8 +61,8 @@ def test_initial_greeting_exact_wording():
         user_role="customer",
     )
     preamble = orch._build_system_preamble()
-    assert "Hello, I'm your property assistant. How can I help you?" in preamble
-    assert "1. Initial Greeting: Always open warmly and briefly with: 'Hello, I'm your property assistant. How can I help you?'" in preamble
+    assert "Welcome! Thank you for being here. I'm your property assistant. How can I help you?" in preamble
+    assert "1. Initial Greeting: Always open warmly, politely, and briefly with: 'Welcome! Thank you for being here. I'm your property assistant. How can I help you?'" in preamble
 
 
 def test_initial_greeting_with_customer_name():
@@ -76,7 +76,7 @@ def test_initial_greeting_with_customer_name():
     )
     orch.customer_name = "Vikram"
     preamble = orch._build_system_preamble()
-    assert "Hello Vikram! I'm your property assistant. How can I help you?" in preamble
+    assert "Welcome! Thank you for being here, Vikram. I'm your property assistant. How can I help you?" in preamble
 
 
 # --- Scenario A: Customer asks generally for properties ---
@@ -84,7 +84,8 @@ def test_initial_greeting_with_customer_name():
 def test_scenario_a_general_property_interest_strategy():
     """
     Scenario A: When a customer expresses broad or general property interest,
-    the strategy directs the assistant to ask at most two clarification questions before presenting results.
+    the strategy directs the assistant to ask property type (residential, commercial, industrial)
+    and preferred city or area.
     """
     orch = VoiceSessionOrchestrator(
         session_id="test_scenario_a",
@@ -94,11 +95,9 @@ def test_scenario_a_general_property_interest_strategy():
         user_role="customer",
     )
     preamble = orch._build_system_preamble()
-    assert "Maximum Two Initial Clarification Questions" in preamble
-    assert "ask at most TWO high-value clarification questions" in preamble
-    assert "Which area would you prefer?" in preamble
-    assert "Are you looking for a 2 BHK or 3 BHK?" in preamble
-    assert "Never force customers through a fixed or rigid questionnaire" in preamble
+    assert "Are you looking for residential, commercial, or industrial property?" in preamble
+    assert "Which city or area do you prefer?" in preamble
+    assert "Never force customers through a fixed questionnaire" in preamble
 
 
 # --- Scenario B: Customer provides city, BHK and budget immediately ---
@@ -116,7 +115,7 @@ def test_scenario_b_immediate_criteria_provided_skips_clarification():
         user_role="customer",
     )
     preamble = orch._build_system_preamble()
-    assert "If the customer already provides their city, BHK configuration, or budget upfront, IMMEDIATELY search and present matching properties without asking again" in preamble
+    assert "Do NOT repeat information already given" in preamble
 
     # Execute search directly with stated criteria
     args = SearchPropertiesToolInput(
