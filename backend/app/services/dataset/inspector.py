@@ -275,8 +275,13 @@ def inspect_dataset_workbook(
     # Cross-sheet relationships
     relationships = detect_cross_sheet_relationships(sheets_data)
 
-    # Pick the sheet with the most rows as primary sheet
-    primary_sheet = max(sheets_data.keys(), key=lambda s: sheets_data[s]["total_rows"])
+    # Prioritize master/projects sheet if present, otherwise sheet with the most rows
+    preferred_master_names = ["realestate_master", "real_estate_master", "master", "projects", "properties"]
+    matched_pref = next((s for s in sheets_data.keys() if s.lower() in preferred_master_names), None)
+    if matched_pref:
+        primary_sheet = matched_pref
+    else:
+        primary_sheet = max(sheets_data.keys(), key=lambda s: sheets_data[s]["total_rows"])
     total_primary_rows = sheets_data[primary_sheet]["total_rows"]
 
     # Gather candidate identifiers across worksheets

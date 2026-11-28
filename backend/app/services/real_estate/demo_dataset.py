@@ -305,6 +305,8 @@ class DemoDatasetService:
         project_name: Optional[str] = None,
         developer: Optional[str] = None,
         property_type: Optional[str] = None,
+        category: Optional[str] = None,
+        property_category: Optional[str] = None,
         bhk: Optional[int] = None,
         min_budget: Optional[float] = None,
         max_budget: Optional[float] = None,
@@ -313,6 +315,7 @@ class DemoDatasetService:
     ) -> List[Dict[str, Any]]:
         """
         Searches projects and matching demo apartments across all criteria.
+        Supports both specific property types (Apartment, Villa) and high-level categories (Residential, Commercial, Industrial).
         """
         results: List[Dict[str, Any]] = []
 
@@ -336,6 +339,26 @@ class DemoDatasetService:
             pname = str(proj.get("Project_Name") or "").lower()
             if project_name and project_name.lower() not in pname:
                 continue
+
+            # Category filtering
+            pcategory = str(proj.get("Property_Category") or "").lower()
+            ptype_raw = str(proj.get("Project_Type") or "").lower()
+            combined_type = f"{pcategory} {ptype_raw}"
+
+            cat_filter = category or property_category
+            if cat_filter:
+                target_cat = cat_filter.lower().strip()
+                if target_cat == "residential":
+                    if not ("residential" in pcategory or "residential" in combined_type or "apartment" in combined_type or "villa" in combined_type):
+                        continue
+                elif target_cat == "commercial":
+                    if not ("commercial" in pcategory or "commercial" in combined_type or "office" in combined_type or "retail" in combined_type or "mall" in combined_type):
+                        continue
+                elif target_cat == "industrial":
+                    if not ("industrial" in pcategory or "industrial" in combined_type or "infrastructure" in combined_type or "warehous" in combined_type or "data centre" in combined_type):
+                        continue
+                elif target_cat not in combined_type:
+                    continue
 
             # Property category and type filtering (supports residential, commercial, industrial, etc.)
             pcategory = str(proj.get("Property_Category") or "").lower()
