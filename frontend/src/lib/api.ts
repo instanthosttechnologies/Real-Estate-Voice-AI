@@ -619,6 +619,17 @@ export const api = {
       return res.json();
     },
 
+    async listProperties(params?: { category?: string; city?: string; property_type?: string; limit?: number }) {
+      const qs = new URLSearchParams();
+      if (params?.category) qs.set("category", params.category);
+      if (params?.city) qs.set("city", params.city);
+      if (params?.property_type) qs.set("property_type", params.property_type);
+      if (params?.limit) qs.set("limit", String(params.limit));
+      const res = await fetch(`${API_BASE}/customer/properties?${qs.toString()}`);
+      if (!res.ok) return { total_available_projects: 0, returned_count: 0, properties: [] };
+      return res.json();
+    },
+
     async getProfile() {
       const res = await fetchWithAuth("/customer/profile");
       if (!res.ok) throw new Error("Failed to load profile");

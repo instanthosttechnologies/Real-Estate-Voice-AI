@@ -146,123 +146,20 @@ export default function CustomerPortal() {
     }
   };
 
-  const handleSelectCategory = (cat: "residential" | "commercial" | "industrial") => {
+  const handleSelectCategory = async (cat: "residential" | "commercial" | "industrial") => {
     setSelectedCategory(cat);
-
-    const categoryProjects: Record<string, any[]> = {
-      residential: [
-        {
-          project_id: "PRJ_029",
-          project_name: "Godrej Aristocrat",
-          locality: "Sector 49, Golf Course Extension Road",
-          city: "Gurugram",
-          bhk: "3 BHK, 4 BHK Luxury",
-          price_range: "₹3.85 Cr – ₹5.50 Cr",
-          developer_name: "Godrej Properties",
-          amenities: "Clubhouse, Infinity Swimming Pool, Forest Trail, 24/7 Security",
-          possession_status: "December 2028",
-        },
-        {
-          project_id: "PRJ_098",
-          project_name: "Sobha Neopolis",
-          locality: "Panathur, Outer Ring Road",
-          city: "Bengaluru",
-          bhk: "2 BHK, 3 BHK, 4 BHK",
-          price_range: "₹1.75 Cr – ₹3.40 Cr",
-          developer_name: "Sobha Limited",
-          amenities: "Greek-Themed Clubhouse, Olympic Lap Pool, Tennis Court, Co-Working Lounge",
-          possession_status: "Ready for possession",
-        },
-        {
-          project_id: "PRJ_001",
-          project_name: "DLF The Arbour",
-          locality: "Sector 63, Golf Course Extension",
-          city: "Gurugram",
-          bhk: "4 BHK Ultra-Luxury",
-          price_range: "₹7.50 Cr – ₹9.00 Cr",
-          developer_name: "DLF Homes",
-          amenities: "Multi-Tier Clubhouse, Spa, Private Elevator Lobby, Concierge",
-          possession_status: "Mid 2027",
-        },
-      ],
-      commercial: [
-        {
-          project_id: "PRJ_015",
-          project_name: "DLF Cyber City",
-          locality: "DLF Phase 2",
-          city: "Gurugram",
-          bhk: "Grade-A Corporate Offices & Showrooms",
-          price_range: "₹2.50 Cr – ₹12.00 Cr",
-          developer_name: "DLF Commercial",
-          amenities: "High-Speed Elevators, Central HVAC, 100% Power Backup, Ample Parking",
-          possession_status: "Ready for possession",
-        },
-        {
-          project_id: "PRJ_074",
-          project_name: "Prestige Tech Park",
-          locality: "Marathahalli - Sarjapur Ring Road",
-          city: "Bengaluru",
-          bhk: "IT Tech Park & Commercial Spaces",
-          price_range: "₹1.80 Cr – ₹8.50 Cr",
-          developer_name: "Prestige Group",
-          amenities: "Food Court, Fiber Connectivity, EV Charging Stations, 24/7 Access",
-          possession_status: "Ready for possession",
-        },
-        {
-          project_id: "PRJ_042",
-          project_name: "Oberoi Commerz",
-          locality: "Goregaon East",
-          city: "Mumbai",
-          bhk: "Premium Executive Suites & Retail",
-          price_range: "₹3.20 Cr – ₹15.00 Cr",
-          developer_name: "Oberoi Realty",
-          amenities: "LEED Gold Certified, Grand Triple-Height Lobby, Valet Parking",
-          possession_status: "Ready for possession",
-        },
-      ],
-      industrial: [
-        {
-          project_id: "PRJ_112",
-          project_name: "Mahindra World City Industrial Park",
-          locality: "Chengalpattu",
-          city: "Chennai",
-          bhk: "Industrial Land & Manufacturing Units",
-          price_range: "₹4.50 Cr – ₹22.00 Cr",
-          developer_name: "Mahindra Lifespaces",
-          amenities: "Heavy Vehicle Freight Corridors, Dedicated Substation, Water Treatment",
-          possession_status: "Ready for possession",
-        },
-        {
-          project_id: "PRJ_115",
-          project_name: "ESR Oragadam Industrial Logistics",
-          locality: "Oragadam Industrial Corridor",
-          city: "Chennai",
-          bhk: "Grade-A Logistics & Warehousing Hub",
-          price_range: "₹5.20 Cr – ₹18.00 Cr",
-          developer_name: "ESR India",
-          amenities: "Dock Levelers, 12m Clear Height, FM2 Super Flat Flooring, Fire Sprinklers",
-          possession_status: "Ready for possession",
-        },
-        {
-          project_id: "PRJ_128",
-          project_name: "IndoSpace Industrial & Logistics Park",
-          locality: "Bavla Industrial Area",
-          city: "Ahmedabad",
-          bhk: "Industrial Factory & Logistics Sheds",
-          price_range: "₹3.80 Cr – ₹14.50 Cr",
-          developer_name: "IndoSpace",
-          amenities: "Container Parking, 24/7 CCTV Surveillance, High-Strength Flooring",
-          possession_status: "Ready for possession",
-        },
-      ],
-    };
-
-    const props = categoryProjects[cat] || [];
-    setRecommendedProperties(props);
     setSelectedPropertyIds(new Set());
     setPrimarySelectedProperty(null);
     setActiveOffers([]);
     setActiveGallery(null);
+
+    try {
+      const res = await api.customer.listProperties({ category: cat, limit: 3 });
+      setRecommendedProperties(res.properties || []);
+    } catch (err) {
+      console.error("Failed to fetch category properties:", err);
+      setRecommendedProperties([]);
+    }
 
     // If voice session is active, communicate selection to the voice AI
     if (voiceClientRef.current && isSessionActive) {

@@ -165,3 +165,30 @@ def get_project_offers(project_identifier: str, db: Session = Depends(get_db)):
     from app.services.real_estate.offer_service import OfferService
     return OfferService.get_active_offers_for_project(db, project_identifier)
 
+
+@router.get("/properties")
+def list_customer_properties(
+    category: Optional[str] = None,
+    city: Optional[str] = None,
+    property_type: Optional[str] = None,
+    limit: int = 3,
+):
+    """
+    Returns verified Actual_Project listings from the single authoritative master dataset.
+    Excludes Portfolio_Summary and Duplicate_Alias records.
+    """
+    from app.services.real_estate.demo_dataset import DemoDatasetService
+    demo_svc = DemoDatasetService.get_instance()
+    results = demo_svc.search_properties(
+        category=category,
+        city=city,
+        property_type=property_type,
+        limit=limit,
+    )
+    return {
+        "total_available_projects": len(demo_svc.projects),
+        "returned_count": len(results),
+        "properties": results,
+    }
+
+

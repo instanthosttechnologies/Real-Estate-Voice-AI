@@ -392,8 +392,11 @@ def query_universal_dataset(
             "voice_grounding": f"Our verified {target_dataset.name} dataset currently contains no records.",
         }
 
-    # 6. Apply Conversation Context (Follow-up handling)
-    candidate_records = list(raw_records)
+    # 6. Apply Conversation Context (Follow-up handling) & exclude non-saleable summary/alias records
+    candidate_records = [
+        r for r in raw_records
+        if str((r.raw_data or {}).get("Record_Type") or "").strip().lower() not in ("portfolio_summary", "duplicate_alias")
+    ]
     has_context_selection = False
     if conversation_context and conversation_context.get("selected_record_id"):
         ctx_id = str(conversation_context["selected_record_id"]).strip().lower()
