@@ -73,24 +73,63 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
         if not query_terms and args.required_amenities:
             query_terms = " ".join(args.required_amenities)
         if query_terms:
-            ds_res = query_dynamic_dataset(db, query_terms, limit=args.limit)
+            ds_res = query_dynamic_dataset(db, query_terms, limit=max(args.limit, 25))
             if ds_res.get("found") and ds_res.get("records"):
-                return AgentToolResponse(
-                    tool_name="search_properties",
-                    success=True,
-                    data={
-                        "dataset_grounded": True,
-                        "dataset_name": ds_res["dataset_name"],
-                        "dataset_version": ds_res["dataset_version"],
-                        "total_exact_matches": ds_res["returned_matches"],
-                        "exact_matches": ds_res["records"],
-                        "voice_grounding": ds_res["voice_grounding"],
-                    },
-                    anti_hallucination_guidance=(
-                        "State only the properties returned in exact_matches and use the voice_grounding summary. "
-                        "Never fabricate unlisted projects, prices, or configurations."
-                    ),
-                )
+                strict_records = ds_res["records"]
+                if args.city:
+                    c_low = args.city.strip().lower()
+                    strict_records = [
+                        r for r in strict_records
+                        if c_low in str((r.get("raw_attributes") or {}).get("City") or "").lower()
+                        or c_low in str((r.get("raw_attributes") or {}).get("Locality") or "").lower()
+                    ]
+                if args.property_type:
+                    pt_low = args.property_type.strip().lower()
+                    strict_records = [
+                        r for r in strict_records
+                        if pt_low in str((r.get("raw_attributes") or {}).get("Property_Type") or "").lower()
+                        or pt_low in str((r.get("raw_attributes") or {}).get("Property_Category") or "").lower()
+                    ]
+                strict_records = strict_records[:args.limit]
+                if strict_records:
+                    return AgentToolResponse(
+                        tool_name="search_properties",
+                        success=True,
+                        data={
+                            "dataset_grounded": True,
+                            "dataset_name": ds_res["dataset_name"],
+                            "dataset_version": ds_res["dataset_version"],
+                            "total_exact_matches": len(strict_records),
+                            "exact_matches": strict_records,
+                            "voice_grounding": ds_res["voice_grounding"],
+                        },
+                        anti_hallucination_guidance=(
+                            "State only the properties returned in exact_matches and use the voice_grounding summary. "
+                            "Never fabricate unlisted projects, prices, or configurations."
+                        ),
+                    )
+                else:
+                    pt_label = f"{args.property_type.lower()}s" if args.property_type else "properties"
+                    loc_label = f" in {args.city}" if args.city else ""
+                    no_match_msg = (
+                        f"I don't have any {pt_label} listed{loc_label} right now. "
+                        f"Would you like to explore {pt_label} in another location or other properties{loc_label}?"
+                    )
+                    return AgentToolResponse(
+                        tool_name="search_properties",
+                        success=True,
+                        data={
+                            "dataset_grounded": True,
+                            "dataset_name": ds_res["dataset_name"],
+                            "dataset_version": ds_res["dataset_version"],
+                            "total_exact_matches": 0,
+                            "exact_matches": [],
+                            "voice_grounding": no_match_msg,
+                        },
+                        anti_hallucination_guidance=(
+                            "Zero exact matches found. State the exact voice_grounding message and wait for customer confirmation before showing alternatives."
+                        ),
+                    )
 
     has_db_units = False
     if db is not None:
@@ -223,24 +262,63 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
         if not query_terms and args.required_amenities:
             query_terms = " ".join(args.required_amenities)
         if query_terms:
-            ds_res = query_dynamic_dataset(db, query_terms, limit=args.limit)
+            ds_res = query_dynamic_dataset(db, query_terms, limit=max(args.limit, 25))
             if ds_res.get("found") and ds_res.get("records"):
-                return AgentToolResponse(
-                    tool_name="search_properties",
-                    success=True,
-                    data={
-                        "dataset_grounded": True,
-                        "dataset_name": ds_res["dataset_name"],
-                        "dataset_version": ds_res["dataset_version"],
-                        "total_exact_matches": ds_res["returned_matches"],
-                        "exact_matches": ds_res["records"],
-                        "voice_grounding": ds_res["voice_grounding"],
-                    },
-                    anti_hallucination_guidance=(
-                        "State only the properties returned in exact_matches and use the voice_grounding summary. "
-                        "Never fabricate unlisted projects, prices, or configurations."
-                    ),
-                )
+                strict_records = ds_res["records"]
+                if args.city:
+                    c_low = args.city.strip().lower()
+                    strict_records = [
+                        r for r in strict_records
+                        if c_low in str((r.get("raw_attributes") or {}).get("City") or "").lower()
+                        or c_low in str((r.get("raw_attributes") or {}).get("Locality") or "").lower()
+                    ]
+                if args.property_type:
+                    pt_low = args.property_type.strip().lower()
+                    strict_records = [
+                        r for r in strict_records
+                        if pt_low in str((r.get("raw_attributes") or {}).get("Property_Type") or "").lower()
+                        or pt_low in str((r.get("raw_attributes") or {}).get("Property_Category") or "").lower()
+                    ]
+                strict_records = strict_records[:args.limit]
+                if strict_records:
+                    return AgentToolResponse(
+                        tool_name="search_properties",
+                        success=True,
+                        data={
+                            "dataset_grounded": True,
+                            "dataset_name": ds_res["dataset_name"],
+                            "dataset_version": ds_res["dataset_version"],
+                            "total_exact_matches": len(strict_records),
+                            "exact_matches": strict_records,
+                            "voice_grounding": ds_res["voice_grounding"],
+                        },
+                        anti_hallucination_guidance=(
+                            "State only the properties returned in exact_matches and use the voice_grounding summary. "
+                            "Never fabricate unlisted projects, prices, or configurations."
+                        ),
+                    )
+                else:
+                    pt_label = f"{args.property_type.lower()}s" if args.property_type else "properties"
+                    loc_label = f" in {args.city}" if args.city else ""
+                    no_match_msg = (
+                        f"I don't have any {pt_label} listed{loc_label} right now. "
+                        f"Would you like to explore {pt_label} in another location or other properties{loc_label}?"
+                    )
+                    return AgentToolResponse(
+                        tool_name="search_properties",
+                        success=True,
+                        data={
+                            "dataset_grounded": True,
+                            "dataset_name": ds_res["dataset_name"],
+                            "dataset_version": ds_res["dataset_version"],
+                            "total_exact_matches": 0,
+                            "exact_matches": [],
+                            "voice_grounding": no_match_msg,
+                        },
+                        anti_hallucination_guidance=(
+                            "Zero exact matches found. State the exact voice_grounding message and wait for customer confirmation before showing alternatives."
+                        ),
+                    )
 
     criteria = PropertySearchCriteria(
         city=args.city,
