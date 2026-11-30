@@ -179,13 +179,15 @@ def list_customer_properties(
     """
     from app.services.real_estate.demo_dataset import DemoDatasetService
     demo_svc = DemoDatasetService.get_instance()
-    results = demo_svc.search_properties(
+    all_matches = demo_svc.search_properties(
         category=category,
         city=city,
         property_type=property_type,
-        limit=limit,
+        limit=1000,
     )
+    results = all_matches[:limit]
     return {
+        "total_matching_results": len(all_matches),
         "total_available_projects": len(demo_svc.projects),
         "returned_count": len(results),
         "properties": results,
