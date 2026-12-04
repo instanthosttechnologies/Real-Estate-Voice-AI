@@ -45,6 +45,19 @@ def _tokenize_text(text: str) -> List[str]:
     return filtered if filtered else raw
 
 
+def _is_public_actual_project(attributes: Dict[str, Any]) -> bool:
+    """Honor workbook publication flags whenever a result carries verification metadata."""
+    row = attributes or {}
+    record_type = str(row.get("Record_Type") or "").strip().lower()
+    if record_type in {"portfolio_summary", "duplicate_alias"}:
+        return False
+    if record_type == "actual_project" or "Verification_Status" in row or "Publish_To_AI" in row:
+        verification = str(row.get("Verification_Status") or "").strip().lower()
+        publish = row.get("Publish_To_AI")
+        return verification == "verified" and publish in (True, "true", 1)
+    return True
+
+
 def _parse_numeric_value(val: Any) -> Optional[float]:
     """
     Safely parses float/int from strings, currency symbols, commas, and scientific notations.
@@ -308,7 +321,7 @@ def query_universal_dataset(
             "message": "No active dataset is currently registered for this company.",
             "total_matches": 0,
             "records": [],
-            "voice_grounding": "No active dataset is currently configured for this organization.",
+            "voice_grounding": "I can't find matching property information right now. Could you try a different location or property type?",
         }
 
     # 2. Schema Approval & Lifecycle Check
@@ -389,13 +402,14 @@ def query_universal_dataset(
             "dataset_version": target_dataset.version,
             "total_matches": 0,
             "records": [],
-            "voice_grounding": f"Our verified {target_dataset.name} dataset currently contains no records.",
+            "voice_grounding": "I can't find matching property information right now. Could you try a different location or property type?",
         }
 
     # 6. Apply Conversation Context (Follow-up handling) & exclude non-saleable summary/alias records
     candidate_records = [
         r for r in raw_records
         if str((r.raw_data or {}).get("Record_Type") or "").strip().lower() not in ("portfolio_summary", "duplicate_alias")
+        and _is_public_actual_project(r.raw_data or {})
     ]
     has_context_selection = False
     if conversation_context and conversation_context.get("selected_record_id"):
@@ -470,9 +484,7 @@ def query_universal_dataset(
         op = (aggregate_op or "count").lower()
         if op == "count":
             agg_result = {"operation": "count", "value": total_matches_count}
-            voice_summary = (
-                f"I found {total_matches_count} matching {domain} records in our verified dataset."
-            )
+            voice_summary = f"I found {total_matches_count} matching {domain} records."
             return {
                 "found": total_matches_count > 0,
                 "dataset_name": target_dataset.name,
@@ -532,6 +544,16 @@ def query_universal_dataset(
     # 12. Handle Zero Matches
     if not scored_records:
         query_desc = f" matching '{query_text}'" if query_text else ""
+        dataset_label = str(target_dataset.name or "").strip()
+        domain_lower = str(target_dataset.domain_name or "").lower()
+        if domain_lower in {"properties", "real estate", "realestate"} or dataset_label == "Master Sheet":
+            no_match_voice = f"I could not find properties{query_desc}."
+        elif domain_lower in {"vehicles", "vehicle inventory", "automobile", "automobile inventory"}:
+            no_match_voice = f"I could not find Vehicle Inventory{query_desc}."
+        elif dataset_label:
+            no_match_voice = f"I could not find {dataset_label}{query_desc}."
+        else:
+            no_match_voice = f"I could not find properties{query_desc}."
         return {
             "found": False,
             "dataset_id": str(target_dataset.id),
@@ -540,7 +562,7 @@ def query_universal_dataset(
             "domain_name": domain,
             "total_matches": 0,
             "records": [],
-            "voice_grounding": f"I searched our verified {target_dataset.name} dataset, but could not find {domain}{query_desc}.",
+            "voice_grounding": no_match_voice,
         }
 
     # 13. Build Output Records (Strict Data Leakage Protection)
@@ -585,7 +607,7 @@ def query_universal_dataset(
         # Standard voice response (up to 2 concise items)
         voice_grounding = " ".join(spoken_lines[:2])
         if total_matches_count > len(top_matches):
-            voice_grounding += f" We also have {total_matches_count - len(top_matches)} other matching options in this catalog."
+            voice_grounding += " There are more options if you'd like to see them."
 
     return {
         "found": True,

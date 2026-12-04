@@ -61,11 +61,26 @@ runTest("Customer portal displays live two-sided conversation transcript with ze
   const customerSrc = fs.readFileSync(path.join(rootDir, "src/app/customer/page.tsx"), "utf8");
 
   // Verify live conversation transcript panel & speaker labels
-  assert(customerSrc.includes("Live Conversation"), "Customer portal must display Live Conversation panel");
+  assert(customerSrc.includes("Voice Session"), "Customer portal must display the voice session panel");
   assert(customerSrc.includes("Robot"), "Customer portal must label Robot speaker");
   assert(customerSrc.includes("Customer"), "Customer portal must label Customer speaker");
   assert(customerSrc.includes("onTranscript"), "Customer portal must wire onTranscript handler");
-  assert(customerSrc.includes("Real-time voice conversation"), "Subtitle must be 'Real-time voice conversation'");
+  assert(customerSrc.includes("Browser voice preview (offline)"), "Mock sessions must be labelled as offline browser voice preview");
+  assert(customerSrc.includes("Nova Sonic voice session"), "Live sessions must identify Nova Sonic");
+  assert(!customerSrc.includes("Explore by Property Category"), "The static property category catalogue must not appear on the customer page");
+  assert(!customerSrc.includes("handleSelectCategory"), "Removing the static category UI must not leave a second search path");
+  assert(customerSrc.includes('<span>\u0939\u093f\u0902\u0926\u0940</span>'), "The language selector must render the Hindi label in Devanagari");
+  assert(!/[\u00c3\u00c2\u00e2\ufffd]/u.test(customerSrc), "Customer page source must not contain common UTF-8 mojibake or replacement characters");
+  assert(customerSrc.includes('driverMode === "mock" ? "Offline Preview"'), "Mock mode must not claim microphone activity");
+  assert(customerSrc.includes("Offline microphone recognition is unavailable"), "Offline preview must disclose recognition availability");
+  assert(customerSrc.includes('"Connection Error"') && customerSrc.includes('"Session Ended"') && customerSrc.includes('"Ready to Start"'), "Ready, error, and ended states must use one consistent inactive label");
+  assert(customerSrc.includes("React Strict Mode replays effect cleanup in Development"), "Unmount cleanup must release resources without forcing a false ended state");
+  assert(customerSrc.includes('driverMode === "mock" ? "Simulated Speaking" : "Speaking"'), "Mock speaking status must be visibly identified as simulated");
+  assert(customerSrc.includes("Select Start Conversation when you are ready to speak"), "The idle voice panel must explain how listening begins");
+  assert(customerSrc.includes('driverMode === "nova_sonic" && ["listening", "thinking", "speaking"].includes(voiceState)'), "Microphone activity must be shown only after live voice is ready");
+  assert(customerSrc.includes('isSessionActive && robotState === "DISCONNECTED" ? "Session Active"'), "A disconnected robot status must not claim a session ended while its voice session is active");
+  assert(customerSrc.includes('grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4'), "Inline cards must use one column on mobile and expand responsively");
+  assert(customerSrc.includes("min-w-0 whitespace-normal break-words"), "Long property names must wrap without causing mobile horizontal overflow");
 
   // Layout architecture: Initial centered presentation vs active 2-column layout
   assert(customerSrc.includes("conversationStarted &&"), "Transcript panel must only be rendered when conversation has started");
@@ -75,18 +90,35 @@ runTest("Customer portal displays live two-sided conversation transcript with ze
 
   // Automatic greeting & session start wiring
   assert(customerSrc.includes("onSessionStarted"), "Must handle onSessionStarted for automatic personalized greeting");
-  assert(customerSrc.includes('"GREETING"'), "Must transition to GREETING state on session initialization");
+  assert(customerSrc.includes("onDriverModeChange"), "Must wait for the backend to identify the active voice driver");
 
   // Ensure speech-first interaction: NO manual text typing inputs
-  assert(!customerSrc.includes("<input"), "Customer portal must not have text input fields");
+  assert(!/<input[^>]*type="(text|email|search|password)"/i.test(customerSrc), "Customer portal must not have text-entry input fields");
   assert(!customerSrc.includes("<textarea"), "Customer portal must not have textarea input fields");
 
   // Must have microphone & voice controls
-  assert(customerSrc.includes("VoiceOrb"), "Customer portal must feature VoiceOrb audio visualizer");
+  assert(customerSrc.includes("RobotAvatar3D"), "Customer portal must feature RobotAvatar3D 3D robot");
+  assert(!customerSrc.includes("OrbVisualizer"), "Customer portal must not include OrbVisualizer");
   assert(customerSrc.includes("handleStartSession"), "Customer portal must provide conversation start trigger");
   assert(customerSrc.includes("handleStopSession"), "Customer portal must provide conversation stop trigger");
   assert(customerSrc.includes("handleInterrupt"), "Customer portal must provide voice interruption control");
   assert(customerSrc.includes("Site Visit Confirmed"), "Customer portal must support dynamic site visit confirmation card");
+});
+
+runTest("Welcome and advisor pages use clean photographic art with React-owned UI", () => {
+  const page = fs.readFileSync(path.join(rootDir, "src/app/page.tsx"), "utf8");
+  const styles = fs.readFileSync(path.join(rootDir, "src/app/globals.css"), "utf8");
+  const photo = fs.readFileSync(path.join(rootDir, "public/design/estate-scenery-background.webp"));
+
+  assert(page.includes('/design/robot-reference-art.png'), "Welcome illustration must use the standalone robot artwork");
+  assert(page.includes("Hello! I'm your property assistant. How can I help you today?"), "Welcome screen must render the approved greeting as real React text");
+  assert(styles.includes(".bm-greeting-bubble::after") && styles.includes("@media (max-width: 950px)"), "Greeting bubble must have a CSS tail and responsive layout");
+  assert(!page.includes('/design/welcome-robot-scene.png'), "Do not use an illustration with baked-in text and card fragments");
+  assert(styles.includes("url('/design/estate-scenery-background.webp')"), "Welcome and advisor backgrounds must use the supplied clean estate photograph");
+  assert(styles.includes("background-size:cover, cover") && styles.includes("background-position: center center, center center"), "Photographic background must cover and stay centered responsively");
+  assert(!styles.includes("/design/estate-scenery.webp"), "Do not use the screenshot-derived scenery image as a full-page background");
+  assert(photo.subarray(0, 4).toString("ascii") === "RIFF" && photo.subarray(8, 12).toString("ascii") === "WEBP", "Supplied scenery must be a valid WebP image");
+  assert(page.includes("bm-entry-card-customer") && page.includes("bm-entry-card-admin"), "Welcome and Admin cards must remain real React controls");
 });
 
 // ----------------------------------------------------------------------------
@@ -133,6 +165,19 @@ runTest("API client implements JWT storage, automatic refresh rotation, and Bear
   assert(apiSrc.includes("Bearer"), "API client must send Bearer authorization header");
   assert(apiSrc.includes("/auth/refresh"), "API client must rotate tokens via /auth/refresh on 401");
   assert(apiSrc.includes("clearStoredSession"), "API client must clear credentials on logout or refresh expiration");
+});
+
+runTest("Returning customer can load mocked OTP from the Development inbox", () => {
+  const loginSrc = fs.readFileSync(path.join(rootDir, "src/app/login/page.tsx"), "utf8");
+  const customerOtpFormStart = loginSrc.indexOf('<form onSubmit={handleCustomerVerifyOtp}');
+  const devInboxButton = loginSrc.indexOf('otpDeliveryMode === "development_test_inbox"');
+  const customerOtpFormEnd = loginSrc.indexOf("</form>", customerOtpFormStart);
+
+  assert(customerOtpFormStart >= 0, "Customer OTP verification form must exist");
+  assert(devInboxButton > customerOtpFormStart && devInboxButton < customerOtpFormEnd,
+    "Development inbox control must be inside the customer OTP form");
+  assert(loginSrc.includes("Load the code from the Development test inbox. No email was sent."),
+    "Mocked delivery must not imply a real email was sent");
 });
 
 console.log("------------------------------------------------------------------");

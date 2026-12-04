@@ -198,7 +198,7 @@ export function mapBackendEventToRobotState(
       const success = eventData.success;
 
       // Positive celebration for successful site visit booking
-      if (toolName === "book_site_visit" && success) {
+      if (toolName === "book_site_visit" && success && eventData.data?.saved === true) {
         return "HAPPY";
       }
 

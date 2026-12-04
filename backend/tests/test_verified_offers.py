@@ -1,7 +1,9 @@
 import pytest
 from datetime import date, datetime, timezone
 from sqlalchemy.orm import Session
-from app.db.session import SessionLocal
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from app.db.base import Base
 from app.models.offer import PropertyOffer
 from app.schemas.agent_tools import GetPropertyOffersToolInput
 from app.services.real_estate.offer_service import OfferService
@@ -12,11 +14,12 @@ from app.services.voice.mock_driver import MockVoiceDriver
 
 @pytest.fixture
 def db_session():
-    db = SessionLocal()
-    try:
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(bind=engine)
+    with Session(engine) as db:
         yield db
-    finally:
-        db.close()
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
 
 
 def test_offer_service_active_verification(db_session: Session):
@@ -59,7 +62,7 @@ def test_offer_service_active_verification(db_session: Session):
     assert len(no_offers) == 0
 
 
-def test_tool_get_property_offers_dispatch(db_session: Session):
+def test_tool_get_property_offers_dispatch(db_session: Session, monkeypatch):
     """Verifies tool_get_property_offers returns structured responses and exact anti-hallucination guidance."""
     # 1. Project without active offer (e.g. PRJ_029 or PRJ_001) returns strictly safe negative response
     input_args = GetPropertyOffersToolInput(project_identifier="PRJ_029")
@@ -70,9 +73,16 @@ def test_tool_get_property_offers_dispatch(db_session: Session):
     assert "never fabricate" in resp.anti_hallucination_guidance.lower()
 
     # 2. Verified active project returns confirmed offer details
+    from app.core.config import settings
+    from app.services.real_estate.demo_dataset import DemoDatasetService
+    project = next(
+        project for project in DemoDatasetService.get_instance().projects.values()
+        if DemoDatasetService.get_instance()._is_publishable_project(project)
+    )
+    monkeypatch.setattr(settings, "DEMO_DATASET_MODE", True)
     test_offer = PropertyOffer(
-        project_id="PRJ_TEMP_ACTIVE",
-        property_name="Verified Active Project",
+        project_id=project["Project_ID"],
+        property_name=project["Project_Name"],
         offer_title="Official Privilege",
         discount_type="percentage",
         discount_value=2.0,
@@ -88,7 +98,7 @@ def test_tool_get_property_offers_dispatch(db_session: Session):
     db_session.commit()
 
     try:
-        input_active = GetPropertyOffersToolInput(project_identifier="PRJ_TEMP_ACTIVE")
+        input_active = GetPropertyOffersToolInput(project_identifier=project["Project_ID"])
         resp_active = tool_get_property_offers(db_session, input_active)
         assert resp_active.success is True
         assert resp_active.data["has_offers"] is True
@@ -117,6 +127,7 @@ async def test_mock_driver_offer_intent_english():
     driver = MockVoiceDriver()
     session_id = "test_offer_sess_en"
     await driver.start_session(session_id, prompt_preamble="Assistant", tools=[], language="en-US")
+    driver._selected_properties[session_id] = {"project_id": "PRJ_005", "project_name": "ONE Midtown"}
 
     # Clear initial greeting events
     queue = driver._session_queues[session_id]
@@ -133,6 +144,7 @@ async def test_mock_driver_offer_intent_english():
     tool_reqs = [e for e in events if e.event_type.value == "tool_use_request"]
     assert len(tool_reqs) >= 1
     assert tool_reqs[0].tool_request_payload.tool_name == "get_property_offers"
+    assert tool_reqs[0].tool_request_payload.arguments["project_identifier"] == "PRJ_005"
 
 
 @pytest.mark.asyncio
@@ -141,6 +153,7 @@ async def test_mock_driver_offer_intent_hindi():
     driver = MockVoiceDriver()
     session_id = "test_offer_sess_hi"
     await driver.start_session(session_id, prompt_preamble="Assistant", tools=[], language="hi-IN")
+    driver._selected_properties[session_id] = {"project_id": "PRJ_005", "project_name": "ONE Midtown"}
 
     queue = driver._session_queues[session_id]
     while not queue.empty():
@@ -156,6 +169,7 @@ async def test_mock_driver_offer_intent_hindi():
     tool_reqs = [e for e in events if e.event_type.value == "tool_use_request"]
     assert len(tool_reqs) >= 1
     assert tool_reqs[0].tool_request_payload.tool_name == "get_property_offers"
+    assert tool_reqs[0].tool_request_payload.arguments["project_identifier"] == "PRJ_005"
 
 
 @pytest.mark.asyncio

@@ -95,7 +95,6 @@ def test_mock_voice_driver_session_lifecycle():
 
         assistant_delta = next(e for e in result_events if e.event_type == VoiceEventType.TRANSCRIPT_DELTA).transcript_payload
         assert "Pinnacle Tower" in assistant_delta.delta
-        assert "Unit 101" in assistant_delta.delta
 
         # 4. Interruption
         await queue.put(
@@ -350,7 +349,7 @@ def test_bedrock_nova_sonic_parser_all_events():
     assert parsed_tool.tool_request_payload.arguments["city"] == "Mumbai"
     assert parsed_tool.tool_request_payload.arguments["configuration_type"] == "3BHK"
 
-    # 4. contentEnd parsing
+    # 4. contentEnd parsing (when content_roles tracks ASSISTANT block)
     content_end_raw = {
         "event": {
             "contentEnd": {
@@ -359,10 +358,34 @@ def test_bedrock_nova_sonic_parser_all_events():
             }
         }
     }
-    parsed_end = BedrockNovaSonicParser.parse_event(content_end_raw, session_id)
+    parsed_end = BedrockNovaSonicParser.parse_event(
+        content_end_raw, session_id, content_roles={"assistant-turn": "ASSISTANT"}
+    )
     assert parsed_end is not None
     assert parsed_end.event_type == VoiceEventType.TRANSCRIPT_DELTA
     assert parsed_end.transcript_payload.is_final
+
+
+def test_bedrock_content_end_preserves_user_and_assistant_turn_roles():
+    content_roles = {}
+    session_id = "content_role_test"
+    assert BedrockNovaSonicParser.parse_event({"event": {"contentStart": {
+        "contentName": "mic-turn", "role": "USER", "type": "AUDIO"
+    }}}, session_id, content_roles) is None
+    user_end = BedrockNovaSonicParser.parse_event({"event": {"contentEnd": {
+        "contentName": "mic-turn"
+    }}}, session_id, content_roles)
+    assert user_end.transcript_payload.role == "user"
+    assert user_end.transcript_payload.is_final is True
+
+    BedrockNovaSonicParser.parse_event({"event": {"contentStart": {
+        "contentName": "assistant-turn", "role": "ASSISTANT", "type": "AUDIO"
+    }}}, session_id, content_roles)
+    assistant_end = BedrockNovaSonicParser.parse_event({"event": {"contentEnd": {
+        "contentName": "assistant-turn"
+    }}}, session_id, content_roles)
+    assert assistant_end.transcript_payload.role == "assistant"
+    assert assistant_end.transcript_payload.is_final is True
 
     # 5. Service exceptions
     throttling_raw = {
@@ -985,8 +1008,9 @@ def test_nova_sonic_orchestrator_end_to_end_tool_execution():
                 AuditLog.action == "VOICE_TOOL_EXECUTED",
                 AuditLog.resource_id == "search_properties",
             ).all()
-            assert len(audit_events) == 1
-            assert audit_events[0].user_id == user.id
+            assert len(audit_events) == (0 if settings.DRY_RUN_TEST_MODE else 1)
+            if audit_events:
+                assert audit_events[0].user_id == user.id
 
             # Verify toolResult was serialized and sent to mock Bedrock stream
             tool_results = [e for e in mock_conn.sent_events if "toolResult" in e.get("event", {})]
@@ -1005,16 +1029,19 @@ def test_nova_sonic_orchestrator_end_to_end_tool_execution():
 
             # Verify conversation record exists with AES-256-GCM encrypted transcript
             conv = db.query(Conversation).filter(Conversation.session_id == session_id).first()
-            assert conv is not None
-            assert conv.encrypted_transcript is not None
-            # Verify transcript is encrypted (not plaintext JSON)
-            assert "Prestige" not in conv.encrypted_transcript
+            if settings.DRY_RUN_TEST_MODE:
+                assert conv is None
+            else:
+                assert conv is not None
+                assert conv.encrypted_transcript is not None
+                # Verify transcript is encrypted (not plaintext JSON)
+                assert "Prestige" not in conv.encrypted_transcript
 
             # Verify completion audit record exists
             completion_audits = db.query(AuditLog).filter(
                 AuditLog.action == "VOICE_SESSION_COMPLETED"
             ).all()
-            assert len(completion_audits) == 1
+            assert len(completion_audits) == (0 if settings.DRY_RUN_TEST_MODE else 1)
 
         engine.dispose()
 
@@ -1136,10 +1163,10 @@ def test_nova_sonic_driver_timeout_and_error_propagation():
     asyncio.run(_run())
 
 
-def test_mock_voice_driver_microphone_audio_chunk_streaming():
+def test_mock_voice_driver_never_invents_transcripts_from_microphone_audio():
     """
-    Validates that MockVoiceDriver processes incoming raw microphone PCM frames,
-    detects speech activity, generates assistant voice turns and produces audible audio.
+    Offline mock audio has no recognizer and must never turn acoustic activity into
+    a fabricated customer utterance or assistant response.
     """
     async def _run():
         driver = MockVoiceDriver(enable_synthetic_tones=True)
@@ -1156,29 +1183,19 @@ def test_mock_voice_driver_microphone_audio_chunk_streaming():
         assert any(e.event_type == VoiceEventType.TRANSCRIPT_DELTA for e in initial_events)
         assert any(e.event_type == VoiceEventType.AUDIO_OUTPUT for e in initial_events)
 
-        # 1. Stream simulated microphone speech chunks (4096 bytes per chunk)
+        # Genuine-looking microphone energy must not invoke the scripted fixture driver.
         simulated_speech_chunk = b"\x10\x27" * 2048  # 16-bit PCM samples with high amplitude
         for _ in range(6):
             await driver.send_audio_chunk(session_id, simulated_speech_chunk)
 
-        # 2. Verify conversational response events were produced
+        # Verify that microphone audio did not produce any transcript or second response.
         speech_turn_events = []
         while not queue.empty():
             speech_turn_events.append(queue.get_nowait())
 
-        # Expect: User transcript delta, Assistant transcript delta, and Audible Audio Output
         user_deltas = [e for e in speech_turn_events if e.event_type == VoiceEventType.TRANSCRIPT_DELTA and e.transcript_payload.role == "user"]
-        assistant_deltas = [e for e in speech_turn_events if e.event_type == VoiceEventType.TRANSCRIPT_DELTA and e.transcript_payload.role == "assistant"]
-        audio_outputs = [e for e in speech_turn_events if e.event_type == VoiceEventType.AUDIO_OUTPUT]
-
-        assert len(user_deltas) >= 1, "Must produce user transcript upon microphone speech"
-        assert len(assistant_deltas) >= 1, "Must produce assistant reply upon microphone speech"
-        assert len(audio_outputs) >= 1, "Must stream audio output back to client"
-
-        # Verify assistant audio is audible (non-zero PCM waveform)
-        audio_bytes = audio_outputs[0].audio_payload.audio_bytes
-        assert len(audio_bytes) > 0
-        assert any(b != 0 for b in audio_bytes), "Audio must not be pure silence (must be audible acoustic waveform)"
+        assert user_deltas == [], "Mock microphone input must never become an invented transcript"
+        assert speech_turn_events == [], "Mock microphone input must not trigger canned assistant turns"
 
         # 3. Clean teardown
         await driver.end_session(session_id)

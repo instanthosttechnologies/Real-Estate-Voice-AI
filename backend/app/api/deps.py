@@ -2,11 +2,12 @@ import uuid
 from collections.abc import Callable
 
 import jwt
+from app.core.development_auth import local_development_auto_login_allowed
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.customer import Customer
 from app.models.user import User
-from fastapi import Depends, HTTPException, Security, status
+from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import (
     HTTPAuthorizationCredentials,
     HTTPBearer,
@@ -125,6 +126,12 @@ def get_current_user(
     if not isinstance(token_role, str):
         raise _authentication_error("Token missing a valid role")
 
+    if token_role == "customer":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Customer accounts cannot access staff or admin endpoints.",
+        )
+
     user = db.get(User, user_id)
 
     if not user:
@@ -179,6 +186,7 @@ def require_role(
 
 
 def get_current_customer(
+    request: Request = None,
     credentials: HTTPAuthorizationCredentials | None = Security(security_scheme),
     db: Session = Depends(get_db),
 ):
@@ -198,6 +206,11 @@ def get_current_customer(
     """
 
     payload = _decode_credentials(credentials)
+
+    if payload.get("development_only") is True and (
+        request is None or not local_development_auto_login_allowed(request.scope)
+    ):
+        raise _authentication_error("Development test session is not valid in this environment")
 
     if payload.get("role") != "customer":
         raise HTTPException(
@@ -280,3 +293,33 @@ def get_current_customer(
     # The actual ORM object is returned only when both
     # verification checks have passed.
     return customer
+
+
+def get_current_actor(
+    request: Request = None,
+    credentials: HTTPAuthorizationCredentials | None = Security(security_scheme),
+    db: Session = Depends(get_db),
+):
+    """
+    Resolves either a verified Customer ('customer', Customer) or an authorized
+    admin/sales User ('staff', User). Unauthenticated requests raise HTTP 401;
+    unverified customers or unauthorized roles raise HTTP 403.
+    """
+    payload = _decode_credentials(credentials)
+    role = str(payload.get("role") or "").strip().lower()
+    if role == "customer":
+        customer = get_current_customer(request=request, credentials=credentials, db=db)
+        if not getattr(customer, "is_verified", False):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Verified customer session required.",
+            )
+        return ("customer", customer)
+
+    user = get_current_user(credentials=credentials, db=db)
+    if user.role not in {"admin", "super_owner", "super_admin", "sales_manager"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operation not permitted for this account role.",
+        )
+    return ("staff", user)

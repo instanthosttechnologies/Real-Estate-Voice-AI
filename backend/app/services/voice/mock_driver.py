@@ -14,6 +14,12 @@ from app.services.voice.base import (
     VoiceEventType,
     VoiceServerEvent,
 )
+from app.services.real_estate.requirements import extract_requirements_from_text
+from app.services.real_estate.utterance import (
+    extract_property_ordinal,
+    is_show_all_request,
+    normalize_property_terms,
+)
 
 logger = logging.getLogger("mock_voice_driver")
 
@@ -45,6 +51,7 @@ class MockVoiceDriver(VoiceDriver):
         self._session_languages: Dict[str, str] = {}
         self._session_voices: Dict[str, str] = {}
         self._last_searched_properties: Dict[str, List[Dict[str, Any]]] = {}
+        self._selected_properties: Dict[str, Dict[str, Any]] = {}
 
     @property
     def provider_name(self) -> str:
@@ -53,6 +60,12 @@ class MockVoiceDriver(VoiceDriver):
     @property
     def model_id(self) -> str:
         return self._model_id
+
+    async def set_language(self, session_id: str, language: str, voice_id: Optional[str] = None) -> None:
+        if session_id in self._session_queues:
+            self._session_languages[session_id] = language
+            if voice_id:
+                self._session_voices[session_id] = voice_id
 
     def _generate_synthetic_pcm_audio(
         self,
@@ -153,10 +166,14 @@ class MockVoiceDriver(VoiceDriver):
             else:
                 greeting = f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {display_name} जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?" if display_name else "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
         else:
-            if display_name:
-                greeting = f"Welcome! Thank you for being here, {display_name}. I'm your property assistant. How can I help you?"
-            else:
-                greeting = "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
+            first_name = display_name.split()[0].strip(",.!") if display_name else None
+            if first_name and first_name.islower():
+                first_name = first_name.capitalize()
+            greeting = (
+                f"Welcome back, {first_name}! I'm your property assistant. How can I help you today?"
+                if first_name else
+                "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
+            )
 
         await queue.put(
             VoiceServerEvent(
@@ -184,195 +201,15 @@ class MockVoiceDriver(VoiceDriver):
             )
 
     async def send_audio_chunk(self, session_id: str, audio_bytes: bytes) -> None:
-        """Processes incoming raw user microphone PCM audio and simulates voice conversation."""
+        """Reject offline microphone audio because no local speech recognizer is configured."""
         if session_id not in self._session_queues:
             logger.warning(f"[MockVoiceDriver] Audio chunk received for unknown session: {session_id[:8]}...")
             return
-
-        queue = self._session_queues[session_id]
-        if self._interrupted_sessions.get(session_id, False):
-            self._interrupted_sessions[session_id] = False
-
-        self._session_audio_frame_count[session_id] = (
-            self._session_audio_frame_count.get(session_id, 0) + 1
+        logger.debug(
+            "[VoiceDiagnostic] source=mock_offline input=audio ignored reason=no_local_stt "
+            "sample_rate=24000 channels=1 bytes=%d",
+            len(audio_bytes),
         )
-        total_frames = self._session_audio_frame_count[session_id]
-
-        # Calculate RMS energy of 16-bit linear PCM chunk
-        energy = self._calculate_audio_energy(audio_bytes)
-
-        # Voice Activity Detection (VAD) threshold based strictly on acoustic vocal energy
-        # (Fix: never treat empty silent mic buffers as speech simply because buffer length >= 4096)
-        is_speech = energy > 1200.0
-
-        if is_speech:
-            self._session_speech_frames[session_id] = (
-                self._session_speech_frames.get(session_id, 0) + 1
-            )
-            self._session_silence_frames[session_id] = 0
-        else:
-            if self._session_speech_frames.get(session_id, 0) > 0:
-                self._session_silence_frames[session_id] = (
-                    self._session_silence_frames.get(session_id, 0) + 1
-                )
-
-        speech_count = self._session_speech_frames.get(session_id, 0)
-        silence_count = self._session_silence_frames.get(session_id, 0)
-
-        # End of utterance detection:
-        # User spoke at least 3 chunks (~500ms) and paused for 2 chunks (~300ms)
-        # OR accumulated 6 speech chunks (~1 second of speaking)
-        if (speech_count >= 3 and silence_count >= 2) or speech_count >= 6:
-            self._session_speech_frames[session_id] = 0
-            self._session_silence_frames[session_id] = 0
-            self._session_turn_count[session_id] = (
-                self._session_turn_count.get(session_id, 0) + 1
-            )
-            turn = self._session_turn_count[session_id]
-
-            logger.info(
-                f"[MockVoiceDriver] Session {session_id[:8]}... detected speech turn #{turn} "
-                f"(total audio frames received: {total_frames})"
-            )
-
-            await self._simulate_speech_turn(session_id, turn, queue)
-
-    async def _simulate_speech_turn(self, session_id: str, turn: int, queue: asyncio.Queue) -> None:
-        """Simulates conversational turn from user speech with realistic multi-turn progression."""
-        if turn == 1:
-            # Turn 1: Initial user greeting / acoustic check: "Hey, hello, can you hear me?"
-            user_text = "Hey, hello, can you hear me?"
-            assistant_reply = (
-                "Hello! Yes, I hear you loud and clear. I am your real estate AI advisor. "
-                "I can search genuine property inventory, check live prices, and book site visits. "
-                "What type of property or location are you looking for?"
-            )
-            # 1. User utterance
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
-                    session_id=session_id,
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta=user_text, is_final=True),
-                )
-            )
-            # Brief pause for thinking state
-            await asyncio.sleep(0.05)
-            # 2. Assistant response transcript
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
-                    session_id=session_id,
-                    transcript_payload=TranscriptDeltaPayload(role="assistant", delta=assistant_reply, is_final=True),
-                )
-            )
-            # 3. Audible synthetic PCM audio response only if explicitly enabled
-            if self.enable_synthetic_tones:
-                await queue.put(
-                    VoiceServerEvent(
-                        event_type=VoiceEventType.AUDIO_OUTPUT,
-                        session_id=session_id,
-                        audio_payload=AudioOutputPayload(
-                            audio_bytes=self._generate_synthetic_pcm_audio(duration_ms=1000, freq=440.0),
-                            sample_rate=24000,
-                        ),
-                    )
-                )
-
-        elif turn == 2:
-            # Turn 2: Property search inquiry -> triggers genuine database search tool!
-            user_text = "I am looking for a 2BHK flat in Mumbai within 1.5 crore."
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
-                    session_id=session_id,
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta=user_text, is_final=True),
-                )
-            )
-            await asyncio.sleep(0.05)
-            # Trigger real search_properties tool on DB
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TOOL_USE_REQUEST,
-                    session_id=session_id,
-                    tool_request_payload=ToolUseRequestPayload(
-                        tool_name="search_properties",
-                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
-                        arguments={
-                            "city": "Mumbai",
-                            "configuration_type": "2BHK",
-                            "currency": "INR",
-                            "limit": 5,
-                        },
-                    ),
-                )
-            )
-
-        elif turn == 3:
-            # Turn 3: Site visit request
-            user_text = "Can I schedule a site visit for this weekend?"
-            assistant_reply = (
-                "I would be delighted to arrange a site visit! Our model residences and sales galleries are open this Saturday and Sunday from 9 AM to 6 PM. "
-                "Would you prefer a morning or afternoon appointment?"
-            )
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
-                    session_id=session_id,
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta=user_text, is_final=True),
-                )
-            )
-            await asyncio.sleep(0.05)
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
-                    session_id=session_id,
-                    transcript_payload=TranscriptDeltaPayload(role="assistant", delta=assistant_reply, is_final=True),
-                )
-            )
-            if self.enable_synthetic_tones:
-                await queue.put(
-                    VoiceServerEvent(
-                        event_type=VoiceEventType.AUDIO_OUTPUT,
-                        session_id=session_id,
-                        audio_payload=AudioOutputPayload(
-                            audio_bytes=self._generate_synthetic_pcm_audio(duration_ms=1200, freq=493.88),
-                            sample_rate=24000,
-                        ),
-                    )
-                )
-
-        else:
-            # Turn 4+: General assistance
-            user_text = "Thank you, that was very helpful."
-            assistant_reply = (
-                "You are very welcome! Feel free to ask about floor plans, payment schedules, or nearby amenities whenever you are ready."
-            )
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
-                    session_id=session_id,
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta=user_text, is_final=True),
-                )
-            )
-            await asyncio.sleep(0.05)
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
-                    session_id=session_id,
-                    transcript_payload=TranscriptDeltaPayload(role="assistant", delta=assistant_reply, is_final=True),
-                )
-            )
-            if self.enable_synthetic_tones:
-                await queue.put(
-                    VoiceServerEvent(
-                        event_type=VoiceEventType.AUDIO_OUTPUT,
-                        session_id=session_id,
-                        audio_payload=AudioOutputPayload(
-                            audio_bytes=self._generate_synthetic_pcm_audio(duration_ms=800, freq=523.25),
-                            sample_rate=24000,
-                        ),
-                    )
-                )
 
     async def send_text_input(self, session_id: str, text: str) -> None:
         """Processes conversational customer utterances and generates simulated model turns / tool calls."""
@@ -414,7 +251,9 @@ class MockVoiceDriver(VoiceDriver):
             return
 
         # 3. Conversational intent detection for natural simulation
-        t = clean_text.lower()
+        t = normalize_property_terms(clean_text)
+        requirements = extract_requirements_from_text(clean_text)
+        ordinal = extract_property_ordinal(clean_text)
         is_hindi = self._session_languages.get(session_id, "en-US").lower().startswith("hi") or any(
             "\u0900" <= c <= "\u097f" for c in clean_text
         )
@@ -422,7 +261,20 @@ class MockVoiceDriver(VoiceDriver):
         # A. Show Property Images intent
         if any(w in t for w in ["picture", "pictures", "photo", "photos", "image", "images", "gallery", "तस्वीरें", "तस्वीर", "फोटो", "फोटोज", "इमेज"]):
             last_props = self._last_searched_properties.get(session_id, [])
-            proj_ident = last_props[0].get("property_name", "Godrej Aristocrat") if last_props else "Godrej Aristocrat"
+            target = (
+                last_props[ordinal - 1]
+                if ordinal and 0 < ordinal <= len(last_props)
+                else self._selected_properties.get(session_id) or (last_props[0] if last_props and ordinal is None else None)
+            )
+            if not target:
+                reply = "पहले दिखाई गई सूची में वह विकल्प नहीं है।" if is_hindi else "That option is not in the current recommendation list."
+                await queue.put(VoiceServerEvent(
+                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                    session_id=session_id,
+                    transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True),
+                ))
+                return
+            self._selected_properties[session_id] = target
             await queue.put(
                 VoiceServerEvent(
                     event_type=VoiceEventType.TOOL_USE_REQUEST,
@@ -430,7 +282,7 @@ class MockVoiceDriver(VoiceDriver):
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="show_property_images",
                         tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
-                        arguments={"property_identifier": proj_ident},
+                        arguments={"project_id": target.get("project_id")},
                     ),
                 )
             )
@@ -439,9 +291,16 @@ class MockVoiceDriver(VoiceDriver):
         # A2. Offers and Discounts intent
         if any(w in t for w in ["offer", "offers", "discount", "discounts", "deal", "deals", "benefit", "benefits", "छूट", "ऑफर", "डिस्काउंट"]):
             last_props = self._last_searched_properties.get(session_id, [])
-            proj_ident = "PRJ_029"
-            if last_props:
-                proj_ident = last_props[0].get("project_id") or last_props[0].get("property_name", "PRJ_029")
+            target = self._selected_properties.get(session_id)
+            if not target:
+                reply = "कृपया पहले कोई प्रॉपर्टी चुनें।" if is_hindi else "Please select a property first."
+                await queue.put(VoiceServerEvent(
+                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                    session_id=session_id,
+                    transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True),
+                ))
+                return
+            proj_ident = target.get("project_id") or target.get("project_name")
             await queue.put(
                 VoiceServerEvent(
                     event_type=VoiceEventType.TOOL_USE_REQUEST,
@@ -455,25 +314,25 @@ class MockVoiceDriver(VoiceDriver):
             )
             return
 
-        # B. Site Visit booking intent
-        if any(w in t for w in ["visit", "tour", "appointment", "book", "विजिट", "देखने आना", "घूमने आना", "रविवार", "सोमवार", "मंगलवार", "बुधवार", "गुरुवार", "शुक्रवार", "शनिवार", "कल", "परसों"]):
-            last_props = self._last_searched_properties.get(session_id, [])
-            proj_ident = last_props[0].get("property_name", "Godrej Aristocrat") if last_props else "Godrej Aristocrat"
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TOOL_USE_REQUEST,
-                    session_id=session_id,
-                    tool_request_payload=ToolUseRequestPayload(
-                        tool_name="book_site_visit",
-                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
-                        arguments={
-                            "project_name": proj_ident,
-                            "visit_date": "day after tomorrow",
-                            "time_slot": "02:00 PM - 03:00 PM",
-                        },
-                    ),
-                )
+        # Offline preview can only collect a preferred time; it cannot verify or book.
+        visit_terms = (
+            "visit", "site", "tour", "appointment", "book", "saturday", "sunday", "weekend", "schedule",
+            "\u0938\u093e\u0907\u091f", "\u0935\u093f\u091c\u093c\u093f\u091f", "\u0936\u0928\u093f\u0935\u093e\u0930",
+            "\u0930\u0935\u093f\u0935\u093e\u0930", "\u0926\u0947\u0916\u0928\u0947 \u0906\u0928\u093e",
+            "\u0926\u0947\u0916\u0928\u0947 \u091c\u093e\u0928\u093e", "\u0918\u0942\u092e\u0928\u0947 \u0906\u0928\u093e",
+            "\u0918\u0942\u092e\u0928\u0947 \u091c\u093e\u0928\u093e", "\u092e\u0941\u0932\u093e\u0915\u093e\u0924",
+        )
+        if any(term in clean_text.lower() for term in visit_terms):
+            reply = (
+                "\u092e\u0947\u0930\u0947 \u092a\u093e\u0938 \u0907\u0938 \u092a\u094d\u0930\u0949\u092a\u0930\u094d\u091f\u0940 \u0915\u0947 \u0935\u093f\u091c\u093c\u093f\u091f \u0938\u092e\u092f \u092f\u093e \u0909\u092a\u0932\u092c\u094d\u0927\u0924\u093e \u0915\u0940 \u092a\u0941\u0937\u094d\u091f\u093f \u0928\u0939\u0940\u0902 \u0939\u0948\u0964 \u0906\u092a \u0915\u094c\u0928-\u0938\u0940 \u0924\u093e\u0930\u0940\u0916 \u0914\u0930 \u0938\u092e\u092f \u092a\u0938\u0902\u0926 \u0915\u0930\u0947\u0902\u0917\u0947? \u0906\u092a\u0915\u093e \u0905\u0928\u0941\u0930\u094b\u0927 \u0905\u092a\u0941\u0937\u094d\u091f \u0930\u0939\u0947\u0917\u093e।"
+                if is_hindi else
+                "I don't have verified visiting hours or availability. What date and time would you prefer? Your request would be unconfirmed."
             )
+            await queue.put(VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=session_id,
+                transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True),
+            ))
             return
 
         # B2. Broad "I'm looking for a property" inquiry -> Ask property category
@@ -493,136 +352,99 @@ class MockVoiceDriver(VoiceDriver):
                     transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True),
                 )
             )
-            return
-
-        # C. Property Search intent
-        if any(w in t for w in ["search", "apartment", "flat", "bhk", "villa", "looking for", "property", "budget", "commercial", "residential", "industrial", "office", "प्रॉपर्टी", "फ्लैट", "अपार्टमेंट", "बीएचके", "चाहिए", "देखना", "बजट", "आवासीय", "वाणिज्यिक", "औद्योगिक"]):
-            # Trigger search_properties
-            city = None
-            city_map = {
-                "chennai": "Chennai", "चेन्नई": "Chennai", "चेन्नै": "Chennai",
-                "mumbai": "Mumbai", "मुंबई": "Mumbai",
-                "bengaluru": "Bengaluru", "bangalore": "Bengaluru", "बेंगलुरु": "Bengaluru", "बैंगलोर": "Bengaluru",
-                "pune": "Pune", "पुणे": "Pune",
-                "delhi": "Delhi", "दिल्ली": "Delhi",
-                "gurgaon": "Gurugram", "gurugram": "Gurugram", "गुड़गांव": "Gurugram", "गुरुग्राम": "Gurugram",
-                "hyderabad": "Hyderabad", "हैदराबाद": "Hyderabad",
-                "kolkata": "Kolkata", "कोलकाता": "Kolkata",
-                "ahmedabad": "Ahmedabad", "अहमदाबाद": "Ahmedabad",
-                "noida": "Noida", "नोएडा": "Noida",
-                "seattle": "Seattle", "austin": "Austin", "denver": "Denver",
-            }
-            for c_kw, c_val in city_map.items():
-                if c_kw in t:
-                    city = c_val
-                    break
-
-            # If user specifies property type but no city/area, ask city/area
-            prop_type = None
-            if any(w in t for w in ["commercial", "वाणिज्यिक", "ऑफिस", "office"]):
-                prop_type = "commercial"
-            elif any(w in t for w in ["industrial", "औद्योगिक", "warehouse", "वेयरहाउस"]):
-                prop_type = "industrial"
-            elif any(w in t for w in ["residential", "आवासीय", "home", "flat", "apartment", "villa", "bhk"]):
-                prop_type = "residential"
-
-            if prop_type and not city and not any(k in t for k in ["gurugram", "chennai", "bengaluru", "mumbai", "pune", "delhi", "noida", "ahmedabad"]):
-                if is_hindi:
-                    reply = "आप किस शहर या इलाके में प्रॉपर्टी देखना पसंद करेंगे?"
-                else:
-                    reply = "Which city or area do you prefer?"
+            if self.enable_synthetic_tones:
                 await queue.put(
                     VoiceServerEvent(
-                        event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                        event_type=VoiceEventType.AUDIO_OUTPUT,
                         session_id=session_id,
-                        transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True),
+                        audio_payload=AudioOutputPayload(
+                            audio_bytes=self._generate_synthetic_pcm_audio(duration_ms=150),
+                            sample_rate=24000,
+                        ),
                     )
                 )
+            return
+
+        # C. Ordinal selection/details and property search use the shared requirements parser.
+        if ordinal is not None and any(token in t for token in ("property", "properties", "details", "about", "show", "select", "choose", "price", "photos")):
+            last_props = self._last_searched_properties.get(session_id, [])
+            if ordinal > len(last_props):
+                reply = "\u0935\u0939 \u0935\u093f\u0915\u0932\u094d\u092a \u0926\u093f\u0916\u093e\u0908 \u0917\u0908 \u0938\u0942\u091a\u0940 \u092e\u0947\u0902 \u0928\u0939\u0940\u0902 \u0939\u0948\u0964" if is_hindi else "That option is not in the current recommendation list."
+                await queue.put(VoiceServerEvent(event_type=VoiceEventType.TRANSCRIPT_DELTA, session_id=session_id, transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True)))
+                return
+            target = last_props[ordinal - 1]
+            self._selected_properties[session_id] = target
+            asks_price = any(word in t for word in ("price", "cost"))
+            await queue.put(VoiceServerEvent(
+                event_type=VoiceEventType.TOOL_USE_REQUEST,
+                session_id=session_id,
+                tool_request_payload=ToolUseRequestPayload(
+                    tool_name="get_property_price" if asks_price else "get_property_details",
+                    tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
+                    arguments={"unit_id": target.get("project_id")},
+                ),
+            ))
+            return
+
+        selected = self._selected_properties.get(session_id)
+        if selected and any(token in t for token in ("price", "cost", "features", "amenities", "details", "main features")):
+            wants_price = any(token in t for token in ("price", "cost"))
+            await queue.put(VoiceServerEvent(
+                event_type=VoiceEventType.TOOL_USE_REQUEST,
+                session_id=session_id,
+                tool_request_payload=ToolUseRequestPayload(
+                    tool_name="get_property_price" if wants_price else "get_property_details",
+                    tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
+                    arguments={"unit_id": selected.get("project_id")},
+                ),
+            ))
+            return
+
+        has_search_intent = (
+            is_show_all_request(clean_text)
+            or requirements.preferred_city is not None
+            or requirements.preferred_location is not None
+            or requirements.property_type is not None
+            or requirements.configuration_type is not None
+            or requirements.budget_min is not None
+            or requirements.budget_max is not None
+            or any(word in t for word in ("search", "looking for", "need a property", "want a property", "property", "properties"))
+        )
+        if has_search_intent:
+            if requirements.property_type and not requirements.preferred_city and not requirements.preferred_location:
+                reply = "आप किस शहर या इलाके में देख रहे हैं?" if is_hindi else "Which city or area do you prefer?"
+                await queue.put(VoiceServerEvent(event_type=VoiceEventType.TRANSCRIPT_DELTA, session_id=session_id, transcript_payload=TranscriptDeltaPayload(role="assistant", delta=reply, is_final=True)))
                 return
 
-            config = None
-            if any(w in t for w in ["2bhk", "2 bhk", "2 बीएचके", "दो बीएचके"]):
-                config = "2BHK"
-            elif any(w in t for w in ["3bhk", "3 bhk", "3 बीएचके", "तीन बीएचके"]):
-                config = "3BHK"
-            elif any(w in t for w in ["1bhk", "1 bhk", "1 बीएचके", "एक बीएचके"]):
-                config = "1BHK"
-            elif any(w in t for w in ["4bhk", "4 bhk", "4 बीएचके", "चार बीएचके"]):
-                config = "4BHK"
-
-            show_all = any(w in t for w in ["all properties", "all listings", "list all", "show all", "list everything", "सारी प्रॉपर्टी", "सभी प्रॉपर्टी", "सब दिखाओ"])
-            currency = "USD" if any(w in t for w in ["dollar", "usd", "$"]) else "INR"
-
-            args_dict: Dict[str, Any] = {"limit": 100 if show_all else 5, "currency": currency, "show_all": show_all}
-            if city:
-                args_dict["city"] = city
-            if prop_type:
-                args_dict["property_type"] = prop_type
-            if config:
-                args_dict["configuration_type"] = config
-
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TOOL_USE_REQUEST,
-                    session_id=session_id,
-                    tool_request_payload=ToolUseRequestPayload(
-                        tool_name="search_properties",
-                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
-                        arguments=args_dict,
-                    ),
-                )
-            )
-        elif any(w in t for w in ["picture", "photo", "image", "gallery", "तस्वीर", "तस्वीरें", "फोटो"]):
-            target = "the second property" if any(w in t for w in ["second", "2nd", "दूसरी"]) else (
-                "the third property" if any(w in t for w in ["third", "3rd", "तीसरी"]) else (
-                    "the first property" if any(w in t for w in ["first", "1st", "पहली"]) else None
-                )
-            )
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TOOL_USE_REQUEST,
-                    session_id=session_id,
-                    tool_request_payload=ToolUseRequestPayload(
-                        tool_name="show_property_images",
-                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
-                        arguments={"project_name": target} if target else {},
-                    ),
-                )
-            )
-        elif any(w in t for w in ["show the", "tell me about the", "select the", "choose the"]) and any(w in t for w in ["property", "second", "third", "first", "प्रॉपर्टी", "दूसरी", "तीसरी", "पहली"]):
-            target = "the second property" if any(w in t for w in ["second", "2nd", "दूसरी"]) else (
-                "the third property" if any(w in t for w in ["third", "3rd", "तीसरी"]) else (
-                    "the first property" if any(w in t for w in ["first", "1st", "पहली"]) else None
-                )
-            )
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TOOL_USE_REQUEST,
-                    session_id=session_id,
-                    tool_request_payload=ToolUseRequestPayload(
-                        tool_name="get_property_details",
-                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
-                        arguments={"unit_id": target} if target else {},
-                    ),
-                )
-            )
-        elif "price" in t or "cost" in t or "कीमत" in t or "दाम" in t:
-            target = "the second property" if any(w in t for w in ["second", "2nd", "दूसरी"]) else (
-                "the third property" if any(w in t for w in ["third", "3rd", "तीसरी"]) else (
-                    "the first property" if any(w in t for w in ["first", "1st", "पहली"]) else None
-                )
-            )
-            await queue.put(
-                VoiceServerEvent(
-                    event_type=VoiceEventType.TOOL_USE_REQUEST,
-                    session_id=session_id,
-                    tool_request_payload=ToolUseRequestPayload(
-                        tool_name="get_property_price",
-                        tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
-                        arguments={"unit_id": target} if target else {},
-                    ),
-                )
-            )
+            show_all = is_show_all_request(clean_text)
+            args_dict: Dict[str, Any] = {
+                "limit": 100 if show_all else 3,
+                "currency": requirements.currency,
+                "show_all": show_all,
+            }
+            if requirements.preferred_city:
+                args_dict["city"] = requirements.preferred_city
+            if requirements.preferred_location:
+                args_dict["location_query"] = requirements.preferred_location
+            if requirements.property_type:
+                args_dict["property_type"] = requirements.property_type
+            if requirements.configuration_type:
+                args_dict["configuration_type"] = requirements.configuration_type
+            if requirements.budget_min is not None:
+                args_dict["min_budget"] = float(requirements.budget_min)
+            if requirements.budget_max is not None:
+                args_dict["max_budget"] = float(requirements.budget_max)
+            args_dict["required_amenities"] = requirements.desired_amenities
+            await queue.put(VoiceServerEvent(
+                event_type=VoiceEventType.TOOL_USE_REQUEST,
+                session_id=session_id,
+                tool_request_payload=ToolUseRequestPayload(
+                    tool_name="search_properties",
+                    tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
+                    arguments=args_dict,
+                ),
+            ))
+            return
         elif any(w in t for w in ["human", "agent", "broker", "transfer", "representative", "एजेंट", "सलाहकार"]):
             await queue.put(
                 VoiceServerEvent(
@@ -643,12 +465,12 @@ class MockVoiceDriver(VoiceDriver):
             if is_hindi:
                 reply = (
                     f"मैं आपकी आवश्यकता समझ गई: '{clean_text}'। "
-                    "क्या आप चाहेंगे कि मैं हमारे डेटाबेस में उपलब्ध प्रॉपर्टी खोजूँ या कीमतें बताऊँ?"
+                    "क्या मैं आपके लिए उपयुक्त प्रॉपर्टी खोजूँ या कीमत बताऊँ?"
                 )
             else:
                 reply = (
                     f"I understand your requirement: '{clean_text}'. "
-                    "Would you like me to search available units in our database or check pricing?"
+                    "Would you like me to find suitable properties or check pricing?"
                 )
             await queue.put(
                 VoiceServerEvent(
@@ -687,54 +509,51 @@ class MockVoiceDriver(VoiceDriver):
         is_hindi = self._session_languages.get(session_id, "en-US").lower().startswith("hi")
 
         if is_error:
-            reply = f"क्षमा करें, समस्या आई: {result.get('error_message', 'Tool execution failed')}." if is_hindi else f"I apologize, but I encountered an issue: {result.get('error_message', 'Tool execution failed')}."
+            if result.get("tool_name") == "get_property_price":
+                reply = "इस प्रॉपर्टी की कीमत की जानकारी अभी उपलब्ध नहीं है।" if is_hindi else "Price information for this property is currently unavailable."
+            else:
+                reply = f"क्षमा करें, समस्या आई: {result.get('error_message', 'Tool execution failed')}." if is_hindi else f"I apologize, but I encountered an issue: {result.get('error_message', 'Tool execution failed')}."
         else:
             data = result.get("data", {})
             tool_name = result.get("tool_name", "")
 
             if tool_name == "search_properties":
-                props = data if isinstance(data, list) else data.get("properties", [])
+                props = data if isinstance(data, list) else (data.get("properties") or data.get("exact_matches") or [])
                 if props:
+                    if isinstance(data, dict) and data.get("show_all"):
+                        props = data.get("all_matches") or props
                     self._last_searched_properties[session_id] = props
-                    p = props[0]
-                    try:
-                        price_num = float(p.get("base_price", 0))
-                        price_str = f"{price_num:,.0f}"
-                    except Exception:
-                        price_str = str(p.get("base_price", ""))
-
+                    self._selected_properties[session_id] = props[0]
+                    names = [str(item.get("project_name") or item.get("property_name") or "") for item in props[:3]]
+                    names = [name for name in names if name]
                     if is_hindi:
-                        if len(props) == 1:
-                            reply = (
-                                f"मैंने हमारे सत्यापित डेटाबेस में 1 प्रॉपर्टी खोजी हैं। "
-                                f"जैसे कि {p.get('property_name', 'प्रोजेक्ट')} में {p.get('configuration_type', '')} लेआउट उपलब्ध है। "
-                                f"क्या आप इसके बारे में और जानना चाहेंगे?"
-                            )
-                        else:
-                            reply = (
-                                f"मैंने हमारे सत्यापित डेटाबेस में {len(props)} प्रॉपर्टी खोजी हैं। "
-                                f"जैसे कि {p.get('property_name', 'प्रोजेक्ट')} में {p.get('configuration_type', '')} लेआउट उपलब्ध है। "
-                                f"आप किस प्रॉपर्टी के बारे में जानना चाहेंगे?"
-                            )
+                        reply = f"{len(props)} प्रॉपर्टी विकल्प स्क्रीन पर दिखाए हैं।"
                     else:
-                        unit_str = f" Unit {p.get('unit_number')}" if p.get("unit_number") else ""
-                        top_names = [f"Property {i+1} — {x.get('property_name') or x.get('project_name')}" for i, x in enumerate(props[:3])]
-                        summary_props = ", ".join(top_names)
-                        reply = (
-                            f"I found {len(props)} verified matching properties: {summary_props}{unit_str}. "
-                            f"Which property would you like to explore?"
+                        grounding = data.get("voice_grounding") if isinstance(data, dict) else None
+                        names_text = ", ".join(names)
+                        reply = grounding or (
+                            f"I found {len(props)} matching properties. {names_text} is shown on your screen."
+                            if names_text else f"I found {len(props)} matching properties. They are shown on your screen."
                         )
+                    if any(item.get("is_demo_preview") for item in props):
+                        reply = ("ये अप्रमाणित डेमो विकल्प हैं, प्रकाशित लिस्टिंग नहीं।" if is_hindi else
+                                 "These are unverified demo previews, not published listings.")
                 else:
-                    if data.get("category_missing"):
-                        reply = data.get("voice_grounding") or ("मैंने हमारे सत्यापित डेटाबेस में देखा, लेकिन इस शहर में यह श्रेणी उपलब्ध नहीं है।" if is_hindi else "I checked our verified catalog, and we currently do not have listings in this category here. Would you like to check other categories or cities?")
+                    if is_hindi:
+                        reply = "इस शहर और श्रेणी में कोई प्रकाशित, सत्यापित लिस्टिंग नहीं मिली।"
                     else:
-                        reply = "मैंने सत्यापित रिकॉर्ड देखे, लेकिन इस विवरण से मेल खाती कोई प्रॉपर्टी नहीं मिली। क्या आप बजट या लोकेशन बदलना चाहेंगे?" if is_hindi else "I checked our live records, but no properties currently match those exact specifications. Would you like to adjust your budget or location?"
+                        reply = data.get("voice_grounding") or "I couldn't find any published, verified listings matching those details."
             elif tool_name == "show_property_images":
                 reply = "ज़रूर, ये रही तस्वीरें।" if is_hindi else "Sure, here are the pictures."
             elif tool_name == "get_property_price":
                 pname = data.get("property_name") or data.get("project_name") or "the selected property"
-                price_val = data.get("formatted_price") or data.get("spoken_price_script") or data.get("price_range") or "₹85 Lakhs"
-                reply = f"{pname} का सत्यापित मूल्य {price_val} है।" if is_hindi else f"The verified price for {pname} is {price_val}."
+                price_val = data.get("spoken_price_script")
+                if not price_val or "unavailable" in str(price_val).lower() or "not applicable" in str(price_val).lower():
+                    reply = "इस प्रॉपर्टी की कीमत की जानकारी अभी उपलब्ध नहीं है।" if is_hindi else f"Price information for {pname} is currently unavailable."
+                elif data.get("is_demo_mode"):
+                    reply = f"{pname} की संकेतात्मक डेमो कीमत: {price_val}" if is_hindi else f"{pname}: indicative demo price {price_val}"
+                else:
+                    reply = f"{pname} की कीमत {price_val} है।" if is_hindi else f"The price for {pname} is {price_val}."
             elif tool_name == "get_property_offers":
                 if data.get("has_offers") and data.get("offers"):
                     first_o = data["offers"][0]
@@ -752,27 +571,26 @@ class MockVoiceDriver(VoiceDriver):
                 else:
                     reply = "इस प्रॉपर्टी के लिए अभी कोई सत्यापित ऑफर उपलब्ध नहीं है।" if is_hindi else "I don't have a confirmed offer for this property right now."
             elif tool_name == "get_property_details":
-                pname = data.get("property_name") or data.get("project_name") or "Godrej Aristocrat"
-                price_val = data.get("spoken_price_script") or data.get("price_range") or "around ₹1.2 to 1.8 Cr (indicative demo price)"
-                features = data.get("key_features") or "clubhouse, gymnasium, and 24/7 security"
-                benefits = data.get("key_benefits") or "prime sector connectivity and expansive green views"
-                if is_hindi:
-                    reply = f"{pname}: सांकेतिक मूल्य {price_val}। मुख्य विशेषताएँ: {features}। मुख्य लाभ: {benefits}। क्या आप इसके बारे में और जानना चाहेंगे?"
+                pname = data.get("project_name") or data.get("property_name") or "This property"
+                raw_features = data.get("key_features") or data.get("verified_key_features") or []
+                raw_amenities = data.get("amenities") or data.get("verified_amenities") or []
+                if isinstance(raw_features, str):
+                    raw_features = [item.strip() for item in raw_features.split(",") if item.strip()]
+                if isinstance(raw_amenities, str):
+                    raw_amenities = [item.strip() for item in raw_amenities.split(",") if item.strip()]
+                highlights = list(dict.fromkeys([str(value) for value in raw_features + raw_amenities]))[:3]
+                if data.get("is_demo_preview"):
+                    reply = "यह अप्रमाणित डेमो प्रीव्यू है, प्रकाशित लिस्टिंग नहीं।" if is_hindi else "This is an unverified demo preview, not a published listing."
+                elif highlights:
+                    reply = f"{pname}: " + (", ".join(highlights) + "?" if is_hindi else ", ".join(highlights) + ".")
                 else:
-                    reply = f"{pname}: indicative price {price_val}. Key features include {features}, with {benefits}. Would you like to know more?"
+                    reply = (f"{pname} के सत्यापित फीचर अभी पुष्टि नहीं हैं।" if is_hindi else
+                             f"Verified features and amenities for {pname} are not currently confirmed.")
             elif tool_name == "book_site_visit":
-                if is_hindi:
-                    reply = (
-                        f"आपकी साइट विजिट {data.get('project_name', 'प्रोजेक्ट')} के लिए "
-                        f"{data.get('scheduled_start', '')} पर सफलतापूर्वक बुक हो गई है। "
-                        f"हमारे प्रतिनिधि {data.get('assigned_agent_name', '')} आपका स्वागत करेंगे।"
-                    )
+                if data.get("saved") is not True:
+                    reply = "यह केवल एक सिमुलेशन था; आपकी विज़िट सेव या कन्फर्म नहीं हुई है।" if is_hindi else "This was only a simulation; your site visit was not saved or confirmed."
                 else:
-                    reply = (
-                        f"Your site visit appointment is successfully confirmed for "
-                        f"{data.get('scheduled_start', '')} at {data.get('project_name', 'the project')}. "
-                        f"Our sales advisor {data.get('assigned_agent_name', '')} will welcome you."
-                    )
+                    reply = data.get("spoken_confirmation") or "Your site visit has been saved and confirmed."
             elif tool_name in ["transfer_to_human", "request_human_handoff"]:
                 reply = (
                     f"मैंने आपकी प्राथमिकता टिकट #{data.get('handoff_ticket_id', data.get('ticket_id', 'QUEUED'))} दर्ज कर दी है। वरिष्ठ सलाहकार आपसे संपर्क करेंगे।" if is_hindi else

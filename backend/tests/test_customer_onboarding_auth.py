@@ -188,6 +188,75 @@ def test_customer_onboard_returning_customer_unverified(
     assert resp.is_verified is False
 
 
+def test_customer_onboard_rejects_contacts_owned_by_separate_customers(
+    db_session: Session,
+):
+    """Conflicting identifiers remain a support case; never merge accounts."""
+    phone_owner = Customer(
+        full_name="Phone Owner",
+        phone="+919111111111",
+        email="phone-owner@example.com",
+        is_verified=True,
+    )
+    email_owner = Customer(
+        full_name="Email Owner",
+        phone="+919222222222",
+        email="email-owner@example.com",
+        is_verified=True,
+    )
+    db_session.add_all([phone_owner, email_owner])
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as error:
+        onboard_customer(
+            CustomerOnboardRequest(
+                full_name="Claimant",
+                phone="+919111111111",
+                email="email-owner@example.com",
+            ),
+            db=db_session,
+            req=DummyRequest(),
+        )
+
+    assert error.value.status_code == 409
+    assert db_session.query(Customer).count() == 2
+
+
+def test_customer_onboard_fails_closed_for_duplicate_email_accounts(
+    db_session: Session,
+):
+    """An ambiguous email must never select an arbitrary customer record."""
+    db_session.add_all([
+        Customer(
+            full_name="First Owner",
+            phone="+919333333333",
+            email="shared@example.com",
+            is_verified=True,
+        ),
+        Customer(
+            full_name="Second Owner",
+            phone="+919444444444",
+            email="SHARED@example.com",
+            is_verified=True,
+        ),
+    ])
+    db_session.commit()
+
+    with pytest.raises(HTTPException) as error:
+        onboard_customer(
+            CustomerOnboardRequest(
+                full_name="Claimant",
+                phone="+919333333333",
+                email="shared@example.com",
+            ),
+            db=db_session,
+            req=DummyRequest(),
+        )
+
+    assert error.value.status_code == 409
+    assert db_session.query(Customer).count() == 2
+
+
 def test_unverified_customer_anti_disclosure_routes(
     db_session: Session,
 ):
@@ -381,6 +450,7 @@ def test_customer_otp_request_and_verification(
 
     def fake_send_otp(channel, destination, code):
         sent_messages.append((channel, destination, code))
+        return channel
 
     monkeypatch.setattr(
         auth,
@@ -391,7 +461,9 @@ def test_customer_otp_request_and_verification(
     # 1. Existing customer record
     cust = Customer(
         full_name="Rajesh Gupta",
-        phone="+919555566666",
+        # Legacy records can retain display punctuation even though requests
+        # are normalized before matching.
+        phone="+91 95555 66666",
         email="rajesh@realty.com",
         is_verified=False,
     )
@@ -404,7 +476,7 @@ def test_customer_otp_request_and_verification(
     session_response = onboard_customer(
         CustomerOnboardRequest(
             full_name="Rajesh Gupta",
-            phone="+919555566666",
+            phone="+91-95555-66666",
             email="rajesh@realty.com",
         ),
         db=db_session,
@@ -422,7 +494,7 @@ def test_customer_otp_request_and_verification(
     otp_resp = request_customer_otp(
         CustomerOTPRequest(
             phone="+919555566666",
-            channel="sms",
+            channel="email",
         ),
         db=db_session,
         credentials=credentials,
@@ -436,8 +508,8 @@ def test_customer_otp_request_and_verification(
 
     channel, destination, valid_otp = sent_messages[0]
 
-    assert channel == "sms"
-    assert destination == "+919555566666"
+    assert channel == "email"
+    assert destination == "rajesh@realty.com"
     assert len(valid_otp) == 6
     assert valid_otp.isdigit()
 
@@ -457,7 +529,7 @@ def test_customer_otp_request_and_verification(
             CustomerOTPVerifyRequest(
                 phone="+919555566666",
                 otp_code=wrong_otp,
-                channel="sms",
+                channel="email",
             ),
             db=db_session,
             credentials=credentials,
@@ -473,7 +545,7 @@ def test_customer_otp_request_and_verification(
         CustomerOTPVerifyRequest(
             phone="+919555566666",
             otp_code=valid_otp,
-            channel="sms",
+            channel="email",
         ),
         db=db_session,
         credentials=credentials,

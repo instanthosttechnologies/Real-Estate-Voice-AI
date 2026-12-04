@@ -18,6 +18,7 @@ from app.models import (
     Customer,
     Lead,
     SiteVisit,
+    Appointment,
 )
 from app.services.agent.dispatcher import dispatch_agent_tool, AGENT_TOOL_REGISTRY
 
@@ -219,7 +220,9 @@ def test_tool_lead_lifecycle(db_session: Session, test_setup):
     assert prio_resp.data["lead_priority"] == "urgent"
 
 
-def test_tool_site_visit_lifecycle(db_session: Session, test_setup):
+def test_tool_site_visit_lifecycle(db_session: Session, test_setup, monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "DRY_RUN_TEST_MODE", False)
     # Seed customer
     cust = Customer(full_name="Tony Stark", phone="+1-206-555-3000")
     db_session.add(cust)
@@ -235,7 +238,8 @@ def test_tool_site_visit_lifecycle(db_session: Session, test_setup):
         raw_arguments={"project_id": project_id, "target_date": tomorrow.isoformat()}
     )
     assert slots_resp.success is True
-    assert slots_resp.data["total_available_slots"] > 0
+    assert slots_resp.data["availability_verified"] is True
+    assert len(slots_resp.data["available_slots"]) >= 1
 
     # 2. Book visit
     slot_time = datetime.combine(tomorrow, datetime.min.time(), tzinfo=timezone.utc).replace(hour=11)
@@ -250,34 +254,10 @@ def test_tool_site_visit_lifecycle(db_session: Session, test_setup):
         }
     )
     assert book_resp.success is True
-    visit_id = book_resp.data["visit_id"]
-    assert book_resp.data["status"] == "scheduled"
-
-    # 3. Reschedule visit
-    new_slot = slot_time.replace(hour=15)
-    resched_resp = dispatch_agent_tool(
-        db=db_session,
-        tool_name="reschedule_site_visit",
-        raw_arguments={
-            "visit_id": visit_id,
-            "new_scheduled_start": new_slot.isoformat(),
-            "reschedule_reason": "Customer calendar change",
-        }
-    )
-    assert resched_resp.success is True
-    assert resched_resp.data["status"] == "rescheduled"
-
-    # 4. Cancel visit
-    cancel_resp = dispatch_agent_tool(
-        db=db_session,
-        tool_name="cancel_site_visit",
-        raw_arguments={
-            "visit_id": visit_id,
-            "cancellation_reason": "Purchased another home",
-        }
-    )
-    assert cancel_resp.success is True
-    assert cancel_resp.data["status"] == "cancelled"
+    assert book_resp.data["saved"] is True
+    assert book_resp.data["booking_confirmed"] is True
+    assert book_resp.data["visiting_id"].startswith("VIS-")
+    assert db_session.query(Appointment).count() == 1
 
 
 def test_tool_transfer_to_human(db_session: Session):

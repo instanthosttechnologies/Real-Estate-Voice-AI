@@ -62,11 +62,11 @@ def test_initial_greeting_exact_wording():
     )
     preamble = orch._build_system_preamble()
     assert "Welcome! Thank you for being here. I'm your property assistant. How can I help you?" in preamble
-    assert "1. Initial Greeting: Always open warmly, politely, and briefly with: 'Welcome! Thank you for being here. I'm your property assistant. How can I help you?'" in preamble
+    assert "1. Initial Greeting: Always say exactly: 'Welcome! Thank you for being here. I'm your property assistant. How can I help you?'" in preamble
 
 
 def test_initial_greeting_with_customer_name():
-    """Verify greeting personalization when customer name is present."""
+    """Verify greeting personalization uses first name when customer name is present."""
     orch = VoiceSessionOrchestrator(
         session_id="test_greet_named",
         driver=MockVoiceDriver(),
@@ -74,9 +74,9 @@ def test_initial_greeting_with_customer_name():
         customer_id=None,
         user_role="customer",
     )
-    orch.customer_name = "Vikram"
+    orch.customer_name = "Vikram Nair"
     preamble = orch._build_system_preamble()
-    assert "Welcome! Thank you for being here, Vikram. I'm your property assistant. How can I help you?" in preamble
+    assert "Welcome back, Vikram! I'm your property assistant. How can I help you today?" in preamble
 
 
 # --- Scenario A: Customer asks generally for properties ---
@@ -127,7 +127,9 @@ def test_scenario_b_immediate_criteria_provided_skips_clarification():
     assert resp.success is True
     # At most 3 properties presented (Feature 1: up to 3 recommendations)
     assert len(resp.data["exact_matches"]) <= 3
-    assert ("Would you like to know more?" in resp.data["voice_grounding"] or "Which property would you like to explore?" in resp.data["voice_grounding"])
+    assert all(p["verification_status"] == "Verified" and p["publish_to_ai"] is True for p in resp.data["exact_matches"])
+    if not resp.data["exact_matches"]:
+        assert "don't currently have any published, verified" in resp.data["voice_grounding"].lower()
 
 
 # --- Scenario C: Customer requests additional amenities ---
@@ -138,16 +140,19 @@ def test_scenario_c_customer_requests_additional_amenities():
     Search returns filtered properties, presenting up to 3 units and asking which to explore.
     """
     args = SearchPropertiesToolInput(
-        city="Gurugram",
-        required_amenities=["Clubhouse"],
+        city="Chennai",
+        required_amenities=["Swimming Pool"],
         limit=5,
     )
     resp = tool_search_properties(db=None, args=args)
     assert resp.success is True
     assert len(resp.data["exact_matches"]) <= 3
-    # Verify amenities and progressive disclosure question
-    assert "Key amenities include" in resp.data["voice_grounding"]
-    assert ("Would you like to know more?" in resp.data["voice_grounding"] or "Which property would you like to explore?" in resp.data["voice_grounding"])
+    # Only confirmed requested amenities may be claimed; missing source data is stated plainly.
+    if any(p.get("verified_amenities") for p in resp.data["exact_matches"]):
+        assert "Verified amenities include" in resp.data["voice_grounding"]
+    else:
+        assert "not currently confirmed" in resp.data["voice_grounding"]
+    assert "dataset" not in resp.data["voice_grounding"].lower()
 
 
 # --- Scenario D: Customer asks for construction or payment plans ---
@@ -158,7 +163,9 @@ def test_scenario_d_customer_asks_construction_or_payment_plans():
     The assistant retrieves verified dataset facts without proactively overwhelming.
     """
     # 1. Project details includes verified possession status & RERA
-    det_args = GetPropertyDetailsToolInput(unit_id="PRJ_001")
+    svc = DemoDatasetService.get_instance()
+    published = next(project for project in svc.projects.values() if svc._is_publishable_project(project))
+    det_args = GetPropertyDetailsToolInput(unit_id=published["Project_ID"])
     resp_det = tool_get_property_details(db=None, args=det_args)
     assert resp_det.success is True
     assert "possession_status" in resp_det.data
@@ -179,16 +186,23 @@ def test_scenario_e_customer_wants_only_short_summary():
     The response mentions project name, location, configuration, price, 2-3 amenities, key benefit,
     and asks 'Would you like to know more?'.
     """
-    args = SearchPropertiesToolInput(project_name="Godrej Aristocrat", limit=2)
+    svc = DemoDatasetService.get_instance()
+    published = next(
+        project for project in svc.projects.values()
+        if svc._is_publishable_project(project)
+    )
+    project_name = published["Project_Name"]
+    args = SearchPropertiesToolInput(project_name=project_name, limit=2)
     resp = tool_search_properties(db=None, args=args)
     assert resp.success is True
     assert len(resp.data["exact_matches"]) <= 2
     grounding = resp.data["voice_grounding"]
-    assert "Godrej Aristocrat" in grounding
-    assert "Gurugram" in grounding
-    assert "Key amenities include" in grounding
-    assert "developed by GODREJ PROPERTIES LIMITED" in grounding
-    assert "Would you like to know more?" in grounding
+    assert project_name in grounding
+    assert published["City"] in grounding or published["Locality"] in grounding
+    assert "Verified highlights include" in grounding or "not currently confirmed" in grounding
+    assert "dataset" not in grounding.lower()
+    assert "excel" not in grounding.lower()
+    assert len(grounding.split()) <= 45
 
 
 # --- Scenario F: Customer talks continuously for a long time ---
@@ -220,29 +234,36 @@ def test_scenario_g_customer_books_site_visit():
     Verifies slot availability and schedules visit within operating hours without high-pressure tactics.
     """
     # 1. Check visit slots
+    svc = DemoDatasetService.get_instance()
+    published = next(project for project in svc.projects.values() if svc._is_publishable_project(project))
     slot_args = CheckVisitSlotsToolInput(
-        project_identifier="PRJ_001",
+        project_identifier=published["Project_ID"],
         preferred_date="2026-12-20",
     )
     slot_resp = tool_check_visit_slots(db=None, args=slot_args)
     assert slot_resp.success is True
-    assert len(slot_resp.data["available_slots"]) > 0
+    assert slot_resp.data["availability_verified"] is False
+    assert slot_resp.data["available_slots"] == []
 
-    chosen_slot = slot_resp.data["available_slots"][0]
+    chosen_slot = "11:00 AM"  # Customer preference only; not a confirmed available slot.
 
     # 2. Book visit
     book_args = BookSiteVisitToolInput(
-        project_identifier="PRJ_001",
+        project_identifier=published["Project_ID"],
         customer_name="Anita Sharma",
         contact_phone="+919876543210",
         customer_email="anita.sharma@example.com",
         visit_date="2026-12-20",
-        visit_time_slot=chosen_slot,
+        visit_time=chosen_slot,
     )
     book_resp = tool_book_site_visit(db=None, args=book_args)
     assert book_resp.success is True
-    assert book_resp.data.get("status") == "scheduled"
-    assert "visit_id" in book_resp.data
+    assert book_resp.data.get("status") == "unconfirmed_request"
+    assert book_resp.data.get("saved") is False
+    assert book_resp.data.get("booking_confirmed") is False
+    assert book_resp.data["saved"] is False
+    assert book_resp.data["booking_confirmed"] is False
+    assert "visit_id" not in book_resp.data
 
 
 # --- Scenario H: Customer declines additional information ---

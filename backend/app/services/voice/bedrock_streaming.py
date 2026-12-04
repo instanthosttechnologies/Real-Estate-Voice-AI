@@ -451,6 +451,7 @@ class BedrockNovaSonicParser:
     def parse_event(
         raw_event: Dict[str, Any],
         session_id: str,
+        content_roles: Optional[Dict[str, str]] = None,
     ) -> Optional[VoiceServerEvent]:
         """
         Translates raw Bedrock streaming JSON event into standard VoiceServerEvent.
@@ -462,6 +463,23 @@ class BedrockNovaSonicParser:
           - error exceptions (throttling, validation, stream error)
         """
         event_dict = raw_event.get("event", raw_event)
+
+        if "contentStart" in event_dict:
+            content = event_dict.get("contentStart") or {}
+            name = str(content.get("contentName") or "")
+            role = str(content.get("role") or "").lower()
+            extra = content.get("additionalModelFields")
+            gen_stage = ""
+            if isinstance(extra, str) and extra.strip():
+                try:
+                    extra = json.loads(extra)
+                except Exception:
+                    extra = {}
+            if isinstance(extra, dict):
+                gen_stage = str(extra.get("generationStage") or "").strip().upper()
+            if name and role and content_roles is not None:
+                content_roles[name] = "__speculative__" if gen_stage == "SPECULATIVE" else role
+            return None
 
         # 1. Synthesized Audio Output
         if "audioOutput" in event_dict:
@@ -487,8 +505,29 @@ class BedrockNovaSonicParser:
         # 2. Companion Text Output / Transcript Delta
         if "textOutput" in event_dict:
             text_info = event_dict["textOutput"]
-            role = text_info.get("role", "ASSISTANT").lower()
+            content_name = str(text_info.get("contentName") or "")
+            mapped_role = (content_roles or {}).get(content_name)
+            if mapped_role == "__speculative__":
+                return None
+            raw_role = text_info.get("role") or mapped_role or "ASSISTANT"
+            role = str(raw_role).lower()
+            if role == "customer":
+                role = "user"
             content = text_info.get("content", "")
+            stripped_content = str(content or "").strip()
+            if stripped_content.startswith("{") and stripped_content.endswith("}"):
+                try:
+                    parsed_ctrl = json.loads(stripped_content)
+                    if isinstance(parsed_ctrl, dict) and "interrupted" in parsed_ctrl:
+                        if parsed_ctrl.get("interrupted") is True:
+                            return VoiceServerEvent(
+                                event_type=VoiceEventType.INTERRUPTED,
+                                session_id=session_id,
+                                data={"reason": "nova_sonic_text_interrupted"},
+                            )
+                        return None
+                except json.JSONDecodeError:
+                    pass
             return VoiceServerEvent(
                 event_type=VoiceEventType.TRANSCRIPT_DELTA,
                 session_id=session_id,
@@ -529,11 +568,19 @@ class BedrockNovaSonicParser:
 
         # 4. Turn Completion / Content End
         if "contentEnd" in event_dict:
+            content_end = event_dict.get("contentEnd") or {}
+            content_name = str(content_end.get("contentName") or "")
+            role = (content_roles or {}).pop(content_name, None)
+            if not role or role == "__speculative__":
+                return None
+            role = role.lower()
+            if role not in {"assistant", "user", "customer"}:
+                return None
             return VoiceServerEvent(
                 event_type=VoiceEventType.TRANSCRIPT_DELTA,
                 session_id=session_id,
                 transcript_payload=TranscriptDeltaPayload(
-                    role="assistant",
+                    role="user" if role == "customer" else role,
                     delta="",
                     is_final=True,
                 ),
@@ -629,6 +676,9 @@ def resolve_aws_credentials(
     Returns a credentials snapshot with .access_key, .secret_key, and .token,
     or None if no credentials can be located. Never exposes secrets in logs.
     """
+    if settings.DISABLE_AWS_ACCESS:
+        return None
+
     # 1. Explicit credentials (backward compatibility and test injection)
     eff_access_key = access_key_id or getattr(settings, "AWS_ACCESS_KEY_ID", None)
     eff_secret_key = secret_access_key or getattr(settings, "AWS_SECRET_ACCESS_KEY", None)

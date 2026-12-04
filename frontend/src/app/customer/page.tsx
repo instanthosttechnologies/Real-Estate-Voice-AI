@@ -1,16 +1,29 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useCallback, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
-import { VoiceOrb } from "@/components/VoiceOrb";
-import { OrbVisualizer } from "@/components/OrbVisualizer";
 import { RobotAvatar3D } from "@/components/RobotAvatar3D";
 import { PropertyImageGallery, PropertyGalleryData } from "@/components/PropertyImageGallery";
 import { VoiceClient, VoiceState } from "@/lib/voice-client";
 import { RobotState, mapBackendEventToRobotState, ROBOT_STATE_CONFIGS } from "@/lib/robot-state-machine";
 import { useAuth } from "@/lib/auth-context";
 import { clearStoredSession, getValidAccessToken, api } from "@/lib/api";
+import {
+  attachRichPartToAssistantTurn,
+  formatTranscriptText,
+  updateLiveTranscript,
+  type LiveTranscriptMessage,
+  type TranscriptRichPart,
+} from "@/lib/live-transcript";
+import {
+  formatExactInrPrice,
+  getCanonicalProjectId,
+  getVerifiedPropertyFeatures,
+  isVerifiedOfficialImageSet,
+  normalizeActualProjectRecommendations,
+  type CatalogueProperty,
+} from "@/lib/property-catalogue";
 import {
   Mic,
   MicOff,
@@ -38,15 +51,53 @@ import {
   Factory,
   Tag,
   BadgePercent,
+  Layers3,
+  AudioLines,
 } from "lucide-react";
 
-export interface LiveTranscriptMessage {
-  id: string;
-  role: "user" | "assistant";
-  speaker: "Customer" | "Robot";
-  text: string;
-  isFinal: boolean;
-  timestamp: string;
+function PropertyCatalogueImage({ property }: { property: CatalogueProperty }) {
+  const inlineUrl = Array.isArray(property.images)
+    ? property.images.find((candidate: any) =>
+        isVerifiedOfficialImageSet(candidate) && /^https?:\/\//i.test(candidate?.url || ""),
+      )?.url
+    : null;
+  const [imageUrl, setImageUrl] = useState<string | null>(inlineUrl || null);
+  const [failed, setFailed] = useState(false);
+  const projectId = getCanonicalProjectId(property);
+
+  useEffect(() => {
+    let active = true;
+    if (inlineUrl) {
+      setImageUrl(inlineUrl);
+      setFailed(false);
+      return () => { active = false; };
+    }
+    setImageUrl(null);
+    setFailed(false);
+    if (!projectId) return () => { active = false; };
+    api.customer.getPropertyImages(projectId).then((data) => {
+      if (!active || data?.project_id !== projectId) return;
+      const image = (data.images || []).find((candidate: any) =>
+        isVerifiedOfficialImageSet(candidate) && /^https?:\/\//i.test(candidate.url || ""),
+      );
+      if (image) setImageUrl(image.url);
+      else setFailed(true);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [projectId, inlineUrl]);
+
+  if (failed) {
+    return (
+      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-slate-100 px-3 text-center text-slate-500" aria-label="Photo pending approval">
+        <Building2 className="h-8 w-8 text-slate-400" aria-hidden="true" />
+        <span className="text-[11px] font-medium text-slate-600">Photo pending approval</span>
+      </div>
+    );
+  }
+  if (!imageUrl) return <div className="h-full w-full animate-pulse bg-slate-100" aria-label="Loading property photo" />;
+  return <img src={imageUrl} alt={`${property.project_name} official property photograph`} loading="eager"
+    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
+    onError={() => setFailed(true)} />;
 }
 
 export default function CustomerPortal() {
@@ -55,8 +106,8 @@ export default function CustomerPortal() {
   const [conversationStarted, setConversationStarted] = useState(false);
   const [customerDisplayName, setCustomerDisplayName] = useState(session?.fullName || "Valued Customer");
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
+  const [driverMode, setDriverMode] = useState<"mock" | "nova_sonic" | null>(null);
   const [robotState, setRobotState] = useState<RobotState>("IDLE");
-  const [avatarMode, setAvatarMode] = useState<"robot" | "orb">("robot");
   const [isMuted, setIsMuted] = useState(false);
   const [mouthOpen, setMouthOpen] = useState(0);
   const [mouthWidth, setMouthWidth] = useState(0.5);
@@ -65,21 +116,42 @@ export default function CustomerPortal() {
   const [sessionWarning, setSessionWarning] = useState<string | null>(null);
   const [sessionCompletedMessage, setSessionCompletedMessage] = useState<string | null>(null);
   const [siteVisitBooking, setSiteVisitBooking] = useState<any | null>(null);
+  const [propertyLocation, setPropertyLocation] = useState<any | null>(null);
+  const [myPropertyVisits, setMyPropertyVisits] = useState<any[]>([]);
+  const loadMyPropertyVisits = useCallback(async () => {
+    try {
+      const list = await api.customer.getMyAppointments();
+      setMyPropertyVisits(Array.isArray(list) ? list : []);
+    } catch {
+      // ignore if not verified or offline
+    }
+  }, []);
+  useEffect(() => {
+    void loadMyPropertyVisits();
+  }, [loadMyPropertyVisits]);
   const [activeGallery, setActiveGallery] = useState<PropertyGalleryData | null>(null);
-  const [micPermissionGranted, setMicPermissionGranted] = useState<boolean | null>(null);
 
   // Recommended properties with checkboxes & primary selection
-  const [recommendedProperties, setRecommendedProperties] = useState<any[]>([]);
+  const [recommendedProperties, setRecommendedProperties] = useState<CatalogueProperty[]>([]);
+  const recommendedPropertiesRef = useRef<CatalogueProperty[]>([]);
   const [selectedPropertyIds, setSelectedPropertyIds] = useState<Set<string>>(new Set());
   const [primarySelectedProperty, setPrimarySelectedProperty] = useState<any | null>(null);
+  const [visiblePropertyCount, setVisiblePropertyCount] = useState(9);
+  const selectedPropertyDetailsRef = useRef<HTMLDivElement | null>(null);
   const [language, setLanguage] = useState<"en-US" | "hi-IN">("en-US");
-  const [selectedCategory, setSelectedCategory] = useState<"residential" | "commercial" | "industrial" | null>(null);
   const [activeOffers, setActiveOffers] = useState<any[]>([]);
 
   // Live conversation transcripts
   const [transcripts, setTranscripts] = useState<LiveTranscriptMessage[]>([]);
+  const [inlineVisibleCounts, setInlineVisibleCounts] = useState<Record<string, number>>({});
+  const transcriptsRef = useRef<LiveTranscriptMessage[]>([]);
+  const pendingRichPartsRef = useRef<TranscriptRichPart[]>([]);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    recommendedPropertiesRef.current = recommendedProperties;
+  }, [recommendedProperties]);
 
   const voiceClientRef = useRef<VoiceClient | null>(null);
   const animFrameRef = useRef<number | null>(null);
@@ -93,7 +165,7 @@ export default function CustomerPortal() {
   };
 
   const handleTogglePropertySelection = async (property: any) => {
-    const pid = property.project_id || property.unit_id;
+    const pid = getCanonicalProjectId(property);
     if (!pid) return;
 
     const isCurrentlyChecked = selectedPropertyIds.has(pid);
@@ -103,10 +175,11 @@ export default function CustomerPortal() {
       nextSet.delete(pid);
       setSelectedPropertyIds(nextSet);
       if (primarySelectedProperty?.project_id === pid) {
-        const nextPrimary = recommendedProperties.find((p) => nextSet.has(p.project_id || p.unit_id));
+        const nextPrimary = recommendedProperties.find((p) => nextSet.has(getCanonicalProjectId(p) || ""));
         setPrimarySelectedProperty(nextPrimary || null);
         if (nextPrimary) {
-          const nextPid = nextPrimary.project_id || nextPrimary.unit_id;
+          const nextPid = getCanonicalProjectId(nextPrimary);
+          if (!nextPid) return;
           voiceClientRef.current?.selectProperty(nextPid);
           try {
             const imgData = await api.customer.getPropertyImages(nextPid);
@@ -146,38 +219,32 @@ export default function CustomerPortal() {
     }
   };
 
-  const handleSelectCategory = async (cat: "residential" | "commercial" | "industrial") => {
-    setSelectedCategory(cat);
-    setSelectedPropertyIds(new Set());
-    setPrimarySelectedProperty(null);
-    setActiveOffers([]);
-    setActiveGallery(null);
+  const handleSelectRecommendedProperty = async (property: CatalogueProperty, showPictures = true) => {
+    const projectId = getCanonicalProjectId(property);
+    if (!projectId) return;
+
+    setSelectedPropertyIds((previous) => new Set(previous).add(projectId));
+    setPrimarySelectedProperty(property);
+    voiceClientRef.current?.selectProperty(projectId);
 
     try {
-      const res = await api.customer.listProperties({ category: cat, limit: 3 });
-      setRecommendedProperties(res.properties || []);
-    } catch (err) {
-      console.error("Failed to fetch category properties:", err);
-      setRecommendedProperties([]);
+      const offersData = await api.customer.getPropertyOffers(projectId);
+      setActiveOffers(offersData || []);
+    } catch {
+      setActiveOffers([]);
     }
 
-    // If voice session is active, communicate selection to the voice AI
-    if (voiceClientRef.current && isSessionActive) {
-      const msg =
-        cat === "residential"
-          ? language === "hi-IN"
-            ? "मुझे आवासीय (residential) प्रॉपर्टी खोजनी है।"
-            : "I'm looking for residential property."
-          : cat === "commercial"
-          ? language === "hi-IN"
-            ? "मुझे वाणिज्यिक (commercial) प्रॉपर्टी खोजनी है।"
-            : "I'm looking for commercial property."
-          : language === "hi-IN"
-          ? "मुझे औद्योगिक (industrial) प्रॉपर्टी खोजनी है।"
-          : "I'm looking for industrial property.";
-      voiceClientRef.current.sendTextMessage(msg);
+    if (showPictures) {
+      try {
+        const imageData = await api.customer.getPropertyImages(projectId);
+        if (imageData?.images?.length) setActiveGallery(imageData);
+        else setActiveGallery(null);
+      } catch {
+        setActiveGallery(null);
+      }
     }
   };
+
 
   useEffect(() => {
     if (session?.fullName) {
@@ -186,21 +253,15 @@ export default function CustomerPortal() {
   }, [session?.fullName]);
 
   useEffect(() => {
-    // Check microphone permission capability without auto-capturing
-    if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then((devices) => {
-          const hasAudioInput = devices.some((d) => d.kind === "audioinput");
-          setMicPermissionGranted(hasAudioInput);
-        })
-        .catch(() => {
-          setMicPermissionGranted(false);
-        });
-    }
-
     return () => {
-      handleStopSession();
+      // React Strict Mode replays effect cleanup in Development. Release session
+      // resources here without changing the visible initial/ended UI state.
+      if (initWatchdogRef.current) {
+        clearTimeout(initWatchdogRef.current);
+        initWatchdogRef.current = null;
+      }
+      voiceClientRef.current?.stop();
+      voiceClientRef.current = null;
     };
   }, []);
 
@@ -232,14 +293,28 @@ export default function CustomerPortal() {
     if (!userScrolledUp && transcriptScrollRef.current) {
       transcriptScrollRef.current.scrollTo({
         top: transcriptScrollRef.current.scrollHeight,
-        behavior: "smooth",
+        behavior: "auto",
       });
     }
   }, [transcripts, userScrolledUp]);
 
+  const attachOrQueueRichPart = (part: TranscriptRichPart) => {
+    const current = transcriptsRef.current;
+    const last = current[current.length - 1];
+    if (last && last.role === "assistant") {
+      const updated = attachRichPartToAssistantTurn(current, part, last.id);
+      transcriptsRef.current = updated;
+      setTranscripts(updated);
+      return;
+    }
+    pendingRichPartsRef.current.push(part);
+  };
+
   const handleStartSession = async () => {
+    console.info("[VoiceStartDiag] start_button_clicked");
     const validToken = await getValidAccessToken();
     if (!validToken) {
+      console.warn("[VoiceStartDiag] authentication_check_failed");
       setErrorMessage("Your session has expired. Please verify with a fresh verification code to continue.");
       setRobotState("ERROR");
       clearStoredSession();
@@ -248,6 +323,7 @@ export default function CustomerPortal() {
       }, 1500);
       return;
     }
+    console.info("[VoiceStartDiag] authentication_check_passed");
 
     setConversationStarted(true);
     setErrorMessage(null);
@@ -255,9 +331,12 @@ export default function CustomerPortal() {
     setSessionCompletedMessage(null);
     setSiteVisitBooking(null);
     setRobotState("CONNECTING");
+    setDriverMode(null);
 
     // Clear transcript for new session
+    transcriptsRef.current = [];
     setTranscripts([]);
+    pendingRichPartsRef.current = [];
     setUserScrolledUp(false);
 
     // Watchdog: If session does not connect within 12 seconds, abort and report error
@@ -287,33 +366,15 @@ export default function CustomerPortal() {
         if (serverCustomerName) {
           setCustomerDisplayName(serverCustomerName);
         }
-        setRobotState("GREETING");
-        // Smoothly transition from welcoming greeting to active listening after 2 seconds
-        setTimeout(() => {
-          setRobotState((curr) => (curr === "GREETING" ? "LISTENING" : curr));
-        }, 2000);
       },
-      onPropertyRecommendations: async (props) => {
-        if (props && props.length > 0) {
-          setRecommendedProperties(props);
-          const firstPid = props[0].project_id || props[0].unit_id;
-          setSelectedPropertyIds(new Set([firstPid]));
-          setPrimarySelectedProperty(props[0]);
-          try {
-            const offersData = await api.customer.getPropertyOffers(firstPid);
-            setActiveOffers(offersData || []);
-          } catch (e) {
-            setActiveOffers([]);
-          }
-        }
-      },
+      onDriverModeChange: (mode) => setDriverMode(mode),
       onPropertySelected: async (projectId, projectName) => {
         setSelectedPropertyIds((prev) => {
           const next = new Set(prev);
           next.add(projectId);
           return next;
         });
-        const match = recommendedProperties.find((p) => p.project_id === projectId || p.unit_id === projectId);
+        const match = recommendedPropertiesRef.current.find((property) => getCanonicalProjectId(property) === projectId);
         if (match) {
           setPrimarySelectedProperty(match);
         } else if (projectName) {
@@ -332,6 +393,8 @@ export default function CustomerPortal() {
           setRobotState("CONNECTING");
         } else if (state === "listening") {
           setRobotState("LISTENING");
+        } else if (state === "offline_preview") {
+          setRobotState("IDLE");
         } else if (state === "speaking") {
           setRobotState("SPEAKING");
         } else if (state === "thinking") {
@@ -360,40 +423,70 @@ export default function CustomerPortal() {
       onSiteVisitBooked: (booking) => {
         setSiteVisitBooking(booking);
         setRobotState("HAPPY");
+        void loadMyPropertyVisits();
       },
-      onPropertyGallery: (galleryData) => {
-        if (galleryData && galleryData.images && galleryData.images.length > 0) {
-          setActiveGallery(galleryData);
-        }
+      onPropertyLocation: (loc) => {
+        if (loc && loc.project_id) setPropertyLocation(loc);
+      },
+      onLanguageChange: (nextLanguage) => {
+        if (nextLanguage === "hi-IN" || nextLanguage === "en-US") setLanguage(nextLanguage);
       },
       onToolStart: (_toolName) => {
         setRobotState("THINKING");
       },
       onToolComplete: (toolName, success, data) => {
-        if (toolName === "search_properties" && data) {
-          const props = data.properties || data.exact_matches || [];
-          if (props.length > 0) {
-            const top3 = props.slice(0, 3).map((p: any, idx: number) => ({
-              index: idx + 1,
-              project_id: p.project_id || p.unit_id || `PRJ_${idx + 1}`,
-              project_name: p.project_name || p.property_name,
-              city: p.city,
-              locality: p.locality || p.address,
-              bhk: p.configuration_type || (p.sample_apartment?.bhk ? `${p.sample_apartment.bhk} BHK` : null),
-              price_range: p.price_range || p.spoken_price_script,
-              amenities: p.amenities,
-            }));
-            setRecommendedProperties(top3);
-            setSelectedPropertyIds(new Set([top3[0].project_id]));
-            setPrimarySelectedProperty(top3[0]);
+        const isPropertySearchTool =
+          toolName === "search_properties" ||
+          ((toolName === "query_active_dataset" || toolName === "query_business_dataset") && data && !data.faq_found);
+        if (isPropertySearchTool && data) {
+          const isShowAll = data.show_all === true;
+          const properties = isShowAll
+            ? data.all_matches || data.properties || data.exact_matches || []
+            : data.properties || data.exact_matches || data.records || [];
+          const catalogue = normalizeActualProjectRecommendations(properties, isShowAll);
+          recommendedPropertiesRef.current = catalogue;
+          setRecommendedProperties(catalogue);
+          setVisiblePropertyCount(9);
+          setSelectedPropertyIds(catalogue.length ? new Set([catalogue[0].project_id]) : new Set());
+          setPrimarySelectedProperty(catalogue[0] || null);
+          setActiveGallery(null);
+          setActiveOffers([]);
+          if (catalogue[0]) {
+            api.customer.getPropertyOffers(catalogue[0].project_id)
+              .then((offers) => setActiveOffers(offers || []))
+              .catch(() => setActiveOffers([]));
+          }
+          if (catalogue.length > 0) {
+            attachOrQueueRichPart({ kind: "catalogue", properties: catalogue, showAll: isShowAll });
           }
         }
         if ((toolName === "show_property_images" || toolName === "get_property_details") && data) {
-          if (data.images && data.images.length > 0) {
-            setActiveGallery(data);
-          } else if (data.gallery && data.gallery.images && data.gallery.images.length > 0) {
-            setActiveGallery(data.gallery);
+          const gallery = (data.images?.length || data.has_images === false || data.unavailable_reason)
+            ? data
+            : (data.gallery?.images?.length || data.gallery?.has_images === false || data.gallery?.unavailable_reason)
+              ? data.gallery
+              : undefined;
+          const projectId = getCanonicalProjectId(data) || getCanonicalProjectId(gallery);
+          if (projectId) {
+            setSelectedPropertyIds((prev) => {
+              const next = new Set(prev);
+              next.add(projectId);
+              return next;
+            });
           }
+          const property = recommendedPropertiesRef.current.find((item) => item.project_id === projectId)
+            || normalizeActualProjectRecommendations(data.properties || [data], true).find((item) => item.project_id === projectId)
+            || (projectId ? { project_id: projectId, project_name: data.project_name || data.Project_Name || "Selected property" } : null);
+          if (property) {
+            setPrimarySelectedProperty(property);
+            attachOrQueueRichPart({ kind: "property", property, gallery });
+          }
+        }
+        if ((toolName === "book_site_visit" || toolName === "reschedule_site_visit" || toolName === "cancel_site_visit") && success) {
+          void loadMyPropertyVisits();
+        }
+        if (toolName === "get_property_location" && success && data && data.project_id) {
+          setPropertyLocation(data);
         }
         const next = mapBackendEventToRobotState("tool_call_complete", {
           tool_name: toolName,
@@ -408,90 +501,21 @@ export default function CustomerPortal() {
       onSessionCompleted: (message) => {
         setSessionCompletedMessage(message || "Conversation completed. Thank you for speaking with our Real Estate AI Advisor.");
         setRobotState("DISCONNECTED");
+        const finalized = transcriptsRef.current.map((entry) => (entry.isFinal ? entry : { ...entry, isFinal: true }));
+        transcriptsRef.current = finalized;
+        setTranscripts(finalized);
       },
-      onTranscript: (role, delta, isFinal) => {
-        const cleanDelta = delta || "";
-        const trimmedDelta = cleanDelta.trim();
-
-        // 1. Ignore empty non-final events
-        if (!trimmedDelta && !isFinal) {
-          return;
+      onTranscript: (role, delta, isFinal, turnId) => {
+        let updated = updateLiveTranscript(transcriptsRef.current, role, delta, isFinal, new Date(), turnId);
+        if (role === "assistant" && pendingRichPartsRef.current.length) {
+          const currentTurn = updated[updated.length - 1];
+          for (const part of pendingRichPartsRef.current) {
+            updated = attachRichPartToAssistantTurn(updated, part, currentTurn?.id);
+          }
+          pendingRichPartsRef.current = [];
         }
-
-        setTranscripts((prev) => {
-          const speaker = role === "user" ? "Customer" : "Robot";
-          const lastIndex = prev.length - 1;
-          const last = prev[lastIndex];
-
-          // Case A: Empty/whitespace finalization event
-          if (!trimmedDelta && isFinal) {
-            if (last && last.role === role && !last.isFinal) {
-              const updated = [...prev];
-              updated[lastIndex] = {
-                ...last,
-                isFinal: true,
-              };
-              return updated;
-            }
-            // Do not create an empty transcript entry
-            return prev;
-          }
-
-          // Case B: Non-empty delta for the SAME speaker turn (merge fragments of same logical turn)
-          if (last && last.role === role) {
-            // Check if delta is an exact duplicate of existing text
-            if (last.text === trimmedDelta || last.text.endsWith(trimmedDelta)) {
-              if (isFinal && !last.isFinal) {
-                const updated = [...prev];
-                updated[lastIndex] = { ...last, isFinal: true };
-                return updated;
-              }
-              return prev;
-            }
-
-            // Check if delta is a full replacement (accumulated text starting with last.text)
-            let mergedText: string;
-            if (trimmedDelta.startsWith(last.text)) {
-              mergedText = trimmedDelta;
-            } else if (last.text.startsWith(trimmedDelta)) {
-              mergedText = last.text;
-            } else {
-              // Incremental delta: join with space if needed
-              const needsSpace =
-                last.text.length > 0 &&
-                !/\s$/.test(last.text) &&
-                !/^\s/.test(cleanDelta) &&
-                !/^[.,!?;:]/.test(trimmedDelta);
-              mergedText = needsSpace ? `${last.text} ${trimmedDelta}` : `${last.text}${cleanDelta}`;
-            }
-
-            mergedText = mergedText.trim();
-            if (!mergedText) return prev;
-
-            const updated = [...prev];
-            updated[lastIndex] = {
-              ...last,
-              text: mergedText,
-              isFinal: isFinal || last.isFinal,
-            };
-            return updated;
-          }
-
-          // Case C: Non-empty delta for a NEW speaker turn
-          if (!trimmedDelta) {
-            return prev;
-          }
-
-          const newMsg: LiveTranscriptMessage = {
-            id: `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            role,
-            speaker,
-            text: trimmedDelta,
-            isFinal,
-            timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-          };
-          return [...prev, newMsg];
-        });
+        transcriptsRef.current = updated;
+        setTranscripts(updated);
       },
     });
 
@@ -512,11 +536,23 @@ export default function CustomerPortal() {
     setMouthOpen(0);
     setAudioLevel(0);
     setConversationStarted(false);
+    const finalized = transcriptsRef.current.map((entry) => (entry.isFinal ? entry : { ...entry, isFinal: true }));
+    transcriptsRef.current = finalized;
+    setTranscripts(finalized);
   };
 
   const handleInterrupt = () => {
     voiceClientRef.current?.interrupt();
     setRobotState("LISTENING");
+  };
+
+  const handleQuickPrompt = async (question: string) => {
+    // Quick prompts reuse the existing voice client; never create a second socket.
+    // Starting a session is deliberate; do not claim the mock microphone recognizes speech.
+    if (!isSessionActive) {
+      await handleStartSession();
+    }
+    voiceClientRef.current?.sendTextMessage(question);
   };
 
   const handleToggleMute = () => {
@@ -526,114 +562,43 @@ export default function CustomerPortal() {
     }
   };
 
-  const PROPER_NOUN_MAP: Record<string, string> = {
-    bangalore: "Bangalore",
-    bengaluru: "Bengaluru",
-    chennai: "Chennai",
-    hyderabad: "Hyderabad",
-    mumbai: "Mumbai",
-    pune: "Pune",
-    delhi: "Delhi",
-    whitefield: "Whitefield",
-    sarjapur: "Sarjapur",
-    indiranagar: "Indiranagar",
-    koramangala: "Koramangala",
-    marathahalli: "Marathahalli",
-    bellandur: "Bellandur",
-    hebbal: "Hebbal",
-    yelahanka: "Yelahanka",
-    omr: "OMR",
-    ecr: "ECR",
-    velachery: "Velachery",
-    gachibowli: "Gachibowli",
-    bhk: "BHK",
-    "1bhk": "1BHK",
-    "2bhk": "2BHK",
-    "3bhk": "3BHK",
-    "4bhk": "4BHK",
-    "5bhk": "5BHK",
-    villa: "Villa",
-    villas: "Villas",
-    penthouse: "Penthouse",
-    penthouses: "Penthouses",
-    duplex: "Duplex",
-    "brain magic": "Brain Magic",
-    ai: "AI",
-  };
-
-  const formatTranscriptDisplay = (text: string, isFinal: boolean, role: "user" | "assistant") => {
-    if (!text) return "";
-    let clean = text.trim();
-
-    // Strip leading/trailing double or curly quotes if already present
-    if (
-      (clean.startsWith('"') && clean.endsWith('"')) ||
-      (clean.startsWith('“') && clean.endsWith('”'))
-    ) {
-      clean = clean.slice(1, -1).trim();
-    }
-    if (!clean) return "";
-
-    // 1. Capitalize first letter of every sentence
-    clean = clean.replace(/(?:^|[.!?]\s+)([a-z])/g, (_, letter) => letter.toUpperCase());
-
-    // 2. Capitalize standalone "i" and contractions: "i'm", "i've", "i'll", "i'd", "im", "ive", "ill"
-    clean = clean.replace(/\bi\b/g, "I");
-    clean = clean.replace(/\bi'm\b/gi, "I'm");
-    clean = clean.replace(/\bi've\b/gi, "I've");
-    clean = clean.replace(/\bi'll\b/gi, "I'll");
-    clean = clean.replace(/\bi'd\b/gi, "I'd");
-    clean = clean.replace(/\bim\b/gi, "I'm");
-    clean = clean.replace(/\bive\b/gi, "I've");
-    clean = clean.replace(/\bill\b/gi, "I'll");
-
-    // 3. Proper noun capitalization (cities, localities, property types, units)
-    for (const [lower, proper] of Object.entries(PROPER_NOUN_MAP)) {
-      const regex = new RegExp(`\\b${lower}\\b`, "gi");
-      clean = clean.replace(regex, proper);
-    }
-
-    // 4. Appropriate sentence punctuation: ONLY finalize when utterance is complete (`isFinal`)
-    if (isFinal) {
-      if (!/[.!?]$/.test(clean)) {
-        const isQuestion = /^(can|could|would|will|what|where|which|who|whom|how|is|are|do|does|did|show me|tell me|is there|are there)\b/i.test(clean);
-        clean += isQuestion ? "?" : ".";
-      }
-    }
-
-    return `"${clean}"`;
-  };
-
-  const formatQuotedText = (text: string) => {
-    return formatTranscriptDisplay(text, true, "assistant");
-  };
-
   const robotConfig = ROBOT_STATE_CONFIGS[robotState] || ROBOT_STATE_CONFIGS.IDLE;
+  const inactiveSessionLabel = Boolean(errorMessage) || voiceState === "error"
+    ? "Connection Error"
+    : robotState === "DISCONNECTED"
+    ? "Session Ended"
+    : "Ready to Start";
+  const inactiveSessionDescription = robotState === "DISCONNECTED"
+    ? "The conversation has ended. Start a new conversation whenever you are ready."
+    : "Select Start Conversation when you are ready to speak with the AI advisor.";
+  const visibleCatalogueProperties = recommendedProperties.slice(0, visiblePropertyCount);
+  const hasRichTranscript = transcripts.length > 0;
   const isSessionActive = voiceState !== "idle" && voiceState !== "error" && voiceState !== "completed";
 
   return (
     <ProtectedRoute allowedRoles={["customer", "super_owner"]}>
-      <div className="max-w-7xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
+      <div className="bm-estate-world bm-voice-page">
+        <div className="bm-voice-shell">
         {/* Header */}
-        <div className="bg-white border border-sky-100 rounded-2xl p-6 sm:p-8 shadow-sm mb-6">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="bm-advisor-banner">
+          <div className="bm-banner-layout">
             <div>
-              <div className="flex items-center space-x-2 text-sky-600 mb-1">
+              <div className="bm-banner-eyebrow">
                 <Sparkles className="w-5 h-5" />
-                <span className="text-xs font-bold uppercase tracking-wider">Brain Magic Voice AI</span>
+                <span className="text-xs font-bold uppercase tracking-wider">Brainmagic Voice AI</span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+              <h1 className="bm-banner-title">
                 Real Estate Voice Advisor
               </h1>
-              <p className="mt-1 text-sm text-slate-600">
+              <p className="bm-banner-description">
                 Speak directly with the AI advisor to search verified inventory, compare floor plans, and schedule site visits.
               </p>
             </div>
 
             {/* Display Mode & Language Controls */}
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="bm-banner-controls">
               {/* Language Selector */}
-              <div className="inline-flex rounded-full border border-sky-100 bg-sky-50/60 p-0.5 text-xs font-semibold">
+              <div className="bm-language-switch inline-flex rounded-full border border-sky-100 bg-sky-50/60 p-0.5 text-xs font-semibold">
                 <button
                   type="button"
                   onClick={() => handleLanguageChange("en-US")}
@@ -660,37 +625,18 @@ export default function CustomerPortal() {
                 </button>
               </div>
 
-              <div className="inline-flex rounded-full border border-sky-100 bg-sky-50/60 p-0.5 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => !isSessionActive && setAvatarMode("robot")}
-                  disabled={isSessionActive}
-                  className={`px-3 py-1.5 rounded-full transition-all ${
-                    avatarMode === "robot"
-                      ? "bg-white text-slate-900 shadow-xs font-bold"
-                      : "text-slate-600 hover:text-slate-900"
-                  } ${isSessionActive ? "opacity-60 cursor-not-allowed" : ""}`}
-                >
-                  3D Robot
-                </button>
-                <button
-                  type="button"
-                  onClick={() => !isSessionActive && setAvatarMode("orb")}
-                  disabled={isSessionActive}
-                  className={`px-3 py-1.5 rounded-full transition-all ${
-                    avatarMode === "orb"
-                      ? "bg-white text-slate-900 shadow-xs font-bold"
-                      : "text-slate-600 hover:text-slate-900"
-                  } ${isSessionActive ? "opacity-60 cursor-not-allowed" : ""}`}
-                >
-                  Orb Visualizer
-                </button>
-              </div>
-
+              {!isSessionActive && (
+                <span className="bm-mic-status bm-mic-status-off"><span className="bm-status-dot"/> Microphone Inactive</span>
+              )}
               {/* Microphone status badge: strictly visible only during an active established conversation */}
-              {conversationStarted && isSessionActive && voiceState !== "connecting" && (
+              {conversationStarted && isSessionActive && (driverMode === "mock" || (driverMode === "nova_sonic" && ["listening", "thinking", "speaking"].includes(voiceState))) && (
                 <div className="flex items-center space-x-2 text-xs font-medium px-3 py-1.5 rounded-full border border-sky-100 bg-white shadow-xs animate-in fade-in duration-200">
-                  {isMuted ? (
+                  {driverMode === "mock" ? (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                      <span className="text-amber-800 font-semibold">Offline Preview</span>
+                    </>
+                  ) : isMuted ? (
                     <>
                       <span className="w-2 h-2 rounded-full bg-amber-500"></span>
                       <span className="text-amber-800 font-semibold">Microphone Muted</span>
@@ -747,245 +693,14 @@ export default function CustomerPortal() {
           </div>
         )}
 
-        {/* Three-Category Property Catalogue (Dark Themed) */}
-        <div className="mb-6 p-5 sm:p-6 rounded-2xl bg-slate-900 border border-slate-800 text-white shadow-xl">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-800">
-            <div>
-              <div className="flex items-center gap-2 text-sky-400 text-xs font-bold uppercase tracking-wider">
-                <Building2 className="w-4 h-4 text-sky-400" />
-                <span>Property Catalogue</span>
-              </div>
-              <h2 className="text-lg font-bold text-white mt-0.5">Explore by Property Category</h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Select a category below or ask the voice assistant: &quot;What type of property are you looking for?&quot;
-              </p>
-            </div>
-            {selectedCategory && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedCategory(null);
-                  setRecommendedProperties([]);
-                  setSelectedPropertyIds(new Set());
-                  setPrimarySelectedProperty(null);
-                  setActiveOffers([]);
-                }}
-                className="self-start sm:self-center text-xs text-slate-400 hover:text-slate-200 underline decoration-dotted"
-              >
-                Clear filter
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {/* Residential Card */}
-            <div
-              onClick={() => handleSelectCategory("residential")}
-              className={`p-4 rounded-xl border transition-all cursor-pointer relative overflow-hidden group ${
-                selectedCategory === "residential"
-                  ? "bg-slate-800/90 border-sky-400 shadow-lg shadow-sky-950/50 ring-2 ring-sky-500/40"
-                  : "bg-slate-800/40 border-slate-700/70 hover:border-sky-400/60 hover:bg-slate-800/70"
-              }`}
-            >
-              <div className="flex items-start justify-between">
-                <div className="w-10 h-10 rounded-xl bg-sky-500/20 text-sky-400 flex items-center justify-center border border-sky-400/30 group-hover:scale-105 transition-transform">
-                  <Home className="w-5 h-5 text-sky-400" />
-                </div>
-                {selectedCategory === "residential" && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-400/20 text-sky-300 border border-sky-400/40">
-                    Selected
-                  </span>
-                )}
-              </div>
-              <h3 className="font-bold text-base text-white mt-3">Residential</h3>
-              <p className="text-xs text-sky-300/80 font-medium mt-0.5">Apartment • Villa • Independent House</p>
-              <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
-                Premium family living with luxury amenities, green open spaces, and modern layouts.
-              </p>
-            </div>
-
-            {/* Commercial Card */}
-            <div
-              onClick={() => handleSelectCategory("commercial")}
-              className={`p-4 rounded-xl border transition-all cursor-pointer relative overflow-hidden group ${
-                selectedCategory === "commercial"
-                  ? "bg-slate-800/90 border-emerald-400 shadow-lg shadow-emerald-950/50 ring-2 ring-emerald-500/40"
-                  : "bg-slate-800/40 border-slate-700/70 hover:border-emerald-400/60 hover:bg-slate-800/70"
-              }`}
-            >
-              <div className="flex items-start justify-between">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center border border-emerald-400/30 group-hover:scale-105 transition-transform">
-                  <Briefcase className="w-5 h-5 text-emerald-400" />
-                </div>
-                {selectedCategory === "commercial" && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
-                    Selected
-                  </span>
-                )}
-              </div>
-              <h3 className="font-bold text-base text-white mt-3">Commercial</h3>
-              <p className="text-xs text-emerald-300/80 font-medium mt-0.5">Office • Shop • Showroom</p>
-              <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
-                Grade-A corporate office suites, retail shops, and high-footfall business showrooms.
-              </p>
-            </div>
-
-            {/* Industrial Card */}
-            <div
-              onClick={() => handleSelectCategory("industrial")}
-              className={`p-4 rounded-xl border transition-all cursor-pointer relative overflow-hidden group ${
-                selectedCategory === "industrial"
-                  ? "bg-slate-800/90 border-purple-400 shadow-lg shadow-purple-950/50 ring-2 ring-purple-500/40"
-                  : "bg-slate-800/40 border-slate-700/70 hover:border-purple-400/60 hover:bg-slate-800/70"
-              }`}
-            >
-              <div className="flex items-start justify-between">
-                <div className="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-400 flex items-center justify-center border border-purple-400/30 group-hover:scale-105 transition-transform">
-                  <Factory className="w-5 h-5 text-purple-400" />
-                </div>
-                {selectedCategory === "industrial" && (
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-400/20 text-purple-300 border border-purple-400/40">
-                    Selected
-                  </span>
-                )}
-              </div>
-              <h3 className="font-bold text-base text-white mt-3">Industrial</h3>
-              <p className="text-xs text-purple-300/80 font-medium mt-0.5">Warehouse • Factory • Industrial Land</p>
-              <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
-                State-of-the-art logistics hubs, manufacturing factories, and heavy industrial land.
-              </p>
-            </div>
-          </div>
-
-          {/* Matching Properties with Checkboxes for Selected Category */}
-          {recommendedProperties.length > 0 && (
-            <div className="mt-5 pt-4 border-t border-slate-800 animate-in fade-in slide-in-from-bottom-2">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center space-x-2 text-sky-400 font-bold text-xs uppercase tracking-wider">
-                  <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-                  <span>
-                    Matching {selectedCategory ? `${selectedCategory.charAt(0).toUpperCase() + selectedCategory.slice(1)} ` : ""}Properties ({recommendedProperties.length})
-                  </span>
-                </div>
-                <span className="text-[11px] text-slate-400 italic">
-                  Select a property to explore verified pricing and promotional offers
-                </span>
-              </div>
-
-              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-                {recommendedProperties.map((prop, idx) => {
-                  const pid = prop.project_id || prop.unit_id || `PRJ_${idx + 1}`;
-                  const isChecked = selectedPropertyIds.has(pid);
-                  const isPrimary = primarySelectedProperty?.project_id === pid;
-
-                  return (
-                    <div
-                      key={pid}
-                      onClick={() => handleTogglePropertySelection(prop)}
-                      className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col space-y-2 ${
-                        isPrimary
-                          ? "bg-slate-800 border-sky-400 shadow-md ring-1 ring-sky-500"
-                          : isChecked
-                          ? "bg-slate-800/80 border-sky-500/60"
-                          : "bg-slate-800/40 border-slate-700/80 hover:border-slate-600 hover:bg-slate-800/60"
-                      }`}
-                    >
-                      <div className="flex items-start space-x-3">
-                        <div className="mt-0.5 text-sky-400 flex-shrink-0">
-                          {isChecked ? (
-                            <CheckSquare className="w-4 h-4 text-sky-400" />
-                          ) : (
-                            <Square className="w-4 h-4 text-slate-500 hover:text-sky-400" />
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center justify-between gap-1">
-                            <span className="text-sm text-white">
-                              <span className="font-bold">Property {idx + 1} — {prop.project_name}</span>
-                            </span>
-                            {isPrimary && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/40">
-                                Primary Focus
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-                            {prop.locality && (
-                              <span className="flex items-center gap-1 text-slate-400">
-                                <MapPin className="w-3 h-3 text-slate-500" />
-                                {prop.locality}{prop.city ? `, ${prop.city}` : ""}
-                              </span>
-                            )}
-                            {prop.bhk && (
-                              <span className="font-medium text-slate-200 bg-slate-700/60 px-1.5 py-0.5 rounded">
-                                {prop.bhk}
-                              </span>
-                            )}
-                            {prop.price_range && (
-                              <span className="font-semibold text-emerald-400">
-                                {prop.price_range}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Verified Promotional Offers Pill / Card */}
-                      {isPrimary && activeOffers.length > 0 && (
-                        <div className="mt-2 p-3 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 animate-in fade-in">
-                          <div className="flex items-center gap-1.5 font-bold text-[11px] uppercase tracking-wider text-amber-400">
-                            <Tag className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Verified Developer Offer</span>
-                            <span className="text-[9px] bg-amber-400/20 text-amber-300 px-1.5 py-0.5 rounded-full font-semibold border border-amber-400/40">
-                              Confirmed
-                            </span>
-                          </div>
-                          {activeOffers.map((off) => (
-                            <div key={off.id} className="mt-1.5 text-xs">
-                              <p className="font-bold text-white">{off.offer_title}</p>
-                              <p className="text-slate-300 text-[11px] mt-0.5">
-                                {off.discount_value !== null && (
-                                  <span className="font-semibold text-emerald-400">
-                                    {off.discount_type === "percentage" ? `${off.discount_value}% Off` : `₹${off.discount_value.toLocaleString()} Off`} on {off.price_applicability} •{" "}
-                                  </span>
-                                )}
-                                {off.complimentary_benefit && <span>{off.complimentary_benefit} • </span>}
-                                <span className="text-slate-400">Valid until {off.valid_until}</span>
-                              </p>
-                              {off.eligibility_conditions && (
-                                <p className="text-[10px] text-slate-400 mt-1 italic">{off.eligibility_conditions}</p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
         {/* ONE Unified Main Conversation Container */}
-        <div
-          className={`bg-white border border-sky-100 rounded-3xl shadow-sm transition-all duration-500 ease-in-out p-6 sm:p-8 relative overflow-hidden ${
-            conversationStarted && avatarMode === "robot" ? "max-w-6xl w-full mx-auto" : "max-w-xl mx-auto"
-          }`}
-        >
-          <div
-            className={`transition-all duration-500 ${
-              conversationStarted && avatarMode === "robot"
-                ? "grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
-                : "flex flex-col items-center justify-center text-center"
-            }`}
-          >
-            {/* LEFT SECTION: Single Continuous Live Conversation Stream (Visible only in Robot Mode when conversationStarted) */}
-            {conversationStarted && avatarMode === "robot" && (
-              <div
-                key="panel-live-conversation"
-                className="lg:col-span-7 order-2 lg:order-1 flex flex-col pr-0 lg:pr-8 border-t lg:border-t-0 lg:border-r border-sky-100 pt-6 lg:pt-0 animate-in fade-in slide-in-from-left-4 relative"
-              >
+        <div className="bm-conversation-panel" data-voice-mode={driverMode || "idle"}>
+          <div className="bm-conversation-columns lg:grid-cols-12">
+            {/* LEFT SECTION: Single Continuous Live Conversation Stream */}
+            <div
+              key="panel-live-conversation"
+              className="bm-conversation-left lg:col-span-7 order-2 lg:order-1 flex flex-col pr-0 lg:pr-8 border-t lg:border-t-0 lg:border-r border-sky-100 pt-6 lg:pt-0 relative"
+            >
                 {/* Header */}
                 <div className="flex items-center justify-between pb-3 border-b border-sky-50">
                   <div className="flex items-center space-x-2.5">
@@ -993,22 +708,26 @@ export default function CustomerPortal() {
                       <MessageSquare className="w-4 h-4" />
                     </div>
                     <div>
-                      <h2 className="text-base font-bold text-slate-900 tracking-tight">Live Conversation</h2>
-                      <p className="text-xs text-slate-500">Real-time voice conversation</p>
+                      <h2 className="bm-conversation-heading" aria-label="Voice Session">Live Conversation</h2>
+                      <p className="bm-conversation-subtitle" title={driverMode === "nova_sonic" ? "Nova Sonic voice session" : undefined}>{driverMode === "mock" ? "Browser voice preview (offline)" : driverMode === "nova_sonic" ? "Real-time voice conversation" : "Real-time voice conversation"}</p>
                     </div>
                   </div>
 
                   <div className="flex items-center space-x-2">
-                    {isSessionActive && (
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse mr-1.5" />
-                        Live Stream
+                    {!isSessionActive && <span className="bm-live-stream-badge"><span className="bm-status-dot"/>{inactiveSessionLabel}</span>}
+                    {(isSessionActive || voiceState === "completed" || voiceState === "error" || Boolean(errorMessage)) && (
+                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${driverMode === "mock" ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+                        {Boolean(errorMessage) || voiceState === "error" ? "Error" : voiceState === "completed" ? "Ended" : voiceState === "connecting" || !driverMode ? "Connecting" : voiceState === "speaking" ? (driverMode === "mock" ? "Simulated Speaking" : "Speaking") : driverMode === "mock" ? "Offline Preview" : voiceState === "thinking" ? "Thinking" : voiceState === "listening" ? "Listening" : "Connecting"}
                       </span>
                     )}
                     {transcripts.length > 0 && !isSessionActive && (
                       <button
                         type="button"
-                        onClick={() => setTranscripts([])}
+                        onClick={() => {
+                          transcriptsRef.current = [];
+                          pendingRichPartsRef.current = [];
+                          setTranscripts([]);
+                        }}
                         className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-50 transition-colors"
                         title="Clear transcript history"
                       >
@@ -1017,6 +736,11 @@ export default function CustomerPortal() {
                     )}
                   </div>
                 </div>
+                {isSessionActive && driverMode === "mock" && (
+                  <p className="mt-2 text-xs text-amber-800" role="status">
+                    Browser voice preview. Offline microphone recognition is unavailable; spoken input is not transcribed.
+                  </p>
+                )}
 
                 {/* Single Continuous Conversation Stream */}
                 <div className="relative mt-3">
@@ -1027,61 +751,37 @@ export default function CustomerPortal() {
                       const isAtBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 40;
                       setUserScrolledUp(!isAtBottom);
                     }}
-                    className="h-[340px] overflow-y-auto py-3 px-3 divide-y divide-sky-100/60 scroll-smooth rounded-2xl bg-slate-50/50 border border-sky-100/70"
+                    className={`${hasRichTranscript ? "h-[min(70vh,650px)] min-h-[440px]" : "bm-voice-stream-empty"} bm-voice-stream overflow-y-auto py-3 px-3 space-y-2 rounded-2xl`}
                   >
-                    {transcripts.length === 0 ? (
-                      <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-500">
-                        <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 flex items-center justify-center mb-3 shadow-xs border border-sky-100">
-                          {voiceState === "listening" ? (
-                            <Mic className="w-6 h-6 text-emerald-600 animate-pulse" />
-                          ) : (
-                            <Sparkles className="w-6 h-6" />
-                          )}
+                    {!hasRichTranscript ? (
+                      <div className="bm-listening-stage" role="status">
+                        <div className="bm-audio-wave" aria-hidden="true">
+                          {Array.from({length: 19}, (_, i) => <span key={i} style={{height: `${13 + (i % 5) * 10 + (i > 6 && i < 13 ? 12 : 0)}px`}}/>)}
                         </div>
-                        {voiceState === "connecting" ? (
-                          <>
-                            <h3 className="font-semibold text-slate-800 text-sm mb-1">Connecting to Voice AI...</h3>
-                            <p className="text-xs text-slate-500 max-w-xs">
-                              Establishing real-time secure audio stream. Please wait...
-                            </p>
-                          </>
-                        ) : voiceState === "listening" ? (
-                          <>
-                            <div className="inline-flex items-center space-x-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold mb-2 animate-pulse">
-                              <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                              <span>Microphone Active</span>
-                            </div>
-                            <h3 className="font-semibold text-slate-800 text-sm mb-1">I&apos;m Listening — Go Ahead and Speak</h3>
-                            <p className="text-xs text-slate-500 max-w-xs">
-                              Say &quot;Hello&quot; or ask about available 2BHK, 3BHK, luxury villas, or budget options.
-                            </p>
-                          </>
-                        ) : voiceState === "thinking" ? (
-                          <>
-                            <h3 className="font-semibold text-slate-800 text-sm mb-1">Processing Your Request...</h3>
-                            <p className="text-xs text-slate-500 max-w-xs">
-                              Searching verified inventory and property records...
-                            </p>
-                          </>
-                        ) : voiceState === "speaking" ? (
-                          <>
-                            <h3 className="font-semibold text-slate-800 text-sm mb-1">Advisor is Speaking...</h3>
-                            <p className="text-xs text-slate-500 max-w-xs">
-                              Listen to the response or speak anytime to interrupt.
-                            </p>
-                          </>
-                        ) : (
-                          <>
-                            <h3 className="font-semibold text-slate-800 text-sm mb-1">
-                              {isSessionActive ? "Initializing Conversation..." : "No Active Conversation"}
-                            </h3>
-                            <p className="text-xs text-slate-500 max-w-xs">
-                              {isSessionActive
-                                ? "Connecting to Voice AI. The robot will welcome you shortly."
-                                : "Start the conversation to speak directly with our AI advisor."}
-                            </p>
-                          </>
-                        )}
+                        <button type="button" className="bm-main-microphone" aria-label={isSessionActive ? "Voice conversation active" : "Start voice conversation"} disabled={isSessionActive} onClick={handleStartSession}>
+                          <Mic size={64} strokeWidth={1.8} aria-hidden="true" />
+                        </button>
+                        <div className="bm-audio-wave bm-audio-wave-right" aria-hidden="true">
+                          {Array.from({length: 19}, (_, i) => <span key={i} style={{height: `${13 + ((i + 1) % 5) * 10 + (i > 6 && i < 13 ? 12 : 0)}px`}}/>)}
+                        </div>
+                        <span className={`bm-listening-badge ${driverMode === "nova_sonic" && isSessionActive && !isMuted ? "bm-badge-live" : ""}`}>
+                          <span className="bm-status-dot" />
+                          {driverMode === "mock"
+                            ? "Offline Preview"
+                            : !isSessionActive
+                              ? "Microphone Inactive"
+                              : isMuted
+                                ? "Microphone Muted"
+                                : voiceState === "connecting"
+                                  ? "Connecting"
+                                  : voiceState === "speaking"
+                                    ? "Advisor Speaking"
+                                    : voiceState === "thinking"
+                                      ? "Searching Inventory"
+                                      : "Microphone Active"}
+                        </span>
+                        <h3>{driverMode === "mock" && isSessionActive ? "Offline Voice Preview" : voiceState === "connecting" ? "Connecting to Voice AI" : voiceState === "speaking" ? driverMode === "mock" ? "Simulated Speaking" : "Advisor is Speaking" : voiceState === "thinking" ? "Processing Your Request" : voiceState === "listening" && isMuted ? "Microphone Muted" : voiceState === "listening" ? "I’m Listening — Go Ahead and Speak" : !isSessionActive ? inactiveSessionLabel : "Preparing Voice Session"}</h3>
+                        <p>{driverMode === "mock" && isSessionActive ? "Offline microphone recognition is unavailable; spoken input is not transcribed." : voiceState === "connecting" ? "Establishing the voice session. The advisor will greet you shortly." : voiceState === "speaking" && driverMode === "mock" ? "The mock driver is simulating the advisor response; no real speech is being generated." : voiceState === "speaking" ? "Listen to the response or speak anytime to interrupt." : voiceState === "thinking" ? "Searching verified inventory for your request." : voiceState === "listening" && isMuted ? "Unmute the microphone when you are ready to speak." : voiceState === "listening" ? "Say “Hello” or ask about available 2BHK, 3BHK, luxury villas, or budget options." : !isSessionActive ? inactiveSessionDescription : "Preparing the voice session."}</p>
                       </div>
                     ) : (
                       transcripts.map((entry) => {
@@ -1089,44 +789,176 @@ export default function CustomerPortal() {
                         return (
                           <div
                             key={entry.id}
-                            className={`p-3 my-2 rounded-2xl border transition-all animate-in fade-in duration-200 ${
-                              isRobot
-                                ? "bg-sky-50/70 border-sky-100 text-slate-900"
-                                : "bg-emerald-50/70 border-emerald-100 text-slate-900"
-                            }`}
+                            className={`bm-transcript-entry flex w-full min-w-0 ${isRobot ? "justify-start" : "justify-end"}`}
+                            data-rich-entry={Boolean(entry.richParts?.length)}
                           >
-                            {/* Speaker Label (Uppercase) & Timestamp */}
-                            <div className="flex items-center space-x-2">
-                              {isRobot ? (
-                                <>
-                                  <div className="w-5 h-5 rounded-md bg-sky-600 text-white flex items-center justify-center shadow-xs">
-                                    <Bot className="w-3 h-3" />
-                                  </div>
-                                  <span className="text-xs font-bold text-sky-800 tracking-wider">ROBOT</span>
-                                </>
-                              ) : (
-                                <>
-                                  <div className="w-5 h-5 rounded-md bg-emerald-600 text-white flex items-center justify-center shadow-xs">
-                                    <User className="w-3 h-3" />
-                                  </div>
-                                  <span className="text-xs font-bold text-emerald-800 tracking-wider">CUSTOMER</span>
-                                </>
-                              )}
-                              <span className="text-[10px] text-slate-400 font-normal">{entry.timestamp}</span>
-                            </div>
-
-                            {/* Message Content: Clean ChatGPT-style rendering */}
-                            <div className="text-sm text-slate-800 leading-relaxed mt-1.5 pl-7">
-                              <p className="whitespace-pre-wrap font-normal">
-                                {entry.text}
-                                {!entry.isFinal && (
-                                  <span
-                                    className={`inline-block w-1.5 h-3.5 ml-1.5 rounded-full align-middle animate-pulse ${
-                                      isRobot ? "bg-sky-500" : "bg-emerald-500"
-                                    }`}
-                                  />
+                            <div
+                              className={`w-fit min-w-0 ${isRobot && entry.richParts?.length ? "w-full max-w-full" : "max-w-[92%] sm:max-w-[86%]"} rounded-2xl border px-3 py-2 shadow-sm transition-all animate-in fade-in duration-200 ${
+                                isRobot
+                                  ? "bg-white border-slate-200 text-slate-900 rounded-tl-md"
+                                  : "bg-sky-100 border-sky-200 text-slate-900 rounded-tr-md"
+                              }`}
+                            >
+                              {/* Speaker Label (Uppercase) & Timestamp */}
+                              <div className="bm-transcript-header flex items-center space-x-2">
+                                {isRobot ? (
+                                  <>
+                                    <div className="w-5 h-5 rounded-md bg-sky-600 text-white flex items-center justify-center shadow-xs">
+                                      <Bot className="w-3 h-3" />
+                                    </div>
+                                    <span className="text-xs font-bold text-sky-800 tracking-wider">ROBOT</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <div className="w-5 h-5 rounded-md bg-sky-600 text-white flex items-center justify-center shadow-xs">
+                                      <User className="w-3 h-3" />
+                                    </div>
+                                    <span className="text-xs font-bold text-sky-800 tracking-wider">CUSTOMER</span>
+                                  </>
                                 )}
-                              </p>
+                                <span className="text-[10px] text-slate-400 font-normal">{entry.timestamp}</span>
+                              </div>
+
+                              {/* Message Content */}
+                              <div className={`text-sm text-slate-800 leading-relaxed mt-1.5 min-w-0 ${isRobot && entry.richParts?.length ? "" : "pl-7"}`}>
+                                <p className="bm-transcript-plain whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-normal pl-0">
+                                  {formatTranscriptText(entry.text, entry.isFinal)}
+                                  {!entry.isFinal && (
+                                    <span
+                                      className={`inline-block w-1.5 h-3.5 ml-1.5 rounded-full align-middle animate-pulse ${
+                                        isRobot ? "bg-sky-500" : "bg-emerald-500"
+                                      }`}
+                                    />
+                                  )}
+                                </p>
+                                {isRobot && entry.richParts?.map((part, partIndex) => (
+                                  <div key={`${entry.id}-rich-${partIndex}`} className="mt-3 border-t border-slate-100 pt-3">
+                                    {part.kind === "catalogue" ? (
+                                      <div data-inline-catalogue="true">
+                                        {part.properties.some((property: CatalogueProperty) => property.is_demo_preview) && (
+                                          <p className="mb-3 text-xs text-amber-800">Unverified preview listings; availability is not confirmed.</p>
+                                        )}
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                                          {part.properties.slice(0, inlineVisibleCounts[entry.id] ?? 3).map((property: CatalogueProperty) => {
+                                            const projectId = property.project_id;
+                                            const exactPrice = formatExactInrPrice(property);
+                                            return (
+                                              <article key={`${entry.id}-${projectId}`} data-project-id={projectId} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md">
+                                                <button type="button" className="block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600" aria-label={`Open photos for ${property.project_name}`} onClick={async () => {
+                                                  await handleSelectRecommendedProperty(property, false);
+                                                  const response = await api.customer.getPropertyImages(projectId).catch(() => undefined);
+                                                  const gallery = response?.project_id === projectId ? response : undefined;
+                                                  const updated = transcriptsRef.current.map((message) => message.id !== entry.id ? message : {
+                                                    ...message,
+                                                    richParts: (message.richParts || []).map((candidate, candidateIndex) => candidateIndex === partIndex
+                                                      ? { kind: "property" as const, property, gallery, returnProperties: part.properties, showAll: part.showAll }
+                                                      : candidate),
+                                                  });
+                                                  transcriptsRef.current = updated;
+                                                  setTranscripts(updated);
+                                                }}>
+                                                  <div className="relative aspect-[16/10] bg-slate-100">
+                                                    <PropertyCatalogueImage property={property} />
+                                                  </div>
+                                                  <div className="space-y-1.5 p-3 text-left">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                      <h3 className="min-w-0 whitespace-normal break-words text-sm font-semibold leading-snug text-slate-950">{property.project_name}</h3>
+                                                      <span className="shrink-0 text-xs font-semibold text-sky-700">{exactPrice || property.featured_bhk_price_note || "Price on request"}</span>
+                                                    </div>
+                                                    {(property.locality || property.city || property.state) && (
+                                                      <p className="text-xs font-medium text-slate-700">
+                                                        {[property.locality, property.city, property.state].filter(Boolean).join(", ")}
+                                                      </p>
+                                                    )}
+                                                    {property.full_address && (
+                                                      <p className="line-clamp-1 text-[11px] text-slate-500">
+                                                        {property.full_address}
+                                                      </p>
+                                                    )}
+                                                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                                      {(property.property_category || property.project_type) && (
+                                                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                                                          {property.project_type || property.property_category}
+                                                        </span>
+                                                      )}
+                                                      {property.configuration && (
+                                                        <span className="rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800">
+                                                          {property.configuration}
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                    {property.verified_key_features && (
+                                                      <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-600">
+                                                        {property.verified_key_features}
+                                                      </p>
+                                                    )}
+                                                    {property.verified_amenities && (
+                                                      <p className="line-clamp-1 text-[11px] text-slate-600">
+                                                        <span className="font-semibold text-slate-700">Amenities:</span> {property.verified_amenities}
+                                                      </p>
+                                                    )}
+                                                    {property.offer_details && !String(property.offer_details).toLowerCase().includes("no special price offer") && (
+                                                      <p className="line-clamp-1 text-[11px] font-medium text-emerald-700">
+                                                        Offer: {property.offer_details}
+                                                      </p>
+                                                    )}
+                                                    {property.voice_safe_summary && (
+                                                      <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-600">
+                                                        {property.voice_safe_summary}
+                                                      </p>
+                                                    )}
+                                                    {property.official_url && /^https?:\/\//i.test(String(property.official_url)) && (
+                                                      <div className="pt-0.5">
+                                                        <a
+                                                          href={String(property.official_url)}
+                                                          target="_blank"
+                                                          rel="noopener noreferrer"
+                                                          onClick={(e) => e.stopPropagation()}
+                                                          className="inline-flex items-center text-[11px] font-medium text-sky-700 underline hover:text-sky-900"
+                                                        >
+                                                          Official project page
+                                                        </a>
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                </button>
+                                              </article>
+                                            );
+                                          })}
+                                          {part.properties.length > (inlineVisibleCounts[entry.id] ?? 3) && (
+                                            <button type="button" className="sm:col-span-2 xl:col-span-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700" onClick={() => setInlineVisibleCounts((previous) => ({ ...previous, [entry.id]: Math.min((previous[entry.id] ?? 3) + 3, part.properties.length) }))}>Load more properties</button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="space-y-3" data-inline-property="true" data-project-id={part.property.project_id}>
+                                        <button type="button" className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50" onClick={() => {
+                                          const updated = transcriptsRef.current.map((message) => message.id !== entry.id ? message : {
+                                            ...message,
+                                            richParts: (message.richParts || []).map((candidate, candidateIndex) => candidateIndex === partIndex
+                                              ? { kind: "catalogue" as const, properties: part.returnProperties || [part.property], showAll: Boolean(part.showAll) }
+                                              : candidate),
+                                          });
+                                          transcriptsRef.current = updated;
+                                          setTranscripts(updated);
+                                        }}>Back to properties</button>
+                                        {part.gallery?.project_id === part.property.project_id && part.gallery?.images?.some((image: any) => image.project_id === part.property.project_id && isVerifiedOfficialImageSet(image))
+                                          ? <PropertyImageGallery gallery={part.gallery} onClose={() => {
+                                              const updated = transcriptsRef.current.map((message) => message.id !== entry.id ? message : {
+                                                ...message,
+                                                richParts: (message.richParts || []).map((candidate, candidateIndex) => candidateIndex === partIndex
+                                                  ? { kind: "catalogue" as const, properties: part.returnProperties || [part.property], showAll: Boolean(part.showAll) }
+                                                  : candidate),
+                                              });
+                                              transcriptsRef.current = updated;
+                                              setTranscripts(updated);
+                                            }} />
+                                          : <div className="flex aspect-[16/10] items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500">Photo pending approval</div>}
+                                      </div>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           </div>
                         );
@@ -1153,210 +985,78 @@ export default function CustomerPortal() {
                       <span>Latest messages</span>
                     </button>
                   )}
-                </div>
-
-                {/* FEATURE 1 & 7: Property Recommendations With Checkboxes (Scrollable when many listings) */}
-                {recommendedProperties.length > 0 && (
-                  <div className="mt-4 p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80 shadow-xs animate-in fade-in slide-in-from-bottom-2">
-                    <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-sky-100">
-                      <div className="flex items-center space-x-2 text-sky-900 font-bold text-xs uppercase tracking-wider">
-                        <Sparkles className="w-3.5 h-3.5 text-sky-600" />
-                        <span>Matching Properties ({recommendedProperties.length})</span>
+                  {/* Bottom listening/microphone bar during active sessions */}
+                  {isSessionActive && transcripts.length > 0 && (
+                    <div className="mt-3 px-4 py-2.5 rounded-xl bg-sky-50/80 border border-sky-100 flex items-center justify-between text-xs">
+                      <div className="flex items-center space-x-2.5">
+                        <span className={`w-2 h-2 rounded-full ${isMuted ? "bg-amber-500" : voiceState === "speaking" ? "bg-sky-500 animate-pulse" : "bg-emerald-500 animate-pulse"}`} />
+                        <span className="font-semibold text-slate-700">
+                          {isMuted ? "Microphone Muted" : voiceState === "speaking" ? "Advisor Speaking..." : voiceState === "thinking" ? "Searching Inventory..." : "Listening — Speak Anytime"}
+                        </span>
                       </div>
-                      <span className="text-[11px] text-slate-500 italic">
-                        {recommendedProperties.length > 3 ? "Scroll to see all listings" : "Select one or more to explore"}
-                      </span>
+                      <div className="flex items-center space-x-1 h-4" aria-hidden="true">
+                        {[0.5, 0.9, 0.7, 1.0, 0.6].map((mult, idx) => (
+                          <span
+                            key={idx}
+                            className="w-1 rounded-full bg-sky-500 transition-all duration-150"
+                            style={{
+                              height: `${Math.max(4, Math.round((isMuted ? 0.1 : Math.max(0.25, audioLevel)) * 16 * mult))}px`,
+                            }}
+                          />
+                        ))}
+                      </div>
                     </div>
+                  )}
+                </div>
+                <div className="bm-quick-actions" aria-label="Suggested property questions">
+                  <button type="button" onClick={() => handleQuickPrompt("Show available 2BHK options") }><Building2 size={22} />Show 2BHK options</button>
+                  <button type="button" onClick={() => handleQuickPrompt("Compare the available floor plans") }><Layers3 size={22} />Compare floor plans</button>
+                  <button type="button" onClick={() => handleQuickPrompt("Help me request a site visit") }><Calendar size={22} />Book a site visit</button>
+                </div>
+            </div>
 
-                    <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-                      {recommendedProperties.map((prop, idx) => {
-                        const pid = prop.project_id || prop.unit_id || `PRJ_${idx + 1}`;
-                        const isChecked = selectedPropertyIds.has(pid);
-                        const isPrimary = primarySelectedProperty?.project_id === pid;
-
-                        return (
-                          <div
-                            key={pid}
-                            onClick={() => handleTogglePropertySelection(prop)}
-                            className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start space-x-3 ${
-                              isPrimary
-                                ? "bg-white border-sky-500 shadow-md ring-1 ring-sky-400"
-                                : isChecked
-                                ? "bg-sky-50/90 border-sky-300 shadow-xs"
-                                : "bg-white/90 border-slate-200 hover:border-sky-300 hover:bg-sky-50/40"
-                            }`}
-                          >
-                            <div className="mt-0.5 text-sky-600 flex-shrink-0">
-                              {isChecked ? (
-                                <CheckSquare className="w-4 h-4 text-sky-600" />
-                              ) : (
-                                <Square className="w-4 h-4 text-slate-400 hover:text-sky-500" />
-                              )}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex flex-wrap items-center justify-between gap-1">
-                                <span className="text-sm text-slate-900">
-                                  <span className="font-bold">Property {idx + 1} — {prop.project_name}</span>
-                                </span>
-                                {isPrimary && (
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">
-                                    Primary Focus
-                                  </span>
-                                )}
-                              </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-                                {prop.locality && (
-                                  <span className="flex items-center gap-1">
-                                    <MapPin className="w-3 h-3 text-slate-400" />
-                                    {prop.locality}{prop.city ? `, ${prop.city}` : ""}
-                                  </span>
-                                )}
-                                {prop.bhk && (
-                                  <span className="font-medium text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">
-                                    {prop.bhk}
-                                  </span>
-                                )}
-                                {prop.price_range && (
-                                  <span className="font-semibold text-emerald-700">
-                                    {prop.price_range}
-                                  </span>
-                                )}
-                              </div>
-
-                              {/* Verified Promotional Offers Pill / Card */}
-                              {isPrimary && activeOffers.length > 0 && (
-                                <div className="mt-2.5 p-2.5 rounded-lg bg-amber-500/10 border border-amber-400/40 text-amber-900">
-                                  <div className="flex items-center gap-1.5 font-bold text-[11px] uppercase tracking-wider text-amber-800">
-                                    <Tag className="w-3.5 h-3.5 text-amber-600" />
-                                    <span>Verified Developer Offer</span>
-                                    <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full font-semibold border border-amber-300">
-                                      Confirmed
-                                    </span>
-                                  </div>
-                                  {activeOffers.map((off) => (
-                                    <div key={off.id} className="mt-1 text-xs">
-                                      <p className="font-bold text-slate-900">{off.offer_title}</p>
-                                      <p className="text-slate-700 text-[11px] mt-0.5">
-                                        {off.discount_value !== null && (
-                                          <span className="font-semibold text-emerald-700">
-                                            {off.discount_type === "percentage" ? `${off.discount_value}% Off` : `₹${off.discount_value.toLocaleString()} Off`} on {off.price_applicability} •{" "}
-                                          </span>
-                                        )}
-                                        {off.complimentary_benefit && <span>{off.complimentary_benefit} • </span>}
-                                        <span className="text-slate-500">Valid until {off.valid_until}</span>
-                                      </p>
-                                      {off.eligibility_conditions && (
-                                        <p className="text-[10px] text-slate-500 mt-0.5 italic">{off.eligibility_conditions}</p>
-                                      )}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* FEATURE 3: Property Pictures Below the Transcript */}
-                {activeGallery && (
-                  <div className="mt-4 animate-in fade-in slide-in-from-bottom-2">
-                    <PropertyImageGallery gallery={activeGallery} onClose={() => setActiveGallery(null)} />
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* RIGHT SECTION (Robot Mode Desktop) / CENTERED (Orb Mode or Before Start) */}
+            {/* RIGHT SECTION: 3D Robot Avatar */}
             <div
-              key={avatarMode === "robot" ? "panel-robot-avatar" : "panel-orb-avatar"}
-              className={`flex flex-col items-center justify-center transition-all duration-500 ${
-                conversationStarted && avatarMode === "robot" ? "lg:col-span-5 order-1 lg:order-2 pl-0 lg:pl-4 w-full" : "w-full text-center"
-              }`}
+              key="panel-robot-avatar"
+              className="bm-robot-column lg:col-span-5 order-1 lg:order-2 pl-0 lg:pl-4 w-full"
             >
-              {avatarMode === "robot" ? (
-                /* 3D Animated Humanoid Robot Voice Avatar */
-                <div className="flex flex-col items-center justify-center">
-                  <div className="relative flex items-center justify-center p-2">
-                    {/* Soft Sky-Blue Glow behind 3D Robot */}
-                    <div
-                      className="absolute w-60 h-60 rounded-full blur-3xl opacity-40 transition-all duration-700 pointer-events-none bg-sky-400"
-                      style={{
-                        transform: `scale(${1.0 + audioLevel * 0.9})`,
-                      }}
-                    />
+              {/* 3D Animated Humanoid Robot Voice Avatar */}
+              <div className="flex flex-col items-center justify-center">
+                <div className="bm-robot-stage relative flex items-center justify-center p-2">
+                  <img className="bm-reference-robot-accent" src="/design/robot-reference-art.png" alt="" aria-hidden="true" />
+                  {/* Soft Sky-Blue Glow behind 3D Robot */}
+                  <div
+                    className="absolute w-60 h-60 rounded-full blur-3xl opacity-40 transition-all duration-700 pointer-events-none bg-sky-400"
+                    style={{
+                      transform: `scale(${1.0 + audioLevel * 0.9})`,
+                    }}
+                  />
 
-                    <RobotAvatar3D
-                      key="customer-robot-avatar"
-                      state={robotState}
-                      mouthOpen={mouthOpen}
-                      mouthWidth={mouthWidth}
-                      audioLevel={audioLevel}
-                      className={
-                        conversationStarted
-                          ? "w-60 h-60 sm:w-64 sm:h-64 z-10"
-                          : "w-64 h-64 sm:w-72 sm:h-72 z-10"
-                      }
-                      onClick={!isSessionActive ? handleStartSession : undefined}
-                    />
-                  </div>
-
-                  {/* Status Badge */}
-                  <div className="mt-3">
-                    <span
-                      className="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-xs transition-colors"
-                      style={{ backgroundColor: robotConfig.primaryColor }}
-                    >
-                      <span className="w-2 h-2 rounded-full bg-white animate-ping mr-2" />
-                      {robotConfig.statusLabel}
-                    </span>
-                  </div>
+                  <RobotAvatar3D
+                    key="customer-robot-avatar"
+                    state={robotState}
+                    mouthOpen={mouthOpen}
+                    mouthWidth={mouthWidth}
+                    audioLevel={audioLevel}
+                    className="w-72 h-72 sm:w-80 sm:h-80 z-10"
+                    onClick={!isSessionActive ? handleStartSession : undefined}
+                  />
                 </div>
-              ) : (
-                /* Futuristic 3D Glass Energy Orb Visualizer */
-                <div className="flex flex-col items-center justify-center">
-                  <div className="relative flex items-center justify-center p-2">
-                    <div
-                      className="absolute w-60 h-60 rounded-full blur-3xl opacity-40 transition-all duration-700 pointer-events-none bg-sky-400"
-                      style={{
-                        transform: `scale(${1.0 + audioLevel * 0.9})`,
-                      }}
-                    />
-                    <OrbVisualizer
-                      key="customer-orb-avatar"
-                      state={robotState}
-                      voiceState={voiceState}
-                      audioLevel={audioLevel}
-                      className={
-                        conversationStarted
-                          ? "w-60 h-60 sm:w-64 sm:h-64 z-10"
-                          : "w-64 h-64 sm:w-72 sm:h-72 z-10"
-                      }
-                      onClick={!isSessionActive ? handleStartSession : undefined}
-                    />
-                    {/* Render VoiceOrb invisibly for accessibility & suite compatibility */}
-                    <span className="sr-only" aria-hidden="true">
-                      <VoiceOrb state={voiceState} />
-                    </span>
-                  </div>
 
-                  {/* Status Badge */}
-                  <div className="mt-3">
-                    <span
-                      className="inline-flex items-center px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-xs transition-colors"
-                      style={{ backgroundColor: robotConfig.primaryColor }}
-                    >
-                      <span className="w-2 h-2 rounded-full bg-white animate-ping mr-2" />
-                      {robotConfig.statusLabel}
-                    </span>
-                  </div>
+                {/* Status Badge */}
+                <div className="mt-3">
+                  <span
+                    className="bm-robot-state-badge inline-flex items-center px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-xs transition-colors"
+                    style={{ backgroundColor: robotConfig.primaryColor }}
+                  >
+                    <span className={`w-2 h-2 rounded-full bg-white mr-2 ${isSessionActive ? "animate-ping" : ""}`} />
+                    {isSessionActive && driverMode === "mock" ? "Offline Preview" : isSessionActive && robotState === "DISCONNECTED" ? "Session Active" : robotConfig.statusLabel}
+                  </span>
                 </div>
-              )}
+              </div>
 
               {/* Action Control Buttons */}
-              <div className="mt-6 flex flex-wrap justify-center items-center gap-3">
+              <div className="bm-voice-action-controls mt-6 flex flex-wrap justify-center items-center gap-3">
                 {!isSessionActive ? (
                   <button
                     type="button"
@@ -1432,7 +1132,7 @@ export default function CustomerPortal() {
 
               {/* Helpful Conversation Suggestions for Initial View */}
               {!conversationStarted && (
-                <div className="mt-6 pt-5 border-t border-sky-100 text-left w-full">
+                <div className="bm-legacy-suggestions mt-6 pt-5 border-t border-sky-100 text-left w-full">
                   <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider text-center mb-3">
                     Sample Inquiries
                   </p>
@@ -1453,10 +1153,56 @@ export default function CustomerPortal() {
           </div>
         </div>
 
-        {/* Live Synchronized Representative Property Image Gallery (fallback for Orb / Initial view) */}
-        {activeGallery && !(conversationStarted && avatarMode === "robot") && (
-          <div className="mt-6 max-w-6xl mx-auto">
-            <PropertyImageGallery gallery={activeGallery} onClose={() => setActiveGallery(null)} />
+        {/* Dynamic Property Location Card (shown only when customer requests location/directions) */}
+        {propertyLocation && (
+          <div className="mt-6 max-w-6xl mx-auto bg-slate-900/95 border border-blue-500/40 rounded-3xl p-6 shadow-2xl backdrop-blur-xl animate-in fade-in slide-in-from-bottom-3">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="h-10 w-10 rounded-xl bg-blue-500/20 text-blue-300 border border-blue-500/30 flex items-center justify-center flex-shrink-0">
+                  <MapPin className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-blue-300">
+                    Property Location ({propertyLocation.project_id})
+                  </span>
+                  <h3 className="text-lg font-bold text-white mt-0.5">{propertyLocation.project_name}</h3>
+                  <p className="text-sm text-slate-200 mt-1">
+                    {propertyLocation.full_address || "Full street address is not recorded."}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    {[propertyLocation.locality, propertyLocation.city, propertyLocation.state, propertyLocation.pincode].filter(Boolean).join(", ")}
+                  </p>
+                  {!propertyLocation.address_precision_sufficient && (
+                    <p className="text-xs text-amber-300 mt-2">
+                      Recorded address precision is limited; exact turn-by-turn map navigation is unavailable.
+                    </p>
+                  )}
+                  {propertyLocation.nearby_facilities_note && (
+                    <p className="text-xs text-slate-400 mt-2">{propertyLocation.nearby_facilities_note}</p>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 flex-shrink-0">
+                {propertyLocation.address_precision_sufficient && propertyLocation.google_maps_url && (
+                  <a
+                    href={propertyLocation.google_maps_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-colors"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    Open in Google Maps
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPropertyLocation(null)}
+                  className="text-xs text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg hover:bg-slate-800 transition-colors"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1471,9 +1217,9 @@ export default function CustomerPortal() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xl font-bold text-white flex items-center gap-2">
                     Site Visit Confirmed!
-                    {siteVisitBooking.booking_reference && (
+                    {(siteVisitBooking.visiting_id || siteVisitBooking.data?.visiting_id || siteVisitBooking.booking_reference) && (
                       <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                        Ref: {siteVisitBooking.booking_reference}
+                        Visiting ID: {siteVisitBooking.visiting_id || siteVisitBooking.data?.visiting_id || siteVisitBooking.booking_reference}
                       </span>
                     )}
                   </h3>
@@ -1522,6 +1268,55 @@ export default function CustomerPortal() {
             </div>
           </div>
         )}
+
+        {/* My Property Visits (Authoritative Database Records) */}
+        <div className="mt-6 max-w-6xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200 rounded-3xl p-6 shadow-xl">
+          <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900">My Property Visits</h3>
+              <p className="text-xs text-slate-500">Your confirmed, rescheduled, and past site visit appointments</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadMyPropertyVisits()}
+              className="text-xs font-semibold text-blue-600 hover:text-blue-700 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 transition-colors"
+            >
+              Refresh
+            </button>
+          </div>
+          {myPropertyVisits.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4">No scheduled property visits yet. Ask the AI advisor to book a site visit anytime.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {myPropertyVisits.map((visit) => (
+                <div key={visit.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+                      Visiting ID: {visit.visiting_id || visit.id.slice(0, 8)}
+                    </span>
+                    <span className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                      visit.booking_status === "cancelled"
+                        ? "bg-rose-100 text-rose-700"
+                        : visit.booking_status === "rescheduled"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-emerald-100 text-emerald-700"
+                    }`}>
+                      {visit.booking_status}
+                    </span>
+                  </div>
+                  <div className="text-sm font-bold text-slate-900">{visit.property_name}</div>
+                  <div className="text-xs text-slate-600">{visit.property_address || visit.city}</div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 pt-1">
+                    <span><strong>Date:</strong> {visit.visit_date}</span>
+                    <span><strong>Time:</strong> {visit.visit_time}</span>
+                    {visit.assigned_agent && <span><strong>Agent:</strong> {visit.assigned_agent}</span>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        </div>
       </div>
     </ProtectedRoute>
   );

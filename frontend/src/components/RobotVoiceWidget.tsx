@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { clearStoredSession, getValidAccessToken } from "@/lib/api";
 import { VoiceClient, VoiceState } from "@/lib/voice-client";
@@ -27,6 +27,7 @@ interface RobotVoiceWidgetProps {
 
 export function RobotVoiceWidget({ initialOpen = false }: RobotVoiceWidgetProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const { session } = useAuth();
   const [isOpen, setIsOpen] = useState(initialOpen);
   const [robotState, setRobotState] = useState<RobotState>("IDLE");
@@ -215,6 +216,11 @@ export function RobotVoiceWidget({ initialOpen = false }: RobotVoiceWidgetProps)
     }
     return cfg.statusLabel;
   }, [language, robotState, cfg.statusLabel]);
+
+  // The approved welcome and advisor screens already provide their own robot
+  // art and controls. Keep the global floating widget off those screens so it
+  // cannot cover the customer cards or duplicate the voice controls.
+  if (pathname === "/" || pathname === "/customer") return null;
 
   return (
     <div className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 select-none">

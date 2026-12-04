@@ -181,6 +181,9 @@ async def test_case_f_hindi_property_images_request():
         language="hi-IN",
     )
 
+    driver._last_searched_properties[session_id] = [{"project_id": "PRJ_TEST_002", "project_name": "Test Project"}]
+    driver._selected_properties[session_id] = driver._last_searched_properties[session_id][0]
+
     await driver.send_text_input(session_id, "इस प्रॉपर्टी की तस्वीरें दिखाइए।")
 
     events = []
@@ -190,6 +193,7 @@ async def test_case_f_hindi_property_images_request():
     tool_evts = [e for e in events if e.event_type == VoiceEventType.TOOL_USE_REQUEST]
     assert len(tool_evts) >= 1
     assert tool_evts[0].tool_request_payload.tool_name == "show_property_images"
+    assert tool_evts[0].tool_request_payload.arguments["project_id"] == "PRJ_TEST_002"
 
 
 # ---------------------------------------------------------------------------
@@ -211,16 +215,10 @@ async def test_case_g_hindi_project_details():
         session_id=session_id,
         tool_use_id="call_123",
         result={
-            "tool_name": "search_properties",
+            "tool_name": "get_property_details",
             "data": {
-                "properties": [
-                    {
-                        "property_name": "गोदरेज एरिस्टोक्रेट",
-                        "configuration_type": "3BHK",
-                        "base_price": 15000000,
-                        "currency": "INR",
-                    }
-                ]
+                "project_name": "Published Sample Project",
+                "key_features": ["Verified garden view"],
             },
         },
     )
@@ -231,8 +229,11 @@ async def test_case_g_hindi_project_details():
 
     transcript_evts = [e for e in events if e.event_type == VoiceEventType.TRANSCRIPT_DELTA]
     assert len(transcript_evts) >= 1
-    assert "प्रॉपर्टी खोजी हैं" in transcript_evts[-1].transcript_payload.delta
-    assert "क्या आप इसके बारे में और जानना चाहेंगे?" in transcript_evts[-1].transcript_payload.delta
+    reply = transcript_evts[-1].transcript_payload.delta
+    assert "Published Sample Project" in reply
+    assert "Verified garden view" in reply
+    assert "1.2" not in reply
+    assert "clubhouse" not in reply.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -272,6 +273,9 @@ async def test_case_h_hindi_site_visit_booking():
         language="hi-IN",
     )
 
+    driver._last_searched_properties[session_id] = [{"project_id": "PRJ_TEST_001", "project_name": "Test Project"}]
+    driver._selected_properties[session_id] = driver._last_searched_properties[session_id][0]
+
     await driver.send_text_input(session_id, "मुझे रविवार को प्रॉपर्टी देखने आना है।")
 
     events = []
@@ -279,8 +283,14 @@ async def test_case_h_hindi_site_visit_booking():
         events.append(await driver._session_queues[session_id].get())
 
     tool_evts = [e for e in events if e.event_type == VoiceEventType.TOOL_USE_REQUEST]
-    assert len(tool_evts) >= 1
-    assert tool_evts[0].tool_request_payload.tool_name == "book_site_visit"
+    assistant_texts = [
+        e.transcript_payload.delta for e in events
+        if e.event_type == VoiceEventType.TRANSCRIPT_DELTA
+        and e.transcript_payload.role == "assistant"
+    ]
+    assert tool_evts == []
+    assert any("\u0905\u092a\u0941\u0937\u094d\u091f" in text for text in assistant_texts)
+    assert any("\u0924\u093e\u0930\u0940\u0916" in text for text in assistant_texts)
 
 
 # ---------------------------------------------------------------------------

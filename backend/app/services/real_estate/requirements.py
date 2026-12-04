@@ -2,6 +2,7 @@ import re
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
+from app.services.real_estate.utterance import normalize_property_terms, repair_mojibake
 
 
 class ExtractedCustomerRequirements(BaseModel):
@@ -212,7 +213,7 @@ def extract_requirements_from_text(
             req = existing_requirements.model_copy(deep=True)
     else:
         req = ExtractedCustomerRequirements()
-    text = user_utterance.lower()
+    text = normalize_property_terms(repair_mojibake(user_utterance))
 
     # 1. Intent: Buy vs Rent
     if any(w in text for w in ["rent", "lease", "tenant", "renting"]):
@@ -250,6 +251,10 @@ def extract_requirements_from_text(
         req.property_type = "villa"
     elif any(w in text for w in ["commercial", "office", "retail", "कमर्शियल", "दुकान"]):
         req.property_type = "commercial"
+    elif any(w in text for w in ["industrial", "warehouse", "औद्योगिक", "वेयरहाउस"]):
+        req.property_type = "industrial"
+    elif any(w in text for w in ["residential", "house", "home"]):
+        req.property_type = "residential"
 
     # 4. Timeline
     if any(w in text for w in ["immediately", "ready to move", "asap", "this week", "urgent", "right now"]):

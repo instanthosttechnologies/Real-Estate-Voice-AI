@@ -1,15 +1,24 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, clearStoredSession, getStoredSession, setStoredSession, UserSession } from "./api";
+import {
+  api,
+  clearStoredSession,
+  getStoredSession,
+  OtpDeliveryResponse,
+  setStoredSession,
+  UserSession,
+} from "./api";
 
 interface AuthContextType {
   session: UserSession | null;
   isLoading: boolean;
+  developmentAutoLogin: () => Promise<boolean>;
   login: (email: string, pass: string, isAdminLogin?: boolean) => Promise<UserSession>;
   customerOnboard: (fullName: string, phone: string, email: string) => Promise<UserSession>;
-  requestOtp: (phone?: string, channel?: "email" | "sms", token?: string) => Promise<{ message: string }>;
+  requestOtp: (phone?: string, channel?: "email" | "sms", token?: string) => Promise<OtpDeliveryResponse>;
+  readDevelopmentOtp: (token?: string) => Promise<string>;
   verifyOtp: (otpCode: string, phone?: string, channel?: "email" | "sms", token?: string) => Promise<UserSession>;
   register: (email: string, pass: string, role?: string, full_name?: string, phone?: string) => Promise<any>;
   logout: () => Promise<void>;
@@ -28,6 +37,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSession(saved);
     }
     setIsLoading(false);
+  }, []);
+
+  const developmentAutoLogin = useCallback(async (): Promise<boolean> => {
+    const data = await api.auth.developmentSession();
+    if (!data) return false;
+    const developmentSession: UserSession = {
+      userId: data.user_id,
+      customerId: data.customer_id,
+      email: data.email,
+      fullName: data.full_name,
+      role: "customer",
+      accessToken: data.access_token,
+      isVerified: data.is_verified === true,
+    };
+    setStoredSession(developmentSession);
+    setSession(developmentSession);
+    return true;
   }, []);
 
   const login = async (email: string, pass: string, isAdminLogin = false): Promise<UserSession> => {
@@ -75,13 +101,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     phone?: string,
     channel: "email" | "sms" = "email",
     token?: string
-  ): Promise<{ message: string }> => {
+  ): Promise<OtpDeliveryResponse> => {
     const targetPhone = phone || session?.phone || "";
     const activeToken = token || session?.accessToken || "";
     if (!targetPhone) {
       throw new Error("Phone number is required to request OTP.");
     }
     return await api.auth.requestCustomerOtp(targetPhone, channel, activeToken);
+  };
+
+  const readDevelopmentOtp = async (token?: string): Promise<string> => {
+    const activeToken = token || session?.accessToken || "";
+    const data = await api.auth.readDevelopmentOtp(activeToken);
+    return data.otp_code;
   };
 
   const verifyOtp = async (
@@ -130,7 +162,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearStoredSession();
     }
     setSession(null);
-    router.push("/");
+    // Fully leave the protected tree before its route guard can redirect the
+    // just-cleared session to /login. The welcome page remains the logout target.
+    window.location.replace("/");
   };
 
   return (
@@ -138,9 +172,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         session,
         isLoading,
+        developmentAutoLogin,
         login,
         customerOnboard,
         requestOtp,
+        readDevelopmentOtp,
         verifyOtp,
         register,
         logout,

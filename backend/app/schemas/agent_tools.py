@@ -32,6 +32,7 @@ class SearchPropertiesToolInput(BaseModel):
     max_carpet_area: Optional[Decimal] = Field(None, gt=0, description="Max carpet area in sqft")
     required_amenities: Optional[List[str]] = Field(default_factory=list, description="Amenities required e.g. ['Gym', 'Swimming Pool']")
     availability_status: Optional[str] = Field(default="available", description="'available', 'all'")
+    exclude_project_ids: Optional[List[str]] = Field(default_factory=list, description="Project IDs to exclude (already displayed or rejected)")
     show_all: bool = Field(default=False, description="Set to True when customer explicitly asks for all properties in a city or area")
     limit: int = Field(default=10, ge=1, le=100)
 
@@ -41,8 +42,15 @@ class GetPropertyDetailsToolInput(BaseModel):
     include_pricing_history: bool = Field(default=False, description="Whether to include historical pricing records")
 
 
+class GetPropertyLocationToolInput(BaseModel):
+    project_id: Optional[str] = Field(None, description="Selected Project_ID e.g. 'BM-0003'")
+    project_name: Optional[str] = Field(None, description="Property/Project name e.g. 'Palm Residency'")
+    include_nearby_query: bool = Field(default=False, description="True if customer asked about nearby schools, hospitals, transport, or landmarks")
+
+
 class GetPropertyPriceToolInput(BaseModel):
     unit_id: str = Field(..., description="Unique UUID or identifier of the property unit")
+    bhk: Optional[int] = Field(None, description="Optional BHK configuration number e.g. 2, 3, 4")
 
 
 class GetPropertyOffersToolInput(BaseModel):
@@ -118,8 +126,17 @@ class BookSiteVisitToolInput(BaseModel):
 
 
 class ShowPropertyImagesToolInput(BaseModel):
-    project_name: Optional[str] = Field(None, description="Project or property name to show pictures for, e.g. 'Godrej Aristocrat', 'Sobha Neopolis'")
-    project_id: Optional[str] = Field(None, description="Optional Project ID e.g. 'PROJ_001'")
+    project_name: Optional[str] = Field(None, description="Project or property name to show pictures for, e.g. 'Palm Residency', 'Brookfield Point'")
+    project_id: Optional[str] = Field(None, description="Optional Project ID e.g. 'BM-0003'")
+    image_filter: Optional[str] = Field(
+        None,
+        description=(
+            "Image category or specific amenity requested by the customer: "
+            "'interior' (or 'bedroom'), 'exterior', 'amenities', or a specific amenity name "
+            "(e.g. 'clubhouse', 'swimming pool', 'gym', 'jogging track', 'yoga studio'). "
+            "Omit for general property exterior + interior pictures."
+        ),
+    )
 
 
 class GetDatasetSummaryToolInput(BaseModel):
@@ -127,14 +144,20 @@ class GetDatasetSummaryToolInput(BaseModel):
 
 
 class RescheduleSiteVisitToolInput(BaseModel):
-    visit_id: uuid.UUID = Field(..., description="Visit appointment UUID")
-    new_scheduled_start: datetime = Field(..., description="New start timestamp")
+    visit_id: Optional[Any] = Field(None, description="Visit appointment UUID or Visiting ID (e.g. VIS-20261205-ABC123)")
+    visiting_id: Optional[str] = Field(None, description="Unique Visiting ID (e.g. VIS-20261205-ABC123)")
+    customer_id: Optional[Any] = Field(None, description="Authenticated Customer UUID")
+    new_scheduled_start: Optional[datetime] = Field(None, description="New start timestamp")
     new_scheduled_end: Optional[datetime] = None
+    new_visit_date: Optional[str] = Field(None, description="New date (YYYY-MM-DD or relative)")
+    new_visit_time: Optional[str] = Field(None, description="New time slot e.g. '02:00 PM - 03:00 PM'")
     reschedule_reason: Optional[str] = None
 
 
 class CancelSiteVisitToolInput(BaseModel):
-    visit_id: uuid.UUID = Field(..., description="Visit appointment UUID to cancel")
+    visit_id: Optional[Any] = Field(None, description="Visit appointment UUID or Visiting ID to cancel")
+    visiting_id: Optional[str] = Field(None, description="Unique Visiting ID (e.g. VIS-20261205-ABC123)")
+    customer_id: Optional[Any] = Field(None, description="Authenticated Customer UUID")
     cancellation_reason: Optional[str] = None
 
 

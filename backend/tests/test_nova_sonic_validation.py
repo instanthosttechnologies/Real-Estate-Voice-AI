@@ -715,7 +715,7 @@ async def test_automatic_greeting_sequence_when_explicitly_enabled():
     assert init_start["interactive"] is True
 
     init_text = sent_events[6]["event"]["textInput"]
-    assert "Ramesh Kumar" in init_text["content"]
+    assert init_text["content"] == "Hello."
 
     # 3. Verify AUDIO_USER schema and configuration
     audio_start = sent_events[8]["event"]["contentStart"]

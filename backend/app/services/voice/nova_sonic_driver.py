@@ -92,7 +92,7 @@ class AmazonNovaSonicDriver(VoiceDriver):
         """Guarantees cancellation of background tasks, closure of connection, and release of session slots upon initialization failure."""
         session_meta = self._active_sessions.pop(session_id, None)
         if session_meta:
-            for task_key in ("watchdog_task", "receiver_task", "renewal_task"):
+            for task_key in ("watchdog_task", "receiver_task", "renewal_task", "keepalive_task"):
                 task = session_meta.get(task_key)
                 if task and not task.done():
                     task.cancel()
@@ -196,10 +196,16 @@ class AmazonNovaSonicDriver(VoiceDriver):
             "receiver_task": None,
             "watchdog_task": watchdog_task,
             "renewal_task": renewal_task,
+            "keepalive_task": None,
             "renewals_count": 0,
             "max_renewals": max_renewals,
             "stream_max_duration": stream_max_duration,
             "last_sent_event": "none",
+            "lifecycle_phase": "initializing",
+            "last_audio_input_at": datetime.now(timezone.utc),
+            "last_interactive_event_at": datetime.now(timezone.utc),
+            "keepalive_frames_sent": 0,
+            "content_roles": {},
             "max_duration": timeout_ceiling,
             "stream_lock": stream_lock,
             "audio_chunks_sent": 0,
@@ -297,9 +303,9 @@ class AmazonNovaSonicDriver(VoiceDriver):
                 init_user_content_name = f"init_user_{uuid.uuid4().hex[:8]}"
                 is_hindi = language and str(language).lower().startswith("hi")
                 if is_hindi:
-                    init_text = f"नमस्ते! मैं {customer_name.strip()} हूँ। बातचीत शुरू करें।" if customer_name else "नमस्ते! बातचीत शुरू करें।"
+                    init_text = "नमस्ते! बातचीत शुरू करें।"
                 else:
-                    init_text = f"Hello! I am {customer_name.strip()}." if customer_name else "Hello!"
+                    init_text = "Hello."
                 await _send_init_event(
                     BedrockNovaSonicSerializer.serialize_text_content_start(
                         prompt_name=prompt_name,
@@ -360,9 +366,17 @@ class AmazonNovaSonicDriver(VoiceDriver):
                             audio_bytes=silent_frame,
                         )
                         await connection.send_event(audio_evt)
+                        self._active_sessions[session_id]["last_audio_input_at"] = datetime.now(timezone.utc)
+                        self._active_sessions[session_id]["last_sent_event"] = "audioInput(init_keepalive)"
                         await asyncio.sleep(0.08)
                     except Exception:
                         break
+            if session_id in self._active_sessions:
+                self._active_sessions[session_id]["lifecycle_phase"] = "streaming"
+                if connection and not is_mock_transport and not self._active_sessions[session_id].get("keepalive_task"):
+                    self._active_sessions[session_id]["keepalive_task"] = asyncio.create_task(
+                        self._keepalive_audio_stream(session_id)
+                    )
 
         except asyncio.TimeoutError as exc:
             logger.error(f"Bedrock duplex stream initialization timed out for session {session_id}")
@@ -451,6 +465,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     await connection.send_event(audio_evt)
             else:
                 await connection.send_event(audio_evt)
+            session_meta["last_audio_input_at"] = datetime.now(timezone.utc)
+            session_meta["last_sent_event"] = "audioInput"
             session_meta["audio_chunks_sent"] = session_meta.get("audio_chunks_sent", 0) + 1
             chunks_count = session_meta["audio_chunks_sent"]
             if chunks_count <= 3 or chunks_count % 50 == 0:
@@ -509,6 +525,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     content_name=content_name,
                 )
             )
+            session_meta["last_interactive_event_at"] = datetime.now(timezone.utc)
+            session_meta["last_sent_event"] = "textInput"
 
     async def send_tool_result(
         self,
@@ -563,6 +581,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     await _send_tool_sequence()
             else:
                 await _send_tool_sequence()
+            session_meta["last_interactive_event_at"] = datetime.now(timezone.utc)
+            session_meta["last_sent_event"] = "toolResult"
 
             logger.info(f"[NovaSonicDriver] Dispatched atomic toolResult for {tool_use_id} to Bedrock session {session_id}")
         else:
@@ -632,6 +652,14 @@ class AmazonNovaSonicDriver(VoiceDriver):
             watchdog_task: Optional[asyncio.Task] = session_meta.get("watchdog_task")
             if watchdog_task and not watchdog_task.done():
                 watchdog_task.cancel()
+
+            keepalive_task: Optional[asyncio.Task] = session_meta.get("keepalive_task")
+            if keepalive_task and not keepalive_task.done():
+                keepalive_task.cancel()
+                try:
+                    await keepalive_task
+                except (asyncio.CancelledError, Exception):
+                    pass
 
             renewal_task: Optional[asyncio.Task] = session_meta.get("renewal_task")
             if renewal_task and not renewal_task.done():
@@ -925,6 +953,54 @@ class AmazonNovaSonicDriver(VoiceDriver):
                 exc_info=True,
             )
 
+    async def _keepalive_audio_stream(
+        self,
+        session_id: str,
+        idle_threshold_seconds: float = 12.0,
+        check_interval_seconds: float = 4.0,
+    ) -> None:
+        """
+        Maintains AWS Bedrock Nova Sonic audioInput continuity during microphone mute,
+        normal customer pauses, assistant speaking turns, and tool execution pauses
+        without generating fake customer speech or imposing fixed turn cutoffs.
+        """
+        silent_frame = b"\x00" * 3200  # 100ms of 16kHz 16-bit PCM silence
+        try:
+            while session_id in self._active_sessions:
+                await asyncio.sleep(check_interval_seconds)
+                session_meta = self._active_sessions.get(session_id)
+                if not session_meta:
+                    break
+                connection: Optional[BedrockStreamConnection] = session_meta.get("connection")
+                if not connection or session_meta.get("lifecycle_phase") != "streaming":
+                    continue
+                last_audio = session_meta.get("last_audio_input_at") or session_meta.get("stream_start_time")
+                if not last_audio:
+                    continue
+                gap = (datetime.now(timezone.utc) - last_audio).total_seconds()
+                if gap < idle_threshold_seconds:
+                    continue
+                audio_evt = BedrockNovaSonicSerializer.serialize_audio_input(
+                    prompt_name=session_meta["prompt_name"],
+                    content_name=session_meta["audio_content_name"],
+                    audio_bytes=silent_frame,
+                )
+                stream_lock: Optional[asyncio.Lock] = session_meta.get("stream_lock")
+                try:
+                    if stream_lock:
+                        async with stream_lock:
+                            await connection.send_event(audio_evt)
+                    else:
+                        await connection.send_event(audio_evt)
+                    session_meta["last_audio_input_at"] = datetime.now(timezone.utc)
+                    session_meta["last_sent_event"] = "audioInput(keepalive)"
+                    session_meta["keepalive_frames_sent"] = session_meta.get("keepalive_frames_sent", 0) + 1
+                except Exception as exc:
+                    logger.debug(f"[NovaSonicDriver] Keepalive frame send stopped for {session_id}: {exc}")
+                    break
+        except asyncio.CancelledError:
+            pass
+
     async def receive_events(self, session_id: str) -> AsyncIterator[VoiceServerEvent]:
         """Asynchronously streams model output events (audio, transcript deltas, tool requests)."""
         if session_id not in self._session_queues:
@@ -977,7 +1053,9 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     break
 
                 # Parse inbound event
-                parsed_event = BedrockNovaSonicParser.parse_event(raw_event, session_id)
+                parsed_event = BedrockNovaSonicParser.parse_event(
+                    raw_event, session_id, session_meta.setdefault("content_roles", {})
+                )
                 if parsed_event:
                     # Track conversational speech turn state and handle interruption
                     if parsed_event.event_type == VoiceEventType.AUDIO_OUTPUT:
@@ -991,11 +1069,15 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     elif (
                         parsed_event.event_type == VoiceEventType.TRANSCRIPT_DELTA
                         and parsed_event.transcript_payload
-                        and parsed_event.transcript_payload.role == "assistant"
                     ):
-                        session_meta["is_interrupted"] = False
-                        if parsed_event.transcript_payload.is_final:
-                            session_meta["is_in_turn"] = False
+                        logger.warning(
+                            f"[TranscriptDiag] driver_parsed session={session_id} role={parsed_event.transcript_payload.role} "
+                            f"is_final={parsed_event.transcript_payload.is_final} chars={len(parsed_event.transcript_payload.delta or '')}"
+                        )
+                        if parsed_event.transcript_payload.role == "assistant":
+                            session_meta["is_interrupted"] = False
+                            if parsed_event.transcript_payload.is_final:
+                                session_meta["is_in_turn"] = False
 
                     await queue.put(parsed_event)
 
@@ -1004,13 +1086,29 @@ class AmazonNovaSonicDriver(VoiceDriver):
                         last_sent = session_meta.get("last_sent_event", "unknown")
                         err_type = parsed_event.data.get("error_type") if parsed_event.data else "Unknown"
                         raw_msg = parsed_event.data.get("message", "") if parsed_event.data else ""
+                        now_utc = datetime.now(timezone.utc)
+                        last_audio = session_meta.get("last_audio_input_at")
+                        last_inter = session_meta.get("last_interactive_event_at")
+                        audio_gap_s = round((now_utc - last_audio).total_seconds(), 2) if last_audio else None
+                        inter_gap_s = round((now_utc - last_inter).total_seconds(), 2) if last_inter else None
+                        diag = {
+                            "lifecycle_phase": session_meta.get("lifecycle_phase", "unknown"),
+                            "last_sent_event": last_sent,
+                            "audio_chunks_sent": session_meta.get("audio_chunks_sent", 0),
+                            "keepalive_frames_sent": session_meta.get("keepalive_frames_sent", 0),
+                            "seconds_since_last_audio": audio_gap_s,
+                            "seconds_since_last_interactive": inter_gap_s,
+                            "error_type": err_type,
+                        }
+                        session_meta["lifecycle_phase"] = "error"
                         logger.error(
                             f"[NovaSonicDriver] Bedrock returned error event for session {session_id}: "
-                            f"{err_type} - {raw_msg}. Last transmitted event: {last_sent}. "
+                            f"{err_type} - {raw_msg}. Diagnostics={diag}. "
                             "Terminating stream listener immediately."
                         )
                         if parsed_event.data:
                             parsed_event.data["last_sent_event"] = last_sent
+                            parsed_event.data["diagnostics"] = diag
                             parsed_event.data["message"] = f"{raw_msg} (Last sent event: {last_sent})"
                         self.release_session(session_id)
                         break

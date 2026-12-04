@@ -36,6 +36,7 @@ class TranscriptDeltaPayload:
     role: str  # "user" | "assistant" | "system"
     delta: str
     is_final: bool = False
+    turn_id: Optional[str] = None
 
 
 @dataclass

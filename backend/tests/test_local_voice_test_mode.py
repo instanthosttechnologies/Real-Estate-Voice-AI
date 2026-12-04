@@ -51,7 +51,8 @@ def test_local_voice_test_mode_rejects_remote_hosts(client):
     must be rejected with HTTP 403.
     """
     with patch.object(settings, "LOCAL_VOICE_TEST_MODE", True), \
-         patch.object(settings, "ENVIRONMENT", "development"):
+         patch.object(settings, "ENVIRONMENT", "development"), \
+         patch.object(settings, "USE_MOCK_VOICE", True):
         # TestClient with custom remote client address
         remote_client = TestClient(app, client=("192.168.1.55", 54321))
         response = remote_client.post("/api/v1/voice/local-test-session")
@@ -65,7 +66,8 @@ def test_local_voice_test_mode_rejects_spoofed_forwarded_headers(client):
     to verify localhost. A remote IP with spoofed headers must still be rejected.
     """
     with patch.object(settings, "LOCAL_VOICE_TEST_MODE", True), \
-         patch.object(settings, "ENVIRONMENT", "development"):
+         patch.object(settings, "ENVIRONMENT", "development"), \
+         patch.object(settings, "USE_MOCK_VOICE", True):
         remote_client = TestClient(app, client=("203.0.113.195", 43210))
         response = remote_client.post(
             "/api/v1/voice/local-test-session",
@@ -85,7 +87,8 @@ def test_local_voice_test_mode_grants_token_for_loopback(client):
     returns a short-lived token with role 'local_tester'.
     """
     with patch.object(settings, "LOCAL_VOICE_TEST_MODE", True), \
-         patch.object(settings, "ENVIRONMENT", "development"):
+         patch.object(settings, "ENVIRONMENT", "development"), \
+         patch.object(settings, "USE_MOCK_VOICE", True):
         loopback_client = TestClient(app, client=("127.0.0.1", 50000))
         response = loopback_client.post("/api/v1/voice/local-test-session")
         assert response.status_code == 200
@@ -157,7 +160,8 @@ def test_local_tester_websocket_loopback_connection_succeeds():
     the WebSocket accepts the local_tester token and starts the session cleanly.
     """
     with patch.object(settings, "LOCAL_VOICE_TEST_MODE", True), \
-         patch.object(settings, "ENVIRONMENT", "development"):
+         patch.object(settings, "ENVIRONMENT", "development"), \
+         patch.object(settings, "USE_MOCK_VOICE", True):
         loopback_client = TestClient(app, client=("127.0.0.1", 51234))
         token = create_access_token(
             data={
@@ -187,7 +191,8 @@ def test_local_tester_websocket_remote_connection_rejected():
     the WebSocket connection must be immediately closed with WS 1008 policy violation.
     """
     with patch.object(settings, "LOCAL_VOICE_TEST_MODE", True), \
-         patch.object(settings, "ENVIRONMENT", "development"):
+         patch.object(settings, "ENVIRONMENT", "development"), \
+         patch.object(settings, "USE_MOCK_VOICE", True):
         remote_client = TestClient(app, client=("192.168.1.100", 51234))
         token = create_access_token(
             data={

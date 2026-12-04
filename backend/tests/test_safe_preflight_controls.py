@@ -22,6 +22,24 @@ async def test_use_mock_voice_default():
         assert driver.model_id == "amazon.nova-2-5-sonic"
 
 
+def test_development_safety_defaults_keep_dry_run_on_and_live_approval_off():
+    from app.core.config import Settings
+    assert Settings.model_fields["DRY_RUN_TEST_MODE"].default is True
+    assert Settings.model_fields["LIVE_TEST_APPROVED"].default is False
+
+
+def test_offline_startup_blocks_aws_credential_resolution(monkeypatch):
+    from app.services.voice.bedrock_streaming import resolve_aws_credentials
+
+    monkeypatch.setattr(settings, "DISABLE_AWS_ACCESS", True)
+    with patch("app.services.voice.bedrock_streaming.botocore.session.get_session") as get_session:
+        assert resolve_aws_credentials(
+            access_key_id="test-access-key",
+            secret_access_key="test-secret-key",
+        ) is None
+    get_session.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_live_test_requires_explicit_approval():
     """Verify live driver activation fails without LIVE_TEST_APPROVED=True."""

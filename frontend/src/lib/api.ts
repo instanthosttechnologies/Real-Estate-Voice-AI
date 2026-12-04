@@ -18,6 +18,24 @@ export interface UserSession {
   isVerified?: boolean;
 }
 
+export type OtpDeliveryMode = "development_test_inbox" | "email" | "sms";
+
+export interface OtpDeliveryResponse {
+  delivery_mode: OtpDeliveryMode;
+  message: string;
+}
+
+function isOtpDeliveryResponse(value: unknown): value is OtpDeliveryResponse {
+  if (typeof value !== "object" || value === null) return false;
+  const response = value as Record<string, unknown>;
+  return (
+    (response.delivery_mode === "development_test_inbox" ||
+      response.delivery_mode === "email" ||
+      response.delivery_mode === "sms") &&
+    typeof response.message === "string"
+  );
+}
+
 export interface AdminDashboardSummary {
   total_registered_customers: number;
   total_appointments: number;
@@ -405,6 +423,21 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
 
 export const api = {
   auth: {
+    async developmentSession(): Promise<any | null> {
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/development-session`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+        });
+      } catch {
+        return null;
+      }
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error("Development test session is unavailable.");
+      return res.json();
+    },
+
     async customerOnboard(data: { full_name: string; phone: string; email: string }) {
       let res: Response;
       try {
@@ -425,7 +458,11 @@ export const api = {
       return res.json();
     },
 
-    async requestCustomerOtp(phone: string, channel: "email" | "sms" = "email", token?: string) {
+    async requestCustomerOtp(
+      phone: string,
+      channel: "email" | "sms" = "email",
+      token?: string
+    ): Promise<OtpDeliveryResponse> {
       const session = getStoredSession();
       const authToken = token || session?.accessToken;
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -447,6 +484,37 @@ export const api = {
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: "Failed to request OTP" }));
         throw new Error(err.detail || "Failed to request OTP");
+      }
+      const result: unknown = await res.json();
+      if (!isOtpDeliveryResponse(result)) {
+        throw new Error(
+          "OTP delivery status is unavailable. Restart the Development backend before retrying."
+        );
+      }
+      return result;
+    },
+
+    async readDevelopmentOtp(token?: string): Promise<{ otp_code: string }> {
+      const session = getStoredSession();
+      const authToken = token || session?.accessToken;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (authToken) {
+        headers["Authorization"] = `Bearer ${authToken}`;
+      }
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/customer-otp-development-inbox`, {
+          method: "POST",
+          headers,
+        });
+      } catch {
+        throw new Error(
+          "Unable to connect to Real Estate Voice AI backend. Please ensure the backend server is running."
+        );
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Development OTP inbox unavailable" }));
+        throw new Error(err.detail || "Development OTP inbox unavailable");
       }
       return res.json();
     },
@@ -661,6 +729,12 @@ export const api = {
     async getSiteVisits() {
       const res = await fetchWithAuth("/customer/site-visits");
       if (!res.ok) throw new Error("Failed to load site visits");
+      return res.json();
+    },
+
+    async getMyAppointments(): Promise<any[]> {
+      const res = await fetchWithAuth("/customer/appointments");
+      if (!res.ok) throw new Error("Failed to load my property visits");
       return res.json();
     },
   },
@@ -900,7 +974,7 @@ export const api = {
       if (params?.search) q.append("search", params.search);
       if (params?.limit) q.append("limit", params.limit.toString());
       if (params?.offset) q.append("offset", params.offset.toString());
-      const res = await fetch(`${API_BASE}/appointments?${q.toString()}`);
+      const res = await fetchWithAuth(`/appointments?${q.toString()}`);
       if (!res.ok) throw new Error("Failed to load appointments");
       return res.json();
     },
@@ -918,8 +992,22 @@ export const api = {
         project_identifier: projectIdentifier,
         target_date: targetDate,
       });
-      const res = await fetch(`${API_BASE}/appointments/slots?${q.toString()}`);
+      const res = await fetchWithAuth(`/appointments/slots?${q.toString()}`);
       if (!res.ok) throw new Error("Failed to load slots");
+      return res.json();
+    },
+
+    async getReminders(deliveryStatus?: string): Promise<any[]> {
+      const q = new URLSearchParams();
+      if (deliveryStatus) q.append("delivery_status", deliveryStatus);
+      const res = await fetchWithAuth(`/appointments/reminders?${q.toString()}`);
+      if (!res.ok) throw new Error("Failed to load reminders");
+      return res.json();
+    },
+
+    async dispatchReminders(): Promise<any> {
+      const res = await fetchWithAuth(`/appointments/reminders/dispatch`, { method: "POST" });
+      if (!res.ok) throw new Error("Failed to dispatch reminders");
       return res.json();
     },
 
@@ -935,7 +1023,7 @@ export const api = {
       customer_notes?: string;
       assigned_agent?: string;
     }): Promise<any> {
-      const res = await fetch(`${API_BASE}/appointments`, {
+      const res = await fetchWithAuth(`/appointments`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -951,7 +1039,7 @@ export const api = {
       id: string,
       data: { new_visit_date: string; new_visit_time: string; reschedule_reason?: string }
     ): Promise<any> {
-      const res = await fetch(`${API_BASE}/appointments/${id}/reschedule`, {
+      const res = await fetchWithAuth(`/appointments/${id}/reschedule`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -965,7 +1053,7 @@ export const api = {
 
     async cancel(id: string, reason?: string): Promise<any> {
       const q = reason ? `?reason=${encodeURIComponent(reason)}` : "";
-      const res = await fetch(`${API_BASE}/appointments/${id}${q}`, {
+      const res = await fetchWithAuth(`/appointments/${id}${q}`, {
         method: "DELETE",
       });
       if (!res.ok) throw new Error("Failed to cancel appointment");
@@ -973,7 +1061,7 @@ export const api = {
     },
 
     async updateStatus(id: string, booking_status: string): Promise<any> {
-      const res = await fetch(`${API_BASE}/appointments/${id}/status`, {
+      const res = await fetchWithAuth(`/appointments/${id}/status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ booking_status }),

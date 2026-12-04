@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSock
 import jwt
 
 from app.core.config import settings
+from app.core.development_auth import local_development_auto_login_allowed
 from app.core.security import create_access_token, decode_access_token
 from app.db.session import SessionLocal
 from app.models.conversation import Conversation
@@ -160,6 +161,12 @@ async def voice_websocket_endpoint(
     # Validate JWT Token
     try:
         payload = decode_access_token(auth_token)
+        if payload.get("development_only") is True and not local_development_auto_login_allowed(websocket.scope):
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="Development test session is not valid in this environment.",
+            )
+            return
         user_id_str = payload.get("sub")
         user_role = payload.get("role", "customer")
         user_id = None
@@ -352,7 +359,16 @@ async def voice_websocket_endpoint(
                         if len(content) > 10000:
                             await websocket.send_text(json.dumps({"type": "error", "message": "Text frame exceeds maximum length limit (10,000 characters)."}))
                             continue
+                        previous_language = orchestrator.language
                         await orchestrator.handle_incoming_text(content)
+                        if orchestrator.language != previous_language:
+                            await websocket.send_text(
+                                json.dumps({
+                                    "type": "language_changed",
+                                    "language": orchestrator.language,
+                                    "voice_id": orchestrator.voice_id,
+                                })
+                            )
 
                     elif msg_type == "select_property":
                         proj_id = payload_json.get("project_id")

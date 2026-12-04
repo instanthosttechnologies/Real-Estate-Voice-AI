@@ -52,8 +52,7 @@ async def test_mock_voice_driver_emits_audio_greeting_first():
     transcript_evt = next(e for e in events if e.event_type == VoiceEventType.TRANSCRIPT_DELTA)
     assert transcript_evt.transcript_payload.role == "assistant"
     greeting_text = transcript_evt.transcript_payload.delta
-    assert "Sarah" in greeting_text and "property assistant" in greeting_text.lower()
-    assert "I'm your property assistant. How can I help you?" in greeting_text
+    assert greeting_text == "Welcome back, Sarah! I'm your property assistant. How can I help you today?"
 
     # Verify audio payload exists and has audible PCM bytes
     audio_evt = next(e for e in events if e.event_type == VoiceEventType.AUDIO_OUTPUT)
@@ -188,7 +187,7 @@ async def test_nova_sonic_event_sequence_greeting_enabled():
         assert init_start["interactive"] is True
 
         init_text = sent_events[6]["event"]["textInput"]
-        assert "Sarah" in init_text["content"]
+        assert init_text["content"] == "Hello."
 
         # Validate AUDIO_USER block properties
         audio_start = sent_events[8]["event"]["contentStart"]
@@ -340,10 +339,10 @@ async def test_customer_portal_voice_session_start_regression():
         # 1. Verify session_started
         assert any(m.get("type") == "session_started" for m in sent_texts), f"Iteration {iteration}: missing session_started"
 
-        # 2. Verify greeting transcript addressed to customer
+        # 2. Verify exact fixed customer-facing greeting
         assistant_transcripts = [m for m in sent_texts if m.get("type") == "transcript" and m.get("role") == "assistant"]
         assert len(assistant_transcripts) >= 1, f"Iteration {iteration}: missing assistant greeting transcript"
-        assert "Ramesh Kumar" in assistant_transcripts[0]["delta"], f"Iteration {iteration}: customer name not in greeting"
+        assert assistant_transcripts[0]["delta"] == "Welcome back, Ramesh! I'm your property assistant. How can I help you today?"
 
         # 3. Verify audio output
         assert len(sent_bytes) >= 1, f"Iteration {iteration}: missing greeting audio bytes"

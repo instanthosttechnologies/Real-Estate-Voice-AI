@@ -14,6 +14,7 @@ import assert from "node:assert";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { attachRichPartToAssistantTurn, formatTranscriptText, updateLiveTranscript } from "../src/lib/live-transcript.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,160 +66,89 @@ runTest("VoiceClient suppresses acoustic echo during robot speech without starvi
 });
 
 // ----------------------------------------------------------------------------
-// TEST 3: Pure Transcript Reducer Logic Simulation (Offline Test)
+// TEST 3: Live transcript streaming, formatting, and finalization
 // ----------------------------------------------------------------------------
-runTest("Customer portal transcript deduplication merges turn fragments and filters empty messages", () => {
-  const customerSrc = fs.readFileSync(path.join(rootDir, "src/app/customer/page.tsx"), "utf8");
+runTest("Live transcript merges streaming fragments, cumulative finals, and duplicate events", () => {
+  let messages = [];
+  const at = new Date("2026-01-01T10:00:00Z");
+  const update = (role, delta, final) => {
+    messages = updateLiveTranscript(messages, role, delta, final, at);
+  };
 
-  assert(customerSrc.includes("onTranscript"), "Customer portal must implement onTranscript callback");
-  assert(customerSrc.includes("cleanDelta"), "Must sanitize incoming delta text");
-  assert(customerSrc.includes("trimmedDelta"), "Must check trimmed delta to filter whitespace-only entries");
-  assert(customerSrc.includes("trimmedDelta.startsWith(last.text)"), "Must handle accumulated full replacement text from model");
+  update("user", "i'm looking for", false);
+  update("user", "looking for a 3bhk", false);
+  update("user", "I'm looking for a 3BHK apartment in Chennai.", true);
+  update("user", "I'm looking for a 3BHK apartment in Chennai.", true);
+  assert.strictEqual(messages.length, 1, "Interim and final speech must stay in one message");
+  assert.strictEqual(messages[0].text, "I'm looking for a 3BHK apartment in Chennai.");
+  assert.strictEqual(messages[0].isFinal, true);
+  assert.strictEqual(messages[0].speaker, "Customer");
 
-  // Replicate exact transcript reducer logic from customer/page.tsx
-  function createTranscriptReducer() {
-    let transcripts = [];
+  update("assistant", "Sure, I can help", false);
+  update("assistant", "I can help you find options.", true);
+  assert.strictEqual(messages.length, 2, "Assistant fragments should merge into one turn");
+  assert.strictEqual(messages[1].text, "Sure, I can help you find options.");
+  assert.strictEqual(messages[1].isFinal, true);
 
-    function handleTranscript(role, delta, isFinal) {
-      const cleanDelta = delta || "";
-      const trimmedDelta = cleanDelta.trim();
-
-      if (!trimmedDelta && !isFinal) return;
-
-      const speaker = role === "user" ? "Customer" : "Robot";
-      const lastIndex = transcripts.length - 1;
-      const last = transcripts[lastIndex];
-
-      // Case A: Empty/whitespace finalization
-      if (!trimmedDelta && isFinal) {
-        if (last && last.role === role && !last.isFinal) {
-          transcripts[lastIndex] = { ...last, isFinal: true };
-        }
-        return;
-      }
-
-      // Case B: Non-empty delta for SAME speaker turn
-      if (last && last.role === role) {
-        if (last.text === trimmedDelta || last.text.endsWith(trimmedDelta)) {
-          if (isFinal && !last.isFinal) {
-            transcripts[lastIndex] = { ...last, isFinal: true };
-          }
-          return;
-        }
-
-        let mergedText;
-        if (trimmedDelta.startsWith(last.text)) {
-          mergedText = trimmedDelta;
-        } else if (last.text.startsWith(trimmedDelta)) {
-          mergedText = last.text;
-        } else {
-          const needsSpace =
-            last.text.length > 0 &&
-            !/\s$/.test(last.text) &&
-            !/^\s/.test(cleanDelta) &&
-            !/^[.,!?;:]/.test(trimmedDelta);
-          mergedText = needsSpace ? `${last.text} ${trimmedDelta}` : `${last.text}${cleanDelta}`;
-        }
-
-        mergedText = mergedText.trim();
-        if (!mergedText) return;
-
-        transcripts[lastIndex] = {
-          ...last,
-          text: mergedText,
-          isFinal: isFinal || last.isFinal,
-        };
-        return;
-      }
-
-      // Case C: Non-empty delta for NEW speaker turn
-      if (!trimmedDelta) return;
-
-      transcripts.push({
-        id: `msg_${transcripts.length + 1}`,
-        role,
-        speaker,
-        text: trimmedDelta,
-        isFinal,
-      });
-    }
-
-    return {
-      handleTranscript,
-      getTranscripts: () => transcripts,
-    };
-  }
-
-  const { handleTranscript, getTranscripts } = createTranscriptReducer();
-
-  // Turn 1: Customer multi-chunk speech
-  handleTranscript("user", "I'm looking for a 3BHK apartment", false);
-  handleTranscript("user", " in Chennai.", true);
-
-  // Turn 2: Robot response with streaming fragments and empty final contentEnd
-  handleTranscript("assistant", "Sure. What budget range", false);
-  handleTranscript("assistant", " are you considering?", false);
-  handleTranscript("assistant", "", true); // contentEnd
-
-  // Turn 3: Customer response
-  handleTranscript("user", "Around one crore.", true);
-
-  // Turn 4: Robot tool-preamble, continuation, and repeated confirmation
-  handleTranscript("assistant", "Let me check our verified properties for you.", false);
-  handleTranscript("assistant", "Let me check our verified properties for you.", false); // duplicate chunk
-  handleTranscript("assistant", " I found 3 properties matching your criteria.", true);
-
-  // Turn 5: Separate turn with repeated text (Customer repeats "Yes")
-  handleTranscript("user", "Yes", true);
-  handleTranscript("assistant", "Would you like me to book a site visit?", true);
-  handleTranscript("user", "Yes", true);
-
-  // Empty/whitespace-only messages that must be ignored
-  handleTranscript("assistant", "", false);
-  handleTranscript("assistant", "   ", false);
-  handleTranscript("assistant", "", true);
-
-  const finalTranscripts = getTranscripts();
-
-  // Assertions
-  assert.strictEqual(finalTranscripts.length, 7, `Expected exactly 7 messages, got ${finalTranscripts.length}`);
-
-  // Turn 1
-  assert.strictEqual(finalTranscripts[0].speaker, "Customer");
-  assert.strictEqual(finalTranscripts[0].text, "I'm looking for a 3BHK apartment in Chennai.");
-  assert.strictEqual(finalTranscripts[0].isFinal, true);
-
-  // Turn 2
-  assert.strictEqual(finalTranscripts[1].speaker, "Robot");
-  assert.strictEqual(finalTranscripts[1].text, "Sure. What budget range are you considering?");
-  assert.strictEqual(finalTranscripts[1].isFinal, true);
-
-  // Turn 3
-  assert.strictEqual(finalTranscripts[2].speaker, "Customer");
-  assert.strictEqual(finalTranscripts[2].text, "Around one crore.");
-  assert.strictEqual(finalTranscripts[2].isFinal, true);
-
-  // Turn 4
-  assert.strictEqual(finalTranscripts[3].speaker, "Robot");
-  assert.strictEqual(finalTranscripts[3].text, "Let me check our verified properties for you. I found 3 properties matching your criteria.");
-  assert.strictEqual(finalTranscripts[3].isFinal, true);
-
-  // Turn 5-7: Natural repetition in separate turns preserved
-  assert.strictEqual(finalTranscripts[4].speaker, "Customer");
-  assert.strictEqual(finalTranscripts[4].text, "Yes");
-  assert.strictEqual(finalTranscripts[5].speaker, "Robot");
-  assert.strictEqual(finalTranscripts[5].text, "Would you like me to book a site visit?");
-  assert.strictEqual(finalTranscripts[6].speaker, "Customer");
-  assert.strictEqual(finalTranscripts[6].text, "Yes");
-
-  // Zero empty messages
-  for (const msg of finalTranscripts) {
-    assert(msg.text.trim().length > 0, "Transcript message text must not be empty or whitespace");
-  }
+  update("user", "No thanks", true);
+  update("user", "Actually, yes", true);
+  assert.strictEqual(messages.length, 4, "Separate same-speaker turns must remain chronological");
+  assert.deepStrictEqual(messages.map((message) => message.speaker), ["Customer", "Robot", "Customer", "Customer"]);
 });
 
+runTest("A stable assistant turn ID deduplicates rapid finals and rejoins split response chunks", () => {
+  const at = new Date("2026-01-01T10:01:00Z");
+  let messages = updateLiveTranscript([], "assistant", "I found three matching commercial listings.", false, at, "session:turn:1");
+  messages = updateLiveTranscript(messages, "assistant", "I found three matching commercial listings.", true, at, "session:turn:1");
+  const once = messages;
+  messages = updateLiveTranscript(messages, "assistant", "You can see them below. Which one would you like to explore?", true, at, "session:turn:1");
+  messages = updateLiveTranscript(messages, "assistant", "You can see them below. Which one would you like to explore?", true, at, "session:turn:1");
+  assert.strictEqual(messages.length, 1, "Repeated final stream events must not create new robot bubbles");
+  assert.strictEqual(messages[0].id, once[0].id, "A turn keeps its stable transcript ID while chunks arrive");
+  assert.match(messages[0].text, /I found three matching commercial listings/);
+  assert.match(messages[0].text, /Which one would you like to explore/);
+  assert.strictEqual(messages[0].turnId, "session:turn:1");
+});
+
+runTest("Rich property content remains attached to one stable assistant turn without duplicate streaming echoes", () => {
+  let messages = updateLiveTranscript([], "assistant", "Here are three options.", false, new Date("2026-01-01T10:00:00Z"));
+  const turnId = messages[0].id;
+  const catalogue = { kind: "catalogue", showAll: false, properties: [{ project_id: "PRJ_001" }, { project_id: "PRJ_002" }, { project_id: "PRJ_003" }] };
+  messages = attachRichPartToAssistantTurn(messages, catalogue, turnId);
+  const duplicate = attachRichPartToAssistantTurn(messages, catalogue, turnId);
+  assert.strictEqual(duplicate, messages, "Repeated tool/stream events must not duplicate rich catalogue content");
+  messages = attachRichPartToAssistantTurn(messages, { kind: "property", property: { project_id: "PRJ_002" } }, turnId);
+  messages = attachRichPartToAssistantTurn(messages, { kind: "property", property: { project_id: "PRJ_002", project_name: "Second Project" }, gallery: { project_id: "PRJ_002", images: [{ url: "/front.webp" }] } }, turnId);
+  assert.strictEqual(messages[0].richParts.length, 2, "A property detail panel can coexist with the recommendation cards");
+  assert.strictEqual(messages[0].richParts[1].gallery.images.length, 1, "A later gallery event enriches the same property turn instead of being dropped");
+  messages = updateLiveTranscript(messages, "assistant", "Here are three options with details.", true, new Date("2026-01-01T10:00:01Z"));
+  assert.strictEqual(messages[0].id, turnId, "The streaming transcript keeps its stable assistant turn ID");
+  assert.strictEqual(messages[0].richParts.length, 2, "Existing rich content stays with its transcript turn through finalization");
+});
+
+runTest("Transcript formatting punctuates completed English, Hindi, and Hinglish without changing requests", () => {
+  assert.strictEqual(formatTranscriptText("what is available in chennai", true), "What is available in Chennai?");
+  assert.strictEqual(formatTranscriptText("show me a 3bhk in chennai", true), "Show me a 3BHK in Chennai.");
+  assert.strictEqual(formatTranscriptText("क्या कीमत है", true), "क्या कीमत है?");
+  assert.strictEqual(formatTranscriptText("कीमत उचित है।", true), "कीमत उचित है।");
+  assert.strictEqual(formatTranscriptText("kya price hai", true), "Kya price hai?");
+  assert.strictEqual(formatTranscriptText("hello,  how are you", true), "Hello, how are you?");
+  assert.strictEqual(formatTranscriptText("great!", true), "Great!");
+  assert.strictEqual(formatTranscriptText("i want a flat", false), "I want a flat");
+});
+
+runTest("Transcript bubbles align by speaker, wrap on small screens, and respect manual scrolling", () => {
+  const page = fs.readFileSync(path.join(rootDir, "src/app/customer/page.tsx"), "utf8");
+  assert(page.includes('isRobot ? "justify-start" : "justify-end"'));
+  assert(page.includes("max-w-[92%] sm:max-w-[86%]"));
+  assert(page.includes("break-words [overflow-wrap:anywhere]"));
+  assert(page.includes("formatTranscriptText(entry.text, entry.isFinal)"));
+  assert(page.includes("if (!userScrolledUp && transcriptScrollRef.current)"));
+  assert(page.includes('behavior: "auto"'));
+  assert(page.includes('key="customer-robot-avatar"'), "Transcript changes must preserve the 3D robot mount");
+});
 console.log("------------------------------------------------------------------");
-console.log("Total tests run: 3");
-console.log("Passed: 3");
+console.log("Total tests run: 6");
+console.log("Passed: 6");
 console.log("Failed: 0");
 console.log("==================================================================");

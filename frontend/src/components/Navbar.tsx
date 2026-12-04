@@ -3,70 +3,39 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { LogOut, User as UserIcon } from "lucide-react";
+import { LogOut, UserRound } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 
 export function Navbar() {
   const { session, logout } = useAuth();
+  const pathname = usePathname();
+  // The public welcome and OTP steps draw their own reference-matched header.
+  // Keep the unverified customer's one-time-code flow unobscured.
+  if (!session || (session.role === "customer" && !session.isVerified)) return null;
 
-  if (!session) return null;
-
-  const roleBadgeColor = {
-    customer: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    admin: "bg-blue-50 text-blue-700 border-blue-200",
-    super_owner: "bg-sky-50 text-sky-700 border-sky-200",
-  }[session.role];
-
-  const roleLabel = {
+  const label = {
     customer: "Customer Portal",
     admin: "Admin Portal",
     super_owner: "Platform Super Owner",
   }[session.role];
+  const isVoicePage = pathname === "/customer";
 
   return (
-    <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-sky-100 shadow-xs">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-        <div className="flex items-center space-x-3">
-          <Image
-            src="/brainmagic-logo.png"
-            alt="Brain Magic Logo"
-            width={32}
-            height={66}
-            className="h-8 md:h-10 w-auto object-contain flex-shrink-0"
-            priority
-          />
-          <div>
-            <span className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-              Brain Magic RealEstate Voice AI
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center space-x-4">
+    <header className={`bm-navbar ${isVoicePage ? "bm-navbar-voice" : ""}`}>
+      <div className="bm-navbar-shell">
+        <Link href={session.role === "customer" ? "/customer" : session.role === "super_owner" ? "/super-owner" : "/admin"} className="bm-navbar-brand">
+          <Image src="/brainmagic-logo.png" alt="Brainmagic" width={34} height={58} className="bm-navbar-logo" priority />
+          <span>Brainmagic Real Estate Voice AI</span>
+        </Link>
+        <div className="bm-navbar-actions">
           {(session.role === "admin" || session.role === "super_owner") && (
-            <Link
-              href="/admin/calendar"
-              className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-full transition-colors hidden sm:inline-flex items-center gap-1"
-            >
-              Calendar
-            </Link>
+            <Link href="/admin/calendar" className="bm-navbar-calendar">Calendar</Link>
           )}
-          <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border capitalize ${roleBadgeColor}`}>
-            {roleLabel}
-          </span>
-
-          <div className="flex items-center space-x-2 text-sm text-slate-600 border-l border-slate-200 pl-4">
-            <UserIcon className="h-4 w-4 text-slate-400" />
-            <span className="hidden md:inline font-medium text-slate-700">{session.email}</span>
-          </div>
-
-          <button
-            onClick={() => logout()}
-            className="inline-flex items-center space-x-1 text-sm font-medium text-slate-600 hover:text-red-600 px-3 py-1.5 rounded-md hover:bg-slate-50 transition-colors"
-            title="Log out"
-          >
-            <LogOut className="h-4 w-4" />
-            <span className="hidden sm:inline">Logout</span>
+          <span className="bm-navbar-role"><UserRound size={18} aria-hidden="true" />{label}</span>
+          <span className="bm-navbar-user"><UserRound size={18} aria-hidden="true" /><span>{session.email}</span></span>
+          <button type="button" onClick={() => logout()} className="bm-navbar-logout" title="Log out">
+            <LogOut size={19} aria-hidden="true" /><span>Logout</span>
           </button>
         </div>
       </div>

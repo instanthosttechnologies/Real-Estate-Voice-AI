@@ -5,29 +5,27 @@ from app.services.agent.dispatcher import AGENT_TOOL_REGISTRY
 
 TOOL_DESCRIPTIONS: Dict[str, str] = {
     "query_active_dataset": (
-        "Query the active verified real estate portfolio dataset for developers (DLF, Godrej, Lodha, Oberoi, Prestige, Sobha, etc.), "
+        "Find accurate property information for developers (DLF, Godrej, Lodha, Oberoi, Prestige, Sobha, etc.), "
         "projects, cities (Gurugram, Mumbai, Bengaluru, Pune, etc.), configurations (2BHK, 3BHK, Penthouses, Offices, Plots), "
-        "and amenities. Returns concise, verified facts directly from the active dataset."
+        "and amenities. Returns concise facts about matching properties."
     ),
     "query_business_dataset": (
-        "Universal query tool for structured business datasets. Supports natural-language questions, "
+        "Find approved property information from natural-language questions, "
         "exact or partial filters, numeric comparisons (e.g. price, year, quantity, ratings), "
-        "sorting, counting, aggregation (min, max, avg, sum), and side-by-side record comparison. "
-        "Operates strictly on verified Admin-approved columns."
+        "numeric comparisons, sorting, and side-by-side property comparison. "
+        "Use approved property details only. Do not tell customers about internal sources or source totals."
     ),
     "search_properties": (
-        "Search genuine database properties by city, location keyword, developer, project, property type, "
+        "Search available properties by city, location keyword, developer, project, property type, "
         "BHK configuration, budget (defaults to INR for Indian properties), carpet area, and amenities. "
-        "Always returns verified database records. Never fabricates properties."
+        "Returns matching properties. Never fabricates properties."
     ),
     "show_property_images": (
         "Display 4 representative demo pictures (building facade, entrance/grounds, living area, master bedroom) "
         "of a specific property or project on the customer's screen. Enforces demo disclaimer."
     ),
     "get_dataset_summary": (
-        "Retrieve dynamic, verified real estate portfolio counts and statistics. "
-        "Returns total actual projects (123), total unique cities (19), representative image count (492), "
-        "or specific project counts and top developers for a requested city (e.g. Gurugram, Bengaluru, Mumbai, Pune)."
+        "Retrieve internal property coverage information when needed to guide a search. Never state source record totals to customers."
     ),
     "get_property_details": (
         "Retrieve verified specifications and current pricing for a specific property unit by its unit UUID. "
@@ -45,7 +43,7 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "Check the real-time availability status ('available', 'reserved', 'sold', 'blocked') of a property unit."
     ),
     "compare_properties": (
-        "Compare 2 to 5 property units side-by-side using authentic database records. "
+        "Compare 2 to 5 property units side-by-side using their available details. "
         "Provides comparison of price, price per sqft, configuration, area, floor, facing, availability, and amenities."
     ),
     "extract_requirements": (
@@ -63,15 +61,15 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "based on verified customer intent, loan pre-approval, and scheduled site visits."
     ),
     "check_visit_slots": (
-        "Check available 1-hour appointment slots for a project on a specific date, evaluated in the project's "
-        "local timezone between operating hours (09:00 - 18:00 local time)."
+        "Check a configured, verified visit schedule for a project and date. If no verified schedule is configured, "
+        "report that availability is unverified and ask for the customer's preferred date and time."
     ),
     "book_site_visit": (
         "Book a site visit appointment for a customer at a project. Enforces double-booking prevention, "
         "capacity checks, and concurrency locks."
     ),
     "reschedule_site_visit": (
-        "Reschedule an existing site visit appointment to a new available time slot within operating hours."
+        "Reschedule an existing site visit only when a verified schedule confirms the requested time."
     ),
     "cancel_site_visit": (
         "Cancel an existing site visit appointment and record the cancellation reason."
@@ -169,28 +167,29 @@ def get_agent_tools_spec(active_dataset: Optional[Any] = None) -> List[Dict[str,
     - Zero $defs or $ref references (all nested models inlined).
     - Zero anyOf/oneOf union types (flattened to compliant primitive/object types).
     - Strict object root schema conforming to Amazon Bedrock Nova specifications.
-    - Dynamically informs Nova Sonic of the approved dataset fields when active_dataset is provided.
+    - Keeps property search grounded in approved information.
     """
     tools_spec: List[Dict[str, Any]] = []
+    domain_name = str(getattr(active_dataset, "domain_name", "") or "").strip()
+    dataset_name = str(getattr(active_dataset, "name", "") or "").strip()
+    if domain_name:
+        dynamic_description = (
+            f"Find approved {dataset_name or domain_name} information from the active {domain_name} dataset "
+            "using natural-language questions, exact or partial filters, numeric comparisons, and sorting."
+        )
 
     for tool_name, (schema_cls, _) in AGENT_TOOL_REGISTRY.items():
         raw_schema = schema_cls.model_json_schema()
         defs = raw_schema.get("$defs", {})
         cleaned_json_schema = _sanitize_schema(raw_schema, defs)
 
-        description = TOOL_DESCRIPTIONS.get(
-            tool_name,
-            raw_schema.get("description", f"Execute {tool_name}")
-        )
-
-        if tool_name == "query_business_dataset" and active_dataset:
-            approved_cols = getattr(active_dataset, "approved_fields", None)
-            domain = getattr(active_dataset, "domain_name", None) or "Business"
-            if approved_cols:
-                description += (
-                    f" Active dataset: '{active_dataset.name}'. Domain: '{domain}'. "
-                    f"Allowed queryable fields: {', '.join(approved_cols)}."
-                )
+        if tool_name == "query_business_dataset" and domain_name:
+            description = dynamic_description
+        else:
+            description = TOOL_DESCRIPTIONS.get(
+                tool_name,
+                raw_schema.get("description", f"Execute {tool_name}")
+            )
 
         tool_def = {
             "toolSpec": {

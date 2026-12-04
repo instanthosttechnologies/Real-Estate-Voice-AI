@@ -6,7 +6,8 @@ Supported channels:
     2. SMS through Twilio Messaging API
 
 Important:
-    - Never return OTP values in public API responses.
+    - Never return OTP values through production or standard public APIs.
+    - Mock OTPs are retrievable only through the gated Development test inbox.
     - Never log OTP values or provider credentials.
     - Missing provider configuration causes delivery to fail.
     - OTP generation, expiry, hashing, rate limiting, and
@@ -14,33 +15,137 @@ Important:
 """
 
 import base64
+import hashlib
+import json
 import os
 import re
 import smtplib
 import ssl
 from email.message import EmailMessage
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
+
+from app.core.config import settings
 
 OTPChannel = Literal["email", "sms"]
 
 # Load the backend .env file safely.
 # Existing process environment values take priority.
 BACKEND_DIR = Path(__file__).resolve().parents[2]
+_MOCK_OTP_INBOX_LOCK = Lock()
+_MOCK_OTP_TTL = timedelta(minutes=10)
 
-load_dotenv(
-    dotenv_path=BACKEND_DIR / ".env",
-    override=False,
+_OTP_ENVIRONMENT_KEYS = (
+    "ENVIRONMENT",
+    "OTP_HMAC_SECRET",
+    "OTP_SMTP_HOST",
+    "OTP_SMTP_PORT",
+    "OTP_SMTP_USER",
+    "OTP_SMTP_PASSWORD",
+    "OTP_SMTP_FROM_EMAIL",
+    "TWILIO_ACCOUNT_SID",
+    "TWILIO_AUTH_TOKEN",
+    "TWILIO_FROM_NUMBER",
+    "MOCK_OTP_DELIVERY",
+    "MOCK_OTP_FILE",
 )
+
+
+def load_otp_environment() -> None:
+    """Load only OTP-related values, never unrelated credentials or profiles."""
+    values = dotenv_values(BACKEND_DIR / ".env")
+    for name in _OTP_ENVIRONMENT_KEYS:
+        if name not in os.environ and values.get(name) is not None:
+            os.environ[name] = values[name]
+
+
+load_otp_environment()
 
 
 class OTPDeliveryError(Exception):
     """Raised when an OTP cannot be delivered safely."""
+
+
+def _mock_otp_inbox_path() -> Path:
+    configured_path = os.getenv("MOCK_OTP_FILE", "").strip()
+    if configured_path:
+        return Path(configured_path)
+    return BACKEND_DIR / "storage" / "development_otp_inbox.json"
+
+
+def _mock_otp_destination_key(destination: str) -> str:
+    return hashlib.sha256(destination.strip().casefold().encode("utf-8")).hexdigest()
+
+
+def _write_mock_otp(destination: str, otp: str) -> None:
+    path = _mock_otp_inbox_path()
+    now = datetime.now(UTC)
+    with _MOCK_OTP_INBOX_LOCK:
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8")).get("entries", {})
+        except FileNotFoundError:
+            entries = {}
+        except (OSError, json.JSONDecodeError, AttributeError, TypeError) as exc:
+            raise OTPDeliveryError(
+                "Development OTP test inbox cannot be read."
+            ) from exc
+
+        if not isinstance(entries, dict):
+            raise OTPDeliveryError("Development OTP test inbox has an invalid format.")
+
+        fresh_entries = {}
+        for key, entry in entries.items():
+            try:
+                created_at = datetime.fromisoformat(entry["created_at"])
+            except (AttributeError, KeyError, TypeError, ValueError):
+                continue
+            if now - _MOCK_OTP_TTL <= created_at.astimezone(UTC) <= now:
+                fresh_entries[key] = entry
+        entries = fresh_entries
+        entries[_mock_otp_destination_key(destination)] = {
+            "otp": otp,
+            "created_at": now.isoformat(),
+        }
+
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps({"entries": entries}),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            raise OTPDeliveryError(
+                "Development OTP test inbox is not writable."
+            ) from exc
+
+
+def read_development_otp(destination: str) -> str:
+    """Read an unexpired mocked OTP for a verified Development session."""
+    path = _mock_otp_inbox_path()
+    try:
+        with _MOCK_OTP_INBOX_LOCK:
+            entries = json.loads(path.read_text(encoding="utf-8")).get("entries", {})
+        entry = entries.get(_mock_otp_destination_key(destination))
+        created_at = datetime.fromisoformat(entry["created_at"]) if entry else None
+        otp = entry.get("otp", "") if entry else ""
+    except (OSError, json.JSONDecodeError, AttributeError, KeyError, TypeError, ValueError):
+        raise OTPDeliveryError("No current OTP is available in the Development test inbox.")
+
+    now = datetime.now(UTC)
+    if (
+        created_at is None
+        or not (now - _MOCK_OTP_TTL <= created_at.astimezone(UTC) <= now)
+        or not re.fullmatch(r"[0-9]{6}", otp)
+    ):
+        raise OTPDeliveryError("No current OTP is available in the Development test inbox.")
+    return otp
 
 
 def _required_env(name: str) -> str:
@@ -293,7 +398,7 @@ def send_otp(
     channel: OTPChannel,
     destination: str,
     otp: str,
-) -> None:
+) -> Literal["development_test_inbox", "email", "sms"]:
     """
     Send an OTP using the chosen delivery channel.
 
@@ -312,7 +417,7 @@ def send_otp(
         )
 
     Returns:
-        None on successful provider acceptance.
+        The delivery mode after successful mock or provider acceptance.
 
     Raises:
         OTPDeliveryError on delivery failure.
@@ -326,24 +431,32 @@ def send_otp(
             raise OTPDeliveryError(
                 "Security violation: Mock OTP delivery is strictly prohibited in production environment."
             )
-        mock_file = os.getenv("MOCK_OTP_FILE")
-        if mock_file:
-            Path(mock_file).parent.mkdir(parents=True, exist_ok=True)
-            with open(mock_file, "w", encoding="utf-8") as f:
-                f.write(otp)
-        return
+        _validate_otp(otp)
+        _write_mock_otp(destination, otp)
+        return "development_test_inbox"
 
     if channel == "email":
+        environment = os.getenv("ENVIRONMENT", "development").strip().lower()
+        if (
+            environment in ("dev", "development", "local")
+            and not settings.OTP_REAL_EMAIL_ENABLED
+        ):
+            raise OTPDeliveryError(
+                "Real OTP email delivery is disabled in Development. "
+                "Use the Development test inbox or explicitly enable OTP_REAL_EMAIL_ENABLED."
+            )
         send_email_otp(
             email=destination,
             otp=otp,
         )
+        return "email"
 
     elif channel == "sms":
         send_sms_otp(
             phone=destination,
             otp=otp,
         )
+        return "sms"
 
     else:
         raise OTPDeliveryError("Unsupported OTP delivery channel.")

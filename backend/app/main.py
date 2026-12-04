@@ -1,30 +1,86 @@
+import asyncio
+from contextlib import asynccontextmanager
+import logging
+import os
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1 import admin, appointments, auth, customer, dataset_admin, ingestion, super_owner, voice_ws
-from app.core.config import settings
+from app.core.config import settings, validate_production_security
+from app.db.session import SessionLocal, sync_engine
+from app.services.real_estate.appointment_booking_service import dispatch_due_reminders
+
+logger = logging.getLogger("main")
+
+validate_production_security(settings)
+
+
+def _run_reminder_dispatch_once() -> None:
+    with SessionLocal() as db:
+        dispatch_due_reminders(db)
+
+
+async def _reminder_scheduler_loop(stop_event: asyncio.Event, interval_seconds: int) -> None:
+    """Periodically dispatches due 24h and 1h admin appointment reminders."""
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=max(5, interval_seconds))
+            break
+        except asyncio.TimeoutError:
+            pass
+        try:
+            await asyncio.to_thread(_run_reminder_dispatch_once)
+        except Exception as exc:
+            logger.warning(f"[ReminderScheduler] Dispatch cycle failed: {exc}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    stop_event = asyncio.Event()
+    interval = getattr(settings, "REMINDER_DISPATCH_INTERVAL_SECONDS", 60)
+    scheduler_task = asyncio.create_task(_reminder_scheduler_loop(stop_event, interval))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        scheduler_task.cancel()
+        try:
+            await scheduler_task
+        except (asyncio.CancelledError, Exception):
+            pass
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version="1.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
-# CORS configuration - Allow local frontend development origins with credentials
-ALLOWED_ORIGINS = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:3001",
-    "http://127.0.0.1:3001",
-    "http://localhost:8000",
-    "http://127.0.0.1:8000",
-]
+# CORS configuration - Strict explicit HTTPS origins in production; localhost in development
+if str(getattr(settings, "ENVIRONMENT", "development")).strip().lower() == "production":
+    ALLOWED_ORIGINS = [
+        o.strip() for o in str(getattr(settings, "ALLOWED_CORS_ORIGINS", "") or "").split(",") if o.strip()
+    ]
+    CORS_ORIGIN_REGEX = None
+else:
+    ALLOWED_ORIGINS = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
+    CORS_ORIGIN_REGEX = r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
+    allow_origin_regex=CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -48,8 +104,62 @@ app.include_router(voice_ws.router)  # Also expose directly at /ws/voice/{sessio
 @app.get("/health", tags=["Health"])
 @app.get(f"{settings.API_V1_STR}/health", tags=["Health"])
 def health_check():
+    database_verified = False
+    database_backend = "sqlite" if sync_engine.url.drivername.startswith("sqlite") else "other"
+    expected_database = os.getenv("BRAINMAGIC_EXPECTED_DATABASE_PATH", "").strip()
+    expected_project = os.getenv("BRAINMAGIC_EXPECTED_PROJECT_ROOT", "").strip()
+    project_root = Path(__file__).resolve().parents[2]
+    project_verified = (
+        bool(expected_project)
+        and project_root == Path(expected_project).resolve()
+        and (project_root / "backend" / "app" / "main.py").is_file()
+    )
+    if database_backend == "sqlite" and expected_database:
+        with sync_engine.connect() as connection:
+            database_rows = connection.exec_driver_sql("PRAGMA database_list").fetchall()
+        main_database = next((row[2] for row in database_rows if row[1] == "main"), "")
+        if main_database:
+            database_verified = (
+                Path(main_database).resolve() == Path(expected_database).resolve()
+                and Path(expected_database).is_file()
+            )
+
+    aws_credentials_disabled = not any(
+        os.getenv(name)
+        for name in (
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+            "AWS_PROFILE",
+            "AWS_DEFAULT_PROFILE",
+            "AWS_WEB_IDENTITY_TOKEN_FILE",
+            "AWS_ROLE_ARN",
+            "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+            "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+            "AWS_CONTAINER_AUTHORIZATION_TOKEN",
+            "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+        )
+    ) and settings.DISABLE_AWS_ACCESS and not settings.AWS_PROFILE and os.getenv("AWS_EC2_METADATA_DISABLED", "").lower() == "true"
+    development_configuration_verified = (
+        settings.ENVIRONMENT.lower() == "development"
+        and settings.DEVELOPMENT_ONLY_AUTO_LOGIN is False
+        and settings.USE_MOCK_VOICE is True
+        and settings.LIVE_TEST_APPROVED is False
+        and settings.DRY_RUN_TEST_MODE is True
+        and os.getenv("MOCK_OTP_DELIVERY", "").lower() in ("true", "1", "yes")
+        and settings.OTP_REAL_EMAIL_ENABLED is False
+        and settings.DEMO_DATASET_MODE is True
+        and settings.DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW is False
+        and settings.DISABLE_AWS_ACCESS is True
+        and aws_credentials_disabled
+        and project_verified
+    )
     return {
         "status": "healthy",
         "environment": settings.ENVIRONMENT,
         "mock_voice_enabled": settings.USE_MOCK_VOICE,
+        "database_backend": database_backend,
+        "development_database_verified": database_verified,
+        "development_project_verified": project_verified,
+        "development_configuration_verified": development_configuration_verified,
     }

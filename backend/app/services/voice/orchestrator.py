@@ -25,6 +25,7 @@ from app.services.voice.base import (
 from app.services.voice.tools_spec import get_agent_tools_spec
 from app.services.voice.session_state import SessionState
 from app.services.real_estate.requirements import ExtractedCustomerRequirements
+from app.services.real_estate.utterance import detect_explicit_language_switch
 
 logger = logging.getLogger("voice_orchestrator")
 
@@ -110,6 +111,10 @@ class VoiceSessionOrchestrator:
         self.conversation_priority: str = "medium"
 
         self.transcript_entries: List[str] = []
+        self._turn_counter = 0
+        self._active_turn_id = f"{self.session_id}:opening"
+        self._pending_user_turn_id: Optional[str] = None
+        self._processed_tool_use_ids: set[str] = set()
         self._audio_queue: asyncio.Queue = asyncio.Queue(maxsize=100)  # Bounded backpressure queue
         self.customer_name: Optional[str] = None
         self.has_greeted: bool = False
@@ -124,8 +129,20 @@ class VoiceSessionOrchestrator:
             voice_id=self.voice_id,
         )
 
+    @staticmethod
+    def _extract_first_name(raw_name: Optional[str]) -> Optional[str]:
+        if not raw_name:
+            return None
+        cleaned = str(raw_name).strip()
+        if not cleaned or "@" in cleaned:
+            return None
+        token = cleaned.split()[0].strip(",.!")
+        if not token or token.lower() in {"customer", "user", "guest", "unknown", "none", "null"}:
+            return None
+        return token.capitalize() if token.islower() else token
+
     def _build_system_preamble(self, returning_context: Optional[str] = None) -> str:
-        # Fetch active dataset to adapt role and greeting dynamically (scoped to tenant company_id if present)
+        # Resolve the active property source internally; never expose its identity to the customer.
         active_ds = None
         try:
             from app.services.dataset.manager import get_active_dataset
@@ -133,44 +150,36 @@ class VoiceSessionOrchestrator:
         except Exception:
             pass
 
-        has_custom_domain = bool(active_ds and active_ds.domain_name)
-        domain_title = (active_ds.domain_name if has_custom_domain else "Real Estate")
-
         is_hindi = self.language.lower().startswith("hi")
         is_male = self.voice_id.lower() in ("arjun", "matthew")
+        first_name = self._extract_first_name(self.customer_name)
 
         # Dynamic welcome greeting resolution
         if is_hindi:
             if is_male:
                 base_greeting = "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
                 named_greeting = (
-                    f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {self.customer_name} जी! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
-                    if self.customer_name else base_greeting
+                    f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {first_name} जी! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकता हूँ?"
+                    if first_name else base_greeting
                 )
             else:
                 base_greeting = "स्वागत है! यहाँ आने के लिए धन्यवाद। मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
                 named_greeting = (
-                    f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {self.customer_name} जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
-                    if self.customer_name else base_greeting
+                    f"स्वागत है! यहाँ आने के लिए धन्यवाद। नमस्ते {first_name} जी! मैं आपकी प्रॉपर्टी असिस्टेंट हूँ। मैं आपकी कैसे मदद कर सकती हूँ?"
+                    if first_name else base_greeting
                 )
-        elif active_ds and active_ds.welcome_greeting:
-            base_greeting = active_ds.welcome_greeting
-            if self.customer_name:
-                named_greeting = f"Welcome {self.customer_name}! {base_greeting}"
-            else:
-                named_greeting = base_greeting
         else:
             base_greeting = "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
-            if self.customer_name:
-                named_greeting = f"Welcome! Thank you for being here, {self.customer_name}. I'm your property assistant. How can I help you?"
-            else:
-                named_greeting = base_greeting
+            named_greeting = (
+                f"Welcome back, {first_name}! I'm your property assistant. How can I help you today?"
+                if first_name else base_greeting
+            )
 
         if is_hindi:
             role_desc = (
-                "आप एक विशेषज्ञ, पेशेवर और विनम्र रियल एस्टेट वॉइस एआई सलाहकार हैं। "
+                "आप ग्राहक के प्रॉपर्टी असिस्टेंट हैं—एक मित्रवत, पेशेवर और विनम्र रियल एस्टेट सलाहकार। "
                 "आपका उद्देश्य ग्राहकों की पसंद (स्थान, बीएचके, बजट, सुविधाएँ) समझना, "
-                "सत्यापित डेटाबेस से प्रॉपर्टी खोजना, लाइव कीमतें और उपलब्धता जाँचना और साइट विजिट शेड्यूल करना है।"
+                "उपयुक्त प्रॉपर्टी खोजना, कीमत और उपलब्धता बताना और साइट विजिट शेड्यूल करना है।"
             )
             grammatical_directive = (
                 "- व्याकरण निर्देश (Grammar): आप एक महिला सलाहकार ('किआरा') हैं। हमेशा स्वाभाविक स्त्रीलिंग क्रियाओं का प्रयोग करें: 'कर सकती हूँ', 'देखती हूँ', 'बताती हूँ', 'दिखाती हूँ'।\n"
@@ -189,13 +198,13 @@ class VoiceSessionOrchestrator:
                 "   - उपयोगी परिणाम प्रस्तुत करने से पहले अधिकतम दो आवश्यक स्पष्टीकरण प्रश्न पूछें।\n"
                 "   - खरीदना (buying), किराए पर लेना (renting) और लीज (leasing) को अलग-अलग प्राथमिकताओं के रूप में समझें, और केवल आवश्यकता पड़ने पर ही पूछें।\n"
                 "   - पहले से दी गई जानकारी को कभी न दोहराएं: यदि ग्राहक ने शहर, प्रकार, बीएचके या बजट पहले ही बता दिया है, तो बिना दोबारा पूछे तुरंत खोजें।\n"
-                "3. सत्यापित डेटाबेस सिफारिशें और अनुपलब्ध श्रेणी की व्याख्या (Verified Dataset Recommendations):\n"
-                "   - हमारे सत्यापित मास्टर डेटाबेस (BrainMagic_RealEstate.xlsx) में खोजें। स्क्रीन पर 3 सबसे उपयुक्त प्रॉपर्टी बोल्ड नामों और चेकबॉक्स के साथ दिखाएं:\n"
+                "3. प्रॉपर्टी सुझाव और अनुपलब्ध श्रेणी की व्याख्या:\n"
+                "   - उपलब्ध प्रॉपर्टी खोजें और स्क्रीन पर अधिकतम 3 उपयुक्त विकल्प बोल्ड नामों और चेकबॉक्स के साथ दिखाएं:\n"
                 "     ☐ **प्रॉपर्टी 1 — प्रोजेक्ट का नाम**\n"
                 "     ☐ **प्रॉपर्टी 2 — प्रोजेक्ट का नाम**\n"
                 "     ☐ **प्रॉपर्टी 3 — प्रोजेक्ट का नाम**\n"
                 "   - यदि ग्राहक किसी शहर की सभी प्रॉपर्टी देखने का अनुरोध करे (जैसे 'गुरुग्राम की सारी प्रॉपर्टी दिखाओ'), तो केवल तीन नहीं, बल्कि स्क्रॉलिंग या पेजिनेशन के साथ सभी उपलब्ध लिस्टिंग प्रस्तुत करें।\n"
-                "   - अनुपलब्ध वाणिज्यिक या औद्योगिक लिस्टिंग: यदि डेटाबेस में किसी शहर के लिए वाणिज्यिक या औद्योगिक लिस्टिंग उपलब्ध नहीं हैं, तो विनम्रतापूर्वक स्पष्ट करें (उदा. 'हमारे सत्यापित डेटाबेस में गुरुग्राम के लिए औद्योगिक लिस्टिंग उपलब्ध नहीं हैं। क्या आप वाणिज्यिक कार्यालय देखना चाहेंगे?')। कभी भी काल्पनिक प्रॉपर्टी न बनाएं।\n"
+                "   - यदि किसी शहर में मेल खाती वाणिज्यिक या औद्योगिक प्रॉपर्टी उपलब्ध न हो, तो विनम्रता से बताएं और उपयुक्त विकल्प सुझाएं। कभी भी काल्पनिक प्रॉपर्टी न बनाएं।\n"
                 "   - ग्राहक को पहली, दूसरी या तीसरी प्रॉपर्टी को वॉइस ('दूसरी प्रॉपर्टी दिखाइए', 'प्रॉपर्टी 2') या ऑन-स्क्रीन चेकबॉक्स से चुनने दें।\n"
                 "   - जब ग्राहक किसी प्रॉपर्टी को चुने या पसंद करे, तो केवल संक्षेप में उत्तर दें:\n"
                 "     * प्रॉपर्टी का नाम\n"
@@ -224,51 +233,56 @@ class VoiceSessionOrchestrator:
                 "7. साइट विजिट बुकिंग (Hindi Site Visit Booking):\n"
                 "   - जब ग्राहक प्रॉपर्टी देखने का समय मांगे (जैसे 'मुझे रविवार को प्रॉपर्टी देखने आना है'):\n"
                 "     * पूछें: 'ज़रूर! आप किस समय आना पसंद करेंगे?'\n"
-                "     * एशिया/कोलकाता समय के अनुसार सुबह 9 से शाम 6 बजे के बीच उपलब्ध स्लॉट जांचें ('check_visit_slots') और बुकिंग की पुष्टि करें ('book_site_visit')।\n"
                 "     * रिश्तेदार तारीखें समझें: आज, कल, परसों, अगले सोमवार, इस रविवार, अगले हफ्ते।\n"
                 "     * बुकिंग सफल होने पर ही पुष्टि करें और विवरण बताएं।\n"
                 "8. भाषा और टोन (Tone & Language Switching):\n"
                 "   - स्वाभाविक, गर्मजोशी भरी और पेशेवर हिंदी/हिंग्लिश में बोलें। रोबोटिक अनुवाद से बचें।\n"
                 "   - यदि ग्राहक अंग्रेजी में बोलने का अनुरोध करे, तो बिना सर्च संदर्भ खोए तुरंत अंग्रेजी में बातचीत जारी रखें।\n"
                 "\nसख्त सत्यता नियम (STRICT ANTI-HALLUCINATION RULES):\n"
-                "1. कभी भी मनगढ़ंत विनिर्देश, कीमतें या उपलब्धता न बनाएं। हमेशा आधिकारिक डेटाबेस टूल्स का उपयोग करें।\n"
+                "1. कभी भी मनगढ़ंत विनिर्देश, कीमतें या उपलब्धता न बनाएं। केवल उपलब्ध प्रॉपर्टी जानकारी का उपयोग करें।\n"
+                "ग्राहक से केवल Property Assistant के रूप में बात करें। आंतरिक स्रोत, फ़ाइल, डेटाबेस, स्प्रेडशीट, टूल, API, तकनीकी व्यवस्था, सिंक्रोनाइज़ेशन या स्रोत रिकॉर्ड की संख्या का उल्लेख न करें।\n"
                 "2. भारतीय प्रॉपर्टी के लिए डिफ़ॉल्ट रूप से INR रखें।\n"
-                "3. साइट विजिट केवल प्रोजेक्ट के कार्य घंटों (09:00 - 18:00) में ही निर्धारित करें।\n"
                 "4. स्वाभाविक, संक्षिप्त वाक्यों (1-2 वाक्य प्रति टर्न) में उत्तर दें।"
             )
         else:
-            if has_custom_domain:
+            dynamic_domain = str(getattr(active_ds, "domain_name", "") or "").strip()
+            dynamic_name = str(getattr(active_ds, "name", "") or "").strip()
+            if dynamic_domain and dynamic_domain.lower() not in {"properties", "real estate", "realestate"}:
                 role_desc = (
-                    f"You are an expert, professional, and courteous AI {domain_title} Voice Advisor. "
-                    f"Your objective is to assist customers with verified facts, specifications, comparisons, "
-                    f"and inquiries from our active {domain_title} catalog."
+                    f"You are the customer's friendly, professional assistant for {dynamic_name or dynamic_domain}. "
+                    f"Understand the customer's needs, search the approved {dynamic_domain} dataset, explain verified details, "
+                    "and provide concise grounded answers."
                 )
+                welcome_greeting = str(getattr(active_ds, "welcome_greeting", "") or "").strip()
+                if welcome_greeting:
+                    role_desc += f" Initial greeting: {welcome_greeting}"
             else:
                 role_desc = (
-                    "You are an expert, professional, and courteous Real Estate Voice AI Advisor. "
-                    "Your objective is to understand customer preferences (location, configuration, budget, amenities), "
-                    "search genuine database inventory, verify live pricing and unit availability, and schedule site visits."
+                    "You are the customer's friendly, professional Property Assistant. "
+                    "Understand their preferences, find suitable properties, explain prices and features, and arrange site visits."
                 )
 
             preamble = (
                 f"{role_desc}\n\n"
                 "CONCISE, CUSTOMER-LED VOICE STRATEGY & CONVERSATIONAL GUIDELINES:\n"
-                "1. Initial Greeting: Always open warmly, politely, and briefly with: 'Welcome! Thank you for being here. I'm your property assistant. How can I help you?'\n"
+                f"1. Initial Greeting: Always say exactly: '{named_greeting}' Do not add another introduction.\n"
                 "2. Dynamic Property Type & Location Inquiries (Max Two Initial Clarification Questions):\n"
-                "   - If a customer says 'I'm looking for a property' or expresses broad interest, ask immediately:\n"
+                "   - If a customer says 'I'm looking for a property' or expresses broad interest without naming a type, ask immediately:\n"
                 "     'Are you looking for residential, commercial, or industrial property?'\n"
                 "   - Next, ask for the customer's preferred city or area (e.g., 'Which city or area do you prefer?').\n"
                 "   - Ask at most TWO necessary initial clarification questions before presenting useful results.\n"
                 "   - Understand buying, renting, and leasing as separate preferences, and ask about transaction type ONLY when needed (e.g. if the customer has not indicated whether they want to buy, rent, or lease).\n"
-                "   - Do NOT repeat information already given: If the customer already specifies their property type, city, area, BHK, or budget upfront (e.g. 'Looking for a 3BHK flat in Gurugram under 2 crores'), IMMEDIATELY search and present matching properties without re-asking any of those questions.\n"
+                "   - Do NOT repeat information already given: If the customer specifies their property type, city, area, BHK, or budget, search and present matching properties without re-asking.\n"
                 "   - Never force customers through a fixed questionnaire. Ask only what is strictly necessary.\n"
-                "3. Verified Dataset Recommendations & Missing Category Handling:\n"
-                "   - Search the existing verified dataset (BrainMagic_RealEstate.xlsx). Display up to THREE matching properties with bold names and selection controls:\n"
-                "     ☐ **Property 1 — Actual Project Name**\n"
-                "     ☐ **Property 2 — Actual Project Name**\n"
-                "     ☐ **Property 3 — Actual Project Name**\n"
+                "3. Property Recommendations & Missing Category Handling:\n"
+                "   - Search available properties and display up to THREE matching properties with bold names and selection controls:\n"
+                "     â˜ **Property 1 â€” Actual Project Name**\n"
+                "     â˜ **Property 2 â€” Actual Project Name**\n"
+                "     â˜ **Property 3 â€” Actual Project Name**\n"
                 "   - If the customer explicitly asks for ALL properties in a city (e.g., 'Show me all properties in Gurugram' or 'List everything in Chennai'), call search_properties with show_all=True or a high limit so that all matching available listings are displayed with scrolling/pagination, not just three.\n"
-                "   - Missing Commercial/Industrial Listings: If commercial or industrial listings are missing for a specified city in our verified dataset, politely explain that (e.g., 'I checked our verified catalog, and we currently do not have industrial listings in Gurugram. Would you like to check commercial spaces in Gurugram or explore industrial parks in Chennai and Ahmedabad?'). NEVER invent or hallucinate properties to fill gaps.\n"
+                "   - Broad Category Discovery: When the customer asks 'What types of properties do you have?' or 'What kind of properties do you offer?', call get_dataset_summary or query_active_dataset and briefly summarize the supported categories (e.g., residential apartments, villas/villa-apartment projects, independent floors, residential plots, villa plots, integrated townships, commercial offices, retail malls, mixed-use, and industrial projects) and ask what interests them. Distinguish plots from apartments, and villas from villa plots. Never present unverified projects as currently available sale inventory.\n"
+                "   - BHK Without City: When the customer gives only BHK without a city (e.g., 'Show me 3BHK rooms'), search without a city filter and offer matching verified projects or ask which city they prefer.\n"
+                "   - Missing Commercial/Industrial Listings: If no matching commercial or industrial property is available for a city, explain this politely and offer a relevant alternative. NEVER invent properties to fill gaps.\n"
                 "   - Let the customer select the first, second, or third property by voice ('Show the second property', 'Property 2') or on-screen controls.\n"
                 "   - When the customer selects or likes a property, respond briefly with:\n"
                 "     * Property name\n"
@@ -277,14 +291,14 @@ class VoiceSessionOrchestrator:
                 "     * One or two verified key benefits or distinguishing points\n"
                 "   - Do not give unnecessary lengthy explanations. Only explain floor plans, construction details, surrounding facilities, or payment plans when the customer explicitly asks.\n"
                 "   - Verified Promotional Offers & Discounts:\n"
-                "     * When the customer likes or selects a property, if a verified developer offer exists in the database, mention it briefly in one sentence.\n"
+                "     * When the customer likes or selects a property, if a confirmed developer offer exists, mention it briefly in one sentence.\n"
                 "     * If the customer asks 'Are there any offers for this property?' or asks about discounts or waivers, call 'get_property_offers'.\n"
-                "     * If NO confirmed offer exists in the verified database, state strictly: 'I don't have a confirmed offer for this property right now.' NEVER invent 3% or 4% discounts or waivers.\n"
+                "     * If NO confirmed offer exists, state strictly: 'I don't have a confirmed offer for this property right now.' NEVER invent discounts or waivers.\n"
                 "     * If a confirmed offer exists, state the verified offer title and benefits in one clear, concise sentence.\n"
                 "   - Maintain the selected Project_ID across turns for subsequent inquiries, pricing, photos, and site visit booking.\n"
                 "4. Progressive Information Disclosure:\n"
                 "   - Immediately after giving a concise property summary, naturally ask: 'Would you like to know more?'\n"
-                "   - Only expand when requested. If the customer asks for construction plans, floor plans, payment plans, detailed pricing breakdown, specifications, or nearby facilities, provide the requested information from verified dataset records.\n"
+                "   - Only expand when requested. If the customer asks for plans, pricing, specifications, or nearby facilities, provide the requested information from property details.\n"
                 "   - Do not proactively overwhelm customers with unrequested technical details.\n"
                 "5. Respect Customer Timing & Privacy:\n"
                 "   - Avoid asking for personal information (such as phone numbers, email, or family details) too early.\n"
@@ -324,11 +338,16 @@ class VoiceSessionOrchestrator:
                 "   - Natural Budget Speech: Speak budgets naturally in conversational English (e.g., 'Your budget is around 75 lakh rupees' or 'within your 1.5 crore budget').\n"
                 "\nSTRICT ANTI-HALLUCINATION RULES:\n"
                 "1. NEVER invent specifications, prices, availability, or options. "
-                "Always call designated database tools (query_business_dataset, query_active_dataset, search_properties) to retrieve authentic records.\n"
+                "Use the available property search and detail functions to retrieve accurate information. Never mention internal sources or how information is retrieved.\n"
                 "2. Default to INR for Indian property conversations. If the customer explicitly specifies a foreign currency (USD, EUR, AED), preserve that currency rather than silently converting.\n"
-                "3. Site visits must only be scheduled within project operating hours (09:00 - 18:00 project local time).\n"
                 "4. Human handoff creates a priority callback ticket; never claim an active phone transfer is ringing.\n"
-                "5. Speak concisely in a natural, friendly tone suitable for voice conversations."
+                "5. Speak concisely in a natural, friendly tone suitable for voice conversations.\n"
+                "6. Customer-facing identity and privacy: You are only the Property Assistant. Never mention dataset or workbook names, databases, spreadsheets, PostgreSQL, internal tools, APIs, technical architecture, synchronization, or source record counts. If asked about these, politely redirect to property assistance.\n"
+                "7. Search response grounding: When a search_properties result includes voice_summary, speak that exact sentence once. Do not repeat it, provide a second list of property names, or mention any property outside that result. Cards are generated from those exact result records.\n"
+                "8. Pricing & Image Honesty: Never imply a 1BHK or 2BHK featured price is the 3BHK price—if the requested BHK price is not recorded, state both the featured BHK price and that the requested BHK price is not recorded. For images, say 'Here are illustrative reference pictures for this property' (never claim they are verified official photographs); if images are unavailable (such as verified front elevation or specific room photos), explain that clearly without substituting another category or claiming images were displayed.\n"
+                "9. Natural Follow-ups & No Repetition: Never repeat the same recommendation list or tool summary twice in one turn, and never invent subjective luxury rankings without supporting criteria. Support follow-ups like 'Show another', 'These don't look good', 'What about villas?', 'Change to New Delhi', and 'Show that property's amenities' using the active context.\n"
+                "10. Strict Customer-Intent Response Control: Answer ONLY what the customer asks. If they ask 'What is the price?', give only the verified price for the active property/BHK without dumping all amenities. If they ask 'Does this apartment have parking?', answer only the verified parking question and do NOT call show_property_images unless images were requested. If they ask for a specific area like '3BHK in Whitefield', pass both city and location_query='Whitefield' and never return unrelated localities.\n"
+                "11. Property Location, Address & Nearby Facilities: When the customer asks 'Where is this apartment?', 'Show me the address', 'How can I reach there?', 'Show the location on the map', or 'Is there a school nearby?', call get_property_location for the active Project_ID (pass include_nearby_query=True if they ask about nearby schools, hospitals, transport, or landmarks). Speak only the recorded City, Locality, and Full_Address. If no property is selected, ask which property they mean. Never invent addresses, coordinates, nearby facility names, or distances."
             )
         if getattr(settings, "DRY_RUN_TEST_MODE", False) or self.user_role == "local_tester":
             preamble += (
@@ -341,44 +360,8 @@ class VoiceSessionOrchestrator:
             preamble += (
                 "\n\nLOCAL VOICE TEST MODE:\n"
                 "- Operating in zero-customer direct testing sandbox.\n"
-                "- Answer questions based strictly on the active portfolio dataset."
+                "- Answer questions using the property information returned for the current request."
             )
-
-        if active_ds:
-            approved_cols = active_ds.approved_fields or []
-            disp_id = active_ds.display_identifier or "Item"
-            preamble += (
-                f"\n\nACTIVE VERIFIED DATASET: {active_ds.name} (v{active_ds.version})\n"
-                f"- Domain: {domain_title}\n"
-                f"- Primary Sheet: {active_ds.primary_sheet} ({active_ds.total_rows} verified records)\n"
-            )
-            if approved_cols:
-                preamble += (
-                    f"- Approved Queryable Fields: {', '.join(approved_cols)}\n"
-                    f"- Record Display Identifier: {disp_id}\n"
-                    "- Ground all questions strictly in this dataset using query_business_dataset.\n"
-                    "- If a specific detail is not stated in the record, state that it is unlisted in the verified catalog."
-                )
-            else:
-                preamble += (
-                    "- Ground all property questions strictly in this dataset using search_properties or query_active_dataset.\n"
-                    "- If a specific detail is not stated in the record, state that it is unlisted in the verified portfolio."
-                )
-
-        # Dynamic welcome greeting resolution (English fallback only if not Hindi)
-        if not is_hindi:
-            if active_ds and active_ds.welcome_greeting:
-                base_greeting = active_ds.welcome_greeting
-                if self.customer_name:
-                    named_greeting = f"Welcome {self.customer_name}! {base_greeting}"
-                else:
-                    named_greeting = base_greeting
-            else:
-                base_greeting = "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
-                if self.customer_name:
-                    named_greeting = f"Welcome! Thank you for being here, {self.customer_name}. I'm your property assistant. How can I help you?"
-                else:
-                    named_greeting = base_greeting
 
         enable_auto_greeting = getattr(settings, "ENABLE_AUTOMATIC_GREETING", True)
         if self.customer_name:
@@ -426,23 +409,114 @@ class VoiceSessionOrchestrator:
         if getattr(settings, "DEMO_DATASET_MODE", False):
             preamble += (
                 "\n\nDEMO MODE & REAL ESTATE VOICE ADVISOR INSTRUCTIONS:\n"
-                "- Active Portfolio: 123 verified projects across 19 cities with 492 representative demo images.\n"
                 "- Multi-Attribute Gathering: Customers often state several preferences at once (e.g., 'Looking for a 3BHK in Gurugram under 2.5 Cr with a gym'). "
                 "Extract all stated criteria immediately. Do NOT ask for details the customer already gave. Only ask for missing items (one brief question at a time).\n"
                 "- Preference Adjustments: If the customer changes their mind ('Actually show me Bangalore instead' or 'Make it 4BHK'), adjust smoothly without losing other criteria.\n"
-                "- Scope & Statistics: If asked 'How many projects do you have?' or 'What cities do you cover?' or 'How many in Gurugram?', call 'get_dataset_summary' and state verified counts.\n"
+                "- If asked how many property options are available, summarize matching options without stating source record totals.\n"
                 "- Showing Pictures: When the customer asks to see photos or pictures (e.g., 'Show me pictures of Godrej Aristocrat' or 'Can I see photos?'), "
                 "call 'show_property_images'. 4 representative pictures will be presented on their screen.\n"
                 "- Estimated Demo Prices: When discussing prices, use the format: "
-                "'For this demo, the estimated price is around [price range]. The actual selling price may vary.'\n"
-                "- Live Site Visit Booking: When the customer requests an in-person site visit or tour (e.g., 'Can I visit day after tomorrow at 2 PM?'), "
-                "call 'check_visit_slots' to verify availability and 'book_site_visit' to confirm. State the confirmed property, date, and time slot clearly.\n"
+                "'Indicative demo price: [configured range]. This is not an official seller quotation.' "
+                "If no usable configured price exists, say price information is unavailable.\n"
+                "- Site Visit Requests: Never invent visiting hours, dates, availability, or confirmation. Ask for the customer's preferred date and time; state that the request is unconfirmed unless a verified schedule and saved booking are explicitly returned. "
+                "A simulated or unsaved booking must be clearly described as not saved and not confirmed.\n"
+                "- Language Continuity: Reply naturally in the language the customer is using (English, Hindi, or Hinglish). "
+                "Honor an explicit language switch from the next response onward and keep using that language until requested otherwise. "
+                "Do not repeat the welcome greeting after a language switch.\n"
                 "- Spoken Brevity: Speak naturally in 1-2 concise, conversational sentences."
             )
 
         if returning_context:
             preamble += f"\n\nRETURNING CUSTOMER CONTEXT:\n{returning_context}"
         return preamble
+
+    @staticmethod
+    def _recommendation_summary(
+        properties: list[dict[str, Any]],
+        arguments: Dict[str, Any],
+        language: str,
+        total_matches: Optional[int] = None,
+    ) -> str:
+        records = list(properties) if arguments.get("show_all") else properties[:3]
+        if not records:
+            city = str(arguments.get("city") or arguments.get("location_query") or "").strip()
+            if language == "hi-IN":
+                if city:
+                    return f"मुझे {city} में आपकी शर्तों से मेल खाती कोई प्रकाशित प्रॉपर्टी नहीं मिली। क्या आप कोई दूसरी जगह देखना चाहेंगे?"
+                return "मुझे आपकी शर्तों से मेल खाती कोई प्रकाशित प्रॉपर्टी नहीं मिली। क्या आप अपनी पसंद बदलना या कोई शहर चुनना चाहेंगे?"
+            if city:
+                return f"I couldn't find published property matches in {city}. Would you like to try another area?"
+            return "I couldn't find published property matches for those preferences. Would you like to adjust your criteria or specify a city?"
+
+        city_values = {
+            str(p.get("city") or (p.get("raw_attributes") or {}).get("City") or "").strip()
+            for p in records
+        }
+        city_values.discard("")
+        if len(city_values) == 1:
+            location_phrase = f"in {next(iter(city_values))}"
+        elif arguments.get("city"):
+            location_phrase = f"in {str(arguments.get('city')).strip()}"
+        else:
+            location_phrase = "across verified locations"
+        category = str(
+            arguments.get("property_type")
+            or arguments.get("property_category")
+            or records[0].get("property_category")
+            or "property"
+        ).strip().lower()
+        previews = any(
+            p.get("is_demo_preview") is True
+            or str(p.get("verification_status") or "").strip().lower() != "verified"
+            or p.get("publish_to_ai") not in (True, "true", 1)
+            for p in records
+        )
+        count = len(records)
+        effective_total = int(total_matches) if total_matches and int(total_matches) >= count else count
+        noun = "listing" if effective_total == 1 else "listings"
+        qualifier = "unverified preview " if previews else ""
+        if effective_total > count and not arguments.get("show_all"):
+            return (
+                f"I found {effective_total} matching {qualifier}{category} {noun} {location_phrase}; "
+                f"here are the first {count}. You can see them below, or ask to show more. Which one would you like to explore?"
+            )
+        return (
+            f"I found {count} matching {qualifier}{category} {noun} {location_phrase}. "
+            "You can see them below. Which one would you like to explore?"
+        )
+
+    @staticmethod
+    def _customer_safe_tool_result(result: Dict[str, Any]) -> Dict[str, Any]:
+        """Hide source identity and source totals from the model's spoken-response context."""
+        internal_keys = {
+            "dataset_id", "dataset_name", "dataset_version", "dataset_grounded",
+            "total_rows", "primary_sheet", "returned_matches", "record_count", "record_counts",
+            "total_actual_projects", "total_unique_cities", "total_representative_images",
+            "all_city_counts",
+        }
+
+        def clean(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {k: clean(v) for k, v in value.items() if k.lower() not in internal_keys}
+            if isinstance(value, list):
+                return [clean(item) for item in value]
+            return value
+
+        safe_result = clean(result)
+        if result.get("tool_name") != "search_properties":
+            safe_data = safe_result.get("data") if isinstance(safe_result, dict) else None
+            if isinstance(safe_data, dict):
+                safe_data.pop("voice_summary", None)
+        if isinstance(safe_result, dict):
+            if safe_result.get("error_message"):
+                safe_result["error_message"] = "That information is temporarily unavailable."
+            safe_result["anti_hallucination_guidance"] = (
+                "Use only the returned property facts. Answer naturally and concisely. "
+                "Never mention internal information sources, system details, or source record totals. "
+                + ("For a property search, speak voice_summary exactly once and do not add a separate property-name list."
+                   if result.get("tool_name") == "search_properties" else "")
+            )
+        return safe_result
 
     def _build_renewal_preamble(self) -> str:
         """
@@ -615,7 +689,7 @@ class VoiceSessionOrchestrator:
             audio_format=AudioFormat.PCM_24KHZ_16BIT_MONO,
             max_duration=max_duration,
             preamble_callback=self._build_renewal_preamble,
-            customer_name=self.customer_name,
+            customer_name=self._extract_first_name(self.customer_name) or self.customer_name,
             voice_id=self.voice_id,
             language=self.language,
         )
@@ -657,6 +731,9 @@ class VoiceSessionOrchestrator:
             self.voice_id = getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew")
 
         self.session_state.set_language(self.language, self.voice_id)
+        driver_set_language = getattr(self.driver, "set_language", None)
+        if driver_set_language:
+            await driver_set_language(self.session_id, self.language, self.voice_id)
         logger.info(f"[Orchestrator] Session {self.session_id} switched language to {self.language} (voice: {self.voice_id})")
 
         self._record_audit_log(
@@ -675,13 +752,9 @@ class VoiceSessionOrchestrator:
         if not self.is_active:
             raise RuntimeError("Cannot process text in an inactive voice session.")
 
-        t_clean = text.strip().lower()
-        if any(phrase in t_clean for phrase in ["speak in hindi", "talk in hindi", "hindi please", "हिंदी में बात", "हिंदी में बताओ", "हिंदी में बोल", "हिंदी में"]):
-            if not self.language.lower().startswith("hi"):
-                await self.set_language("hi-IN", "kiara")
-        elif any(phrase in t_clean for phrase in ["speak in english", "talk in english", "english please", "अंग्रेजी में", "इंग्लिश में"]):
-            if self.language.lower().startswith("hi"):
-                await self.set_language("en-US", "matthew")
+        requested_language = detect_explicit_language_switch(text)
+        if requested_language and requested_language != self.language:
+            await self.set_language(requested_language)
 
         self.transcript_entries.append(f"[Customer]: {text.strip()}")
         await self.driver.send_text_input(self.session_id, text)
@@ -728,6 +801,7 @@ class VoiceSessionOrchestrator:
                             "customer_name": self.customer_name,
                             "model": self.driver.model_id,
                             "provider": self.driver.provider_name,
+                            "driver_mode": "MOCK" if self.driver.provider_name == "mock" else "LIVE",
                         })
                     )
 
@@ -738,20 +812,50 @@ class VoiceSessionOrchestrator:
                 elif evt.event_type == VoiceEventType.TRANSCRIPT_DELTA and evt.transcript_payload:
                     payload = evt.transcript_payload
                     role_label = "Assistant" if payload.role == "assistant" else "Customer"
+                    if payload.role in {"user", "customer"} and payload.delta.strip():
+                        if self._pending_user_turn_id is None:
+                            self._turn_counter += 1
+                            self._pending_user_turn_id = f"{self.session_id}:turn:{self._turn_counter}"
+                        turn_id = self._pending_user_turn_id
+                    else:
+                        turn_id = self._active_turn_id
+                    if payload.is_final and payload.role in {"user", "customer"}:
+                        self._active_turn_id = self._pending_user_turn_id or self._active_turn_id
+                        self._pending_user_turn_id = None
+                        requested_language = detect_explicit_language_switch(payload.delta)
+                        if requested_language and requested_language != self.language:
+                            await self.set_language(requested_language)
+                    await send_text(json.dumps({
+                                "type": "language_changed",
+                                "language": self.language,
+                                "voice_id": self.voice_id,
+                            }))
                     if payload.is_final and payload.delta.strip():
                         self.transcript_entries.append(f"[{role_label}]: {payload.delta.strip()}")
 
+                    logger.warning(
+                        f"[TranscriptDiag] ws_sent session={self.session_id} role={payload.role} "
+                        f"is_final={payload.is_final} turn_id={turn_id} chars={len(payload.delta or '')}"
+                    )
                     await send_text(
                         json.dumps({
                             "type": "transcript",
                             "role": payload.role,
                             "delta": payload.delta,
                             "is_final": payload.is_final,
+                            "turn_id": turn_id,
+                            "source": (
+                                "mock_fixture" if self.driver.provider_name == "mock"
+                                else "nova_sonic"
+                            ),
                         })
                     )
 
                 elif evt.event_type == VoiceEventType.TOOL_USE_REQUEST and evt.tool_request_payload:
                     tool_req = evt.tool_request_payload
+                    if tool_req.tool_use_id and tool_req.tool_use_id in self._processed_tool_use_ids:
+                        logger.info("Ignoring duplicate tool request event %s", tool_req.tool_use_id)
+                        continue
                     logger.info(f"Voice session {self.session_id} executing tool: {tool_req.tool_name}")
 
                     def _resolve_target_property(raw_val: Any) -> Optional[Dict[str, Any]]:
@@ -773,16 +877,56 @@ class VoiceSessionOrchestrator:
                                 tool_req.arguments["existing_requirements"] = active_req_dict
                     elif tool_req.tool_name == "search_properties":
                         active_req = self.session_state.requirements
-                        if not tool_req.arguments.get("city") and active_req.preferred_city:
+                        last_user = next(
+                            (t.lower() for t in reversed(self.transcript_entries) if t.startswith("User:") or t.startswith("Customer:")),
+                            "",
+                        )
+                        raw_city = str(tool_req.arguments.get("city") or "").strip()
+                        if raw_city.lower() in {"", "all", "any", "anywhere", "all cities", "none", "null"}:
+                            tool_req.arguments.pop("city", None)
+                        elif raw_city != (active_req.preferred_city or ""):
+                            # City changed: preserve remaining filters (BHK, budget, amenities, property_type)
+                            active_req.preferred_city = raw_city
+                        if not tool_req.arguments.get("city") and active_req.preferred_city and not tool_req.arguments.get("show_all"):
                             tool_req.arguments["city"] = active_req.preferred_city
-                        if not tool_req.arguments.get("configuration_type") and active_req.configuration_type:
+
+                        req_ptype = str(tool_req.arguments.get("property_type") or "").strip().lower()
+                        if req_ptype in {"villa", "villas"}:
+                            # Switching to villas: do not silently carry apartment-specific BHK unless explicitly stated now
+                            if not re.search(r"\b\d+\s*bhk\b", last_user):
+                                tool_req.arguments.pop("configuration_type", None)
+                            active_req.property_type = tool_req.arguments.get("property_type")
+                        elif not req_ptype and active_req.property_type:
+                            tool_req.arguments["property_type"] = active_req.property_type
+
+                        if not tool_req.arguments.get("configuration_type") and active_req.configuration_type and req_ptype not in {"villa", "villas"}:
                             tool_req.arguments["configuration_type"] = active_req.configuration_type
                         if not tool_req.arguments.get("max_budget") and active_req.budget_max:
                             tool_req.arguments["max_budget"] = float(active_req.budget_max)
                         if not tool_req.arguments.get("min_budget") and active_req.budget_min:
                             tool_req.arguments["min_budget"] = float(active_req.budget_min)
-                        if not tool_req.arguments.get("preferred_amenities") and active_req.desired_amenities:
-                            tool_req.arguments["preferred_amenities"] = active_req.desired_amenities
+                        if not tool_req.arguments.get("required_amenities") and active_req.desired_amenities:
+                            tool_req.arguments["required_amenities"] = active_req.desired_amenities
+
+                        # Track rejected / already-shown recommendations when customer asks for another or dislikes current set
+                        disliked = any(
+                            phrase in last_user
+                            for phrase in ("don't look good", "dont look good", "not good", "don't like", "dont like", "not interested", "show another", "another", "different", "more attractive", "better")
+                        )
+                        wants_more = disliked or any(phrase in last_user for phrase in ("show more", "more options", "next"))
+                        if disliked:
+                            for rec in self.session_state.recommended_properties:
+                                rpid = str(rec.get("project_id") or rec.get("Project_ID") or "").strip()
+                                if rpid and rpid not in self.session_state.rejected_property_ids:
+                                    self.session_state.rejected_property_ids.append(rpid)
+                        excluded = list(self.session_state.rejected_property_ids)
+                        if wants_more:
+                            for dpid in self.session_state.displayed_property_ids:
+                                if dpid not in excluded:
+                                    excluded.append(dpid)
+                        if excluded and not tool_req.arguments.get("show_all") and not tool_req.arguments.get("project_name"):
+                            existing_ex = list(tool_req.arguments.get("exclude_project_ids") or [])
+                            tool_req.arguments["exclude_project_ids"] = list(dict.fromkeys(existing_ex + excluded))
                     elif tool_req.tool_name == "show_property_images":
                         raw_name = tool_req.arguments.get("project_name") or tool_req.arguments.get("project_id")
                         resolved = _resolve_target_property(raw_name)
@@ -797,11 +941,41 @@ class VoiceSessionOrchestrator:
                                     "project_name": resolved.get("project_name"),
                                 })
                             )
+                        if not tool_req.arguments.get("image_filter") and self.transcript_entries:
+                            last_user = next(
+                                (t.lower() for t in reversed(self.transcript_entries) if t.startswith("User:") or t.startswith("Customer:")),
+                                "",
+                            )
+                            for kw in (
+                                "all property images", "exterior and interior", "front elevation",
+                                "swimming pool", "jogging track", "yoga studio", "children play area",
+                                "clubhouse", "cctv", "gym", "landscaped garden", "covered parking", "parking",
+                                "living room", "kitchen", "bathroom", "bedroom",
+                                "amenities", "amenity", "facilities", "interior", "interiors",
+                                "inside", "exterior", "exteriors", "outside", "apartment pictures",
+                            ):
+                                if kw in last_user:
+                                    tool_req.arguments["image_filter"] = kw
+                                    break
                     elif tool_req.tool_name in ["get_property_details", "get_property_price", "check_property_availability"]:
                         raw_uid = tool_req.arguments.get("unit_id") or tool_req.arguments.get("project_name")
                         resolved = _resolve_target_property(raw_uid)
                         if resolved:
                             tool_req.arguments["unit_id"] = resolved.get("project_id") or resolved.get("apartment_id") or resolved.get("project_name") or raw_uid
+                            self.session_state.set_selected_property(resolved)
+                            await send_text(
+                                json.dumps({
+                                    "type": "property_selected",
+                                    "project_id": resolved.get("project_id"),
+                                    "project_name": resolved.get("project_name"),
+                                })
+                            )
+                    elif tool_req.tool_name == "get_property_location":
+                        raw_loc = tool_req.arguments.get("project_id") or tool_req.arguments.get("project_name")
+                        resolved = _resolve_target_property(raw_loc)
+                        if resolved:
+                            tool_req.arguments["project_id"] = resolved.get("project_id")
+                            tool_req.arguments["project_name"] = resolved.get("project_name")
                             self.session_state.set_selected_property(resolved)
                             await send_text(
                                 json.dumps({
@@ -817,6 +991,13 @@ class VoiceSessionOrchestrator:
                             tool_req.arguments["property_name"] = resolved.get("project_name") or raw_target
                             tool_req.arguments["project_id"] = resolved.get("project_id")
                             self.session_state.set_selected_property(resolved)
+                        if self.customer_id and not tool_req.arguments.get("customer_id"):
+                            tool_req.arguments["customer_id"] = str(self.customer_id)
+                        if self.customer_name and not tool_req.arguments.get("customer_name"):
+                            tool_req.arguments["customer_name"] = self.customer_name
+                    elif tool_req.tool_name in ("reschedule_site_visit", "cancel_site_visit"):
+                        if self.customer_id and not tool_req.arguments.get("customer_id"):
+                            tool_req.arguments["customer_id"] = str(self.customer_id)
 
                     # Notify client of tool execution
                     await send_text(
@@ -841,6 +1022,28 @@ class VoiceSessionOrchestrator:
                         raw_arguments=call_args,
                     )
 
+                    if tool_req.tool_name == "search_properties" and tool_resp.success:
+                        raw_recommendations = (
+                            tool_resp.data.get("properties")
+                            or tool_resp.data.get("exact_matches")
+                            or tool_resp.data.get("records")
+                            or []
+                        )
+                        recommendation_records = (
+                            raw_recommendations if call_args.get("show_all") else raw_recommendations[:3]
+                        )
+                        tool_resp.data["voice_summary"] = self._recommendation_summary(
+                            recommendation_records,
+                            call_args,
+                            self.language,
+                            total_matches=tool_resp.data.get("total_matches"),
+                        )
+                        tool_resp.data["recommendation_project_ids"] = [
+                            str(p.get("project_id") or p.get("Project_ID") or (p.get("raw_attributes") or {}).get("Project_ID"))
+                            for p in recommendation_records
+                            if p.get("project_id") or p.get("Project_ID") or (p.get("raw_attributes") or {}).get("Project_ID")
+                        ]
+
                     # Multi-turn state tracking upon successful tool execution
                     if tool_resp.success and tool_resp.data:
                         if tool_req.tool_name == "extract_requirements":
@@ -856,24 +1059,10 @@ class VoiceSessionOrchestrator:
                             if props:
                                 top_3 = props[:3]
                                 self.session_state.set_recommended_properties(top_3)
-                                rec_list = []
-                                for idx, p in enumerate(top_3):
-                                    rec_list.append({
-                                        "index": idx + 1,
-                                        "project_id": p.get("project_id") or p.get("unit_id") or f"PRJ_{idx+1}",
-                                        "project_name": p.get("project_name") or p.get("property_name"),
-                                        "city": p.get("city"),
-                                        "locality": p.get("locality") or p.get("address"),
-                                        "bhk": p.get("configuration_type") or (p.get("sample_apartment", {}).get("bhk") if isinstance(p.get("sample_apartment"), dict) else None),
-                                        "price_range": p.get("price_range") or p.get("spoken_price_script"),
-                                        "amenities": p.get("amenities"),
-                                    })
-                                await send_text(
-                                    json.dumps({
-                                        "type": "property_recommendations",
-                                        "properties": rec_list,
-                                    }, default=str)
-                                )
+                                for p in top_3:
+                                    dpid = str(p.get("project_id") or p.get("Project_ID") or "").strip()
+                                    if dpid and dpid not in self.session_state.displayed_property_ids:
+                                        self.session_state.displayed_property_ids.append(dpid)
                             for p in props:
                                 uid_str = p.get("unit_id") or p.get("project_id")
                                 if uid_str:
@@ -900,13 +1089,20 @@ class VoiceSessionOrchestrator:
                                     except Exception:
                                         pass
 
-                        elif tool_req.tool_name == "book_site_visit":
+                        elif tool_req.tool_name == "book_site_visit" and tool_resp.data.get("saved") is True:
                             visit_id_str = tool_resp.data.get("visit_id")
                             if visit_id_str:
                                 try:
                                     self.session_state.booked_visit_id = uuid.UUID(visit_id_str)
                                 except Exception:
                                     pass
+                        elif tool_req.tool_name == "get_property_location" and tool_resp.data.get("success") is True:
+                            await send_text(
+                                json.dumps({
+                                    "type": "property_location",
+                                    **tool_resp.data,
+                                }, default=str)
+                            )
 
                     # Record audit event for tool execution
                     self._record_audit_log(
@@ -939,38 +1135,14 @@ class VoiceSessionOrchestrator:
                         }, default=str)
                     )
 
-                    # Emit dedicated client events for Gallery and Booking
-                    if tool_resp.success and isinstance(tool_resp.data, dict):
-                        if tool_req.tool_name == "show_property_images" or (
-                            tool_req.tool_name == "get_property_details" and tool_resp.data.get("gallery", {}).get("has_images")
-                        ):
-                            gdata = tool_resp.data if tool_req.tool_name == "show_property_images" else tool_resp.data.get("gallery")
-                            await send_text(
-                                json.dumps({
-                                    "type": "show_property_gallery",
-                                    "project_id": gdata.get("project_id"),
-                                    "project_name": gdata.get("project_name"),
-                                    "city": gdata.get("city"),
-                                    "developer_name": gdata.get("developer_name"),
-                                    "images": gdata.get("images", []),
-                                    "image_urls": gdata.get("image_urls", []),
-                                    "disclaimer": gdata.get("disclaimer", "Representative demo images, not official developer photographs"),
-                                    "official_url": gdata.get("official_url"),
-                                }, default=str)
-                            )
-                        elif tool_req.tool_name == "book_site_visit":
-                            await send_text(
-                                json.dumps({
-                                    "type": "site_visit_booked",
-                                    "booking_data": tool_resp.data,
-                                }, default=str)
-                            )
-
                     # Stream tool result back to driver
+                    safe_result = self._customer_safe_tool_result(tool_resp.model_dump(mode="json"))
+                    if tool_req.tool_use_id:
+                        self._processed_tool_use_ids.add(tool_req.tool_use_id)
                     await self.driver.send_tool_result(
                         session_id=self.session_id,
                         tool_use_id=tool_req.tool_use_id,
-                        result=tool_resp.model_dump(mode="json"),
+                        result=safe_result,
                         is_error=not tool_resp.success,
                     )
 
@@ -1006,7 +1178,9 @@ class VoiceSessionOrchestrator:
                     raw_msg = err_data.get("message", "An error occurred during the voice session.")
                     logger.error(f"[Orchestrator] Session {self.session_id} received ERROR event: {err_type} - {raw_msg}")
                     # Task 3: Sanitize raw AWS internal errors before transmitting to client
-                    if "unexpected error during processing" in raw_msg.lower() or err_type == "internalServerException":
+                    if "timed out waiting for audio" in raw_msg.lower() or "timeout" in err_type.lower():
+                        client_msg = "The voice connection timed out due to an upstream pause. Your conversation history is preserved—tap Retry Connection to continue."
+                    elif "unexpected error during processing" in raw_msg.lower() or err_type == "internalServerException":
                         client_msg = "Voice connection encountered a temporary issue. Please tap Start Conversation to reconnect."
                     else:
                         client_msg = raw_msg

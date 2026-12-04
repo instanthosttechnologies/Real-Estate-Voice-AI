@@ -1,0 +1,121 @@
+import argparse
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+BACKEND_ROOT = PROJECT_ROOT / "backend"
+sys.path.insert(0, str(BACKEND_ROOT))
+
+
+def validate_database(database_path: Path) -> None:
+    database_path = database_path.resolve()
+    if not database_path.is_file() or database_path.stat().st_size == 0:
+        raise RuntimeError("The persistent Development SQLite database is missing or empty.")
+
+    connection = sqlite3.connect(
+        "file:" + database_path.as_posix() + "?mode=ro",
+        uri=True,
+    )
+    try:
+        integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+    finally:
+        connection.close()
+
+    if integrity != "ok":
+        raise RuntimeError("The persistent Development SQLite integrity check failed.")
+    if not {"customers", "audit_logs"}.issubset(tables):
+        raise RuntimeError(
+            "Expected Development database tables are missing; no migrations were run."
+        )
+
+
+def validate_runtime(database_path: Path) -> None:
+    from app.core.config import settings
+    from app.db.session import sync_engine
+    import fastapi  # noqa: F401
+    import sqlalchemy  # noqa: F401
+    import uvicorn  # noqa: F401
+
+    expected_path = database_path.resolve()
+    actual_path = (
+        Path(sync_engine.url.database).resolve()
+        if sync_engine.url.database
+        else None
+    )
+    if not sync_engine.url.drivername.startswith("sqlite"):
+        raise RuntimeError("The Development backend is not configured for SQLite.")
+    if actual_path != expected_path:
+        raise RuntimeError(
+            "The backend SQLAlchemy engine does not target the persistent Development database."
+        )
+
+    required_settings = {
+        "environment": settings.ENVIRONMENT == "development",
+        "auto_login_disabled": settings.DEVELOPMENT_ONLY_AUTO_LOGIN is False,
+        "live_voice_enabled": settings.USE_MOCK_VOICE is False and settings.LIVE_TEST_APPROVED is True,
+        "real_otp_email_enabled": settings.OTP_REAL_EMAIL_ENABLED is True and os.getenv("MOCK_OTP_DELIVERY", "").lower() in ("false", "0", "no", ""),
+        "demo_dataset_enabled": settings.DEMO_DATASET_MODE is True,
+        "unverified_preview_disabled": (
+            settings.DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW is False
+        ),
+        "aws_metadata_disabled": (
+            os.getenv("AWS_EC2_METADATA_DISABLED", "").lower() == "true"
+        ),
+        "aws_profile_configured": bool(settings.AWS_PROFILE) and bool(settings.AWS_REGION),
+    }
+    if not all(required_settings.values()):
+        failed = ", ".join(name for name, valid in required_settings.items() if not valid)
+        raise RuntimeError("Unsafe or incomplete Development settings: " + failed)
+
+    forbidden_raw_aws_keys = (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+    )
+    if any(os.getenv(name) for name in forbidden_raw_aws_keys):
+        raise RuntimeError("Hardcoded AWS access keys must not be set in environment.")
+
+    try:
+        import boto3
+        aws_sess = boto3.Session(profile_name=settings.AWS_PROFILE, region_name=settings.AWS_REGION)
+        if settings.AWS_PROFILE not in aws_sess.available_profiles:
+            raise RuntimeError(f"AWS profile '{settings.AWS_PROFILE}' not found in AWS config.")
+    except Exception as exc:
+        raise RuntimeError(f"AWS profile preflight failed for '{settings.AWS_PROFILE}': {exc}") from exc
+
+    if not os.getenv("BRAINMAGIC_EXPECTED_DATABASE_PATH"):
+        raise RuntimeError("Expected SQLite path verification is not configured.")
+    if Path(os.getenv("BRAINMAGIC_EXPECTED_DATABASE_PATH", "")).resolve() != expected_path:
+        raise RuntimeError("Expected SQLite path does not match the backend engine path.")
+    expected_project = Path(
+        os.getenv("BRAINMAGIC_EXPECTED_PROJECT_ROOT", "")
+    ).resolve()
+    if expected_project != PROJECT_ROOT.resolve():
+        raise RuntimeError("Expected Development project root is not configured correctly.")
+
+    import app.main  # noqa: F401
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--database", required=True, type=Path)
+    parser.add_argument("--database-only", action="store_true")
+    args = parser.parse_args()
+
+    validate_database(args.database)
+    if not args.database_only:
+        validate_runtime(args.database)
+    print("Development SQLite and startup configuration verified.")
+
+
+if __name__ == "__main__":
+    main()

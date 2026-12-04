@@ -1,4 +1,5 @@
 import pytest
+from datetime import UTC, datetime, timedelta
 from app.api.v1 import auth
 from app.db.base import Base
 from app.models import Customer
@@ -9,6 +10,7 @@ from app.schemas.auth import (
 )
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
+from starlette.responses import Response
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -81,6 +83,7 @@ def test_secure_otp_success(
 
     def fake_send_otp(selected_channel, destination, code):
         sent_messages.append((selected_channel, destination, code))
+        return selected_channel
 
     monkeypatch.setattr(auth, "send_otp", fake_send_otp)
 
@@ -159,7 +162,10 @@ def test_wrong_otp_lock(
     monkeypatch.setattr(
         auth,
         "send_otp",
-        lambda channel, destination, code: sent_messages.append(code),
+        lambda channel, destination, code: (
+            sent_messages.append(code),
+            channel,
+        )[1],
     )
 
     session, credentials = create_customer_session(db_session)
@@ -414,4 +420,290 @@ def test_mock_otp_delivery_blocked_in_production(monkeypatch):
         send_otp("email", "test@example.com", "123456")
 
     assert "strictly prohibited in production" in str(exc_info.value)
+
+
+def test_mock_delivery_uses_labeled_inbox_and_expires(monkeypatch, tmp_path):
+    from app.services import otp_delivery
+
+    inbox_file = tmp_path / "development-otp-inbox.json"
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(inbox_file))
+
+    delivery_mode = otp_delivery.send_otp("email", "demo@example.com", "123456")
+
+    assert delivery_mode == "development_test_inbox"
+    assert otp_delivery.read_development_otp("demo@example.com") == "123456"
+    with pytest.raises(otp_delivery.OTPDeliveryError):
+        otp_delivery.read_development_otp("other@example.com")
+
+    import json
+
+    contents = json.loads(inbox_file.read_text(encoding="utf-8"))
+    key = otp_delivery._mock_otp_destination_key("demo@example.com")
+    contents["entries"][key]["created_at"] = (
+        datetime.now(UTC) - timedelta(minutes=11)
+    ).isoformat()
+    inbox_file.write_text(json.dumps(contents), encoding="utf-8")
+    with pytest.raises(otp_delivery.OTPDeliveryError):
+        otp_delivery.read_development_otp("demo@example.com")
+
+
+def test_development_real_email_requires_explicit_opt_in(monkeypatch):
+    from app.services import otp_delivery
+
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "false")
+    monkeypatch.setattr(otp_delivery.settings, "OTP_REAL_EMAIL_ENABLED", False)
+
+    with pytest.raises(otp_delivery.OTPDeliveryError, match="disabled in Development"):
+        otp_delivery.send_otp("email", "demo@example.com", "123456")
+
+    delivered = []
+    monkeypatch.setattr(otp_delivery.settings, "OTP_REAL_EMAIL_ENABLED", True)
+    monkeypatch.setattr(
+        otp_delivery,
+        "send_email_otp",
+        lambda email, otp: delivered.append((email, otp)),
+    )
+    assert otp_delivery.send_otp("email", "demo@example.com", "123456") == "email"
+    assert delivered == [("demo@example.com", "123456")]
+
+
+def test_smtp_provider_failure_is_reported_without_network_access(monkeypatch):
+    import smtplib
+    from app.services import otp_delivery
+
+    class RejectingSMTP:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def ehlo(self):
+            return None
+
+        def starttls(self, context):
+            return None
+
+        def login(self, username, password):
+            raise smtplib.SMTPAuthenticationError(535, b"credentials rejected")
+
+    monkeypatch.setattr(otp_delivery.settings, "OTP_REAL_EMAIL_ENABLED", True)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "false")
+    monkeypatch.setenv("OTP_SMTP_HOST", "smtp.test.invalid")
+    monkeypatch.setenv("OTP_SMTP_PORT", "587")
+    monkeypatch.setenv("OTP_SMTP_USER", "test-user")
+    monkeypatch.setenv("OTP_SMTP_PASSWORD", "test-password")
+    monkeypatch.setenv("OTP_SMTP_FROM_EMAIL", "no-reply@example.test")
+    monkeypatch.setattr(
+        otp_delivery.smtplib,
+        "SMTP",
+        lambda host, port, timeout: RejectingSMTP(),
+    )
+
+    with pytest.raises(otp_delivery.OTPDeliveryError, match="Email OTP delivery failed"):
+        otp_delivery.send_otp("email", "customer@example.test", "123456")
+
+
+def test_otp_dotenv_loading_does_not_import_aws_profile(monkeypatch, tmp_path):
+    from app.services import otp_delivery
+
+    (tmp_path / ".env").write_text(
+        "OTP_HMAC_SECRET=test-only-secret\nAWS_PROFILE=must-not-load\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(otp_delivery, "BACKEND_DIR", tmp_path)
+    monkeypatch.delenv("OTP_HMAC_SECRET", raising=False)
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+
+    otp_delivery.load_otp_environment()
+
+    assert __import__("os").environ["OTP_HMAC_SECRET"] == "test-only-secret"
+    assert "AWS_PROFILE" not in __import__("os").environ
+
+
+def test_mock_inbox_endpoint_requires_matching_active_customer(
+    db_session,
+    monkeypatch,
+    tmp_path,
+):
+    from app.services import otp_delivery
+
+    monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
+    session, credentials = create_customer_session(db_session)
+
+    result = auth.request_customer_otp(
+        CustomerOTPRequest(phone="+919876543210", channel="email"),
+        db=db_session,
+        credentials=credentials,
+    )
+    assert result["delivery_mode"] == "development_test_inbox"
+    assert "no email or SMS was sent" in result["message"]
+
+    inbox_response = Response()
+    inbox = auth.read_customer_development_otp(
+        response=inbox_response,
+        db=db_session,
+        credentials=credentials,
+    )
+    assert len(inbox["otp_code"]) == 6
+    assert inbox_response.headers["Cache-Control"] == "no-store"
+    assert otp_delivery.read_development_otp("demo@example.com") == inbox["otp_code"]
+
+    with pytest.raises(HTTPException) as error:
+        auth.read_customer_development_otp(
+            response=Response(),
+            db=db_session,
+            credentials=None,
+        )
+    assert error.value.status_code == 401
+
+
+def test_mocked_otp_http_journey_completes_without_email(
+    db_session,
+    monkeypatch,
+    tmp_path,
+):
+    from app.db.session import get_db
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
+    monkeypatch.setattr(auth.settings, "OTP_REAL_EMAIL_ENABLED", False)
+
+    def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            onboarding = client.post(
+                "/api/v1/auth/customer-session",
+                json={
+                    "full_name": "Mocked OTP Customer",
+                    "phone": "+919876543210",
+                    "email": "demo@example.com",
+                },
+            )
+            assert onboarding.status_code == 200
+            headers = {
+                "Authorization": f"Bearer {onboarding.json()['access_token']}"
+            }
+
+            requested = client.post(
+                "/api/v1/auth/customer-otp-request",
+                json={"phone": "+919876543210", "channel": "email"},
+                headers=headers,
+            )
+            assert requested.status_code == 200
+            assert requested.json()["delivery_mode"] == "development_test_inbox"
+            assert "no email" in requested.json()["message"]
+            assert "otp_code" not in requested.json()
+
+            inbox = client.post(
+                "/api/v1/auth/customer-otp-development-inbox",
+                headers=headers,
+            )
+            assert inbox.status_code == 200
+            assert inbox.headers["cache-control"] == "no-store"
+            code = inbox.json()["otp_code"]
+
+            verified = client.post(
+                "/api/v1/auth/customer-otp-verify",
+                json={
+                    "phone": "+919876543210",
+                    "otp_code": code,
+                    "channel": "email",
+                },
+                headers=headers,
+            )
+            assert verified.status_code == 200
+            assert verified.json()["is_verified"] is True
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_provider_failure_does_not_report_success_or_persist_otp(
+    db_session,
+    monkeypatch,
+):
+    session, credentials = create_customer_session(db_session)
+
+    def fail_delivery(channel, destination, code):
+        raise auth.OTPDeliveryError("provider unavailable")
+
+    monkeypatch.setattr(auth, "send_otp", fail_delivery)
+
+    with pytest.raises(HTTPException) as error:
+        auth.request_customer_otp(
+            CustomerOTPRequest(phone="+919876543210", channel="email"),
+            db=db_session,
+            credentials=credentials,
+        )
+
+    assert error.value.status_code == 502
+    customer = db_session.get(Customer, session.customer_id)
+    assert customer.otp_hash is None
+    assert customer.otp_last_requested_at is None
+
+
+def test_otp_expiry_and_resend_cooldown_remain_enforced(db_session, monkeypatch):
+    sent_codes = []
+    codes = iter([123456, 654321])
+    monkeypatch.setattr(auth.secrets, "randbelow", lambda upper: next(codes))
+
+    def fake_send_otp(channel, destination, code):
+        sent_codes.append(code)
+        return channel
+
+    monkeypatch.setattr(auth, "send_otp", fake_send_otp)
+    session, credentials = create_customer_session(db_session)
+    request = CustomerOTPRequest(phone="+919876543210", channel="email")
+
+    auth.request_customer_otp(request, db=db_session, credentials=credentials)
+    first_code = sent_codes[-1]
+
+    with pytest.raises(HTTPException) as error:
+        auth.request_customer_otp(request, db=db_session, credentials=credentials)
+    assert error.value.status_code == 429
+
+    customer = db_session.get(Customer, session.customer_id)
+    customer.otp_last_requested_at = datetime.now(UTC) - timedelta(seconds=61)
+    db_session.commit()
+    auth.request_customer_otp(request, db=db_session, credentials=credentials)
+    second_code = sent_codes[-1]
+    assert second_code != first_code
+
+    with pytest.raises(HTTPException) as error:
+        auth.verify_customer_otp(
+            CustomerOTPVerifyRequest(
+                phone="+919876543210",
+                otp_code=first_code,
+                channel="email",
+            ),
+            db=db_session,
+            credentials=credentials,
+        )
+    assert error.value.status_code == 400
+
+    customer.otp_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db_session.commit()
+    with pytest.raises(HTTPException) as error:
+        auth.verify_customer_otp(
+            CustomerOTPVerifyRequest(
+                phone="+919876543210",
+                otp_code=second_code,
+                channel="email",
+            ),
+            db=db_session,
+            credentials=credentials,
+        )
+    assert error.value.status_code == 400
 

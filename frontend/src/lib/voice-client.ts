@@ -9,7 +9,7 @@
 
 import { AudioLipSyncEngine, LipSyncFrame } from "./audio-lip-sync";
 
-export type VoiceState = "idle" | "connecting" | "listening" | "thinking" | "speaking" | "interrupted" | "completed" | "error";
+export type VoiceState = "idle" | "connecting" | "offline_preview" | "listening" | "thinking" | "speaking" | "interrupted" | "completed" | "error";
 
 export interface VoiceClientOptions {
   sessionId: string;
@@ -18,15 +18,16 @@ export interface VoiceClientOptions {
   onStateChange?: (state: VoiceState) => void;
   onError?: (error: string) => void;
   onSiteVisitBooked?: (bookingData: any) => void;
-  onPropertyGallery?: (galleryData: any) => void;
-  onPropertyRecommendations?: (properties: any[]) => void;
+  onLanguageChange?: (language: string, voiceId?: string) => void;
   onPropertySelected?: (projectId: string, projectName?: string) => void;
+  onPropertyLocation?: (locationData: any) => void;
   onToolStart?: (toolName: string) => void;
   onToolComplete?: (toolName: string, success: boolean, data: any) => void;
   onSessionWarning?: (message: string, remainingSeconds: number) => void;
   onSessionCompleted?: (message: string) => void;
-  onTranscript?: (role: "user" | "assistant", delta: string, isFinal: boolean) => void;
+  onTranscript?: (role: "user" | "assistant", delta: string, isFinal: boolean, turnId?: string) => void;
   onSessionStarted?: (customerName?: string, sessionId?: string) => void;
+  onDriverModeChange?: (mode: "mock" | "nova_sonic") => void;
   language?: string;
   voiceId?: string;
 }
@@ -53,6 +54,20 @@ export class VoiceClient {
   private isPlaying = false;
   private vocalBargeInFrames = 0;
   private playbackStartTime = 0;
+  private responseAudioTimer: ReturnType<typeof setTimeout> | null = null;
+  private assistantAudioSeen = false;
+  private spokenMockTurns = new Set<string>();
+  private conversationStartPerf = 0;
+  private firstMicPerf = 0;
+  private firstAudioPerf = 0;
+  private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  private lastAudioCaptureAt: number | null = null;
+  private lastAudioFrameSentAt: number | null = null;
+  private lastInteractiveEventAt: number | null = null;
+  private audioFramesSentCount = 0;
+  private silenceFramesSentCount = 0;
+  private lastErrorCode: string | null = null;
+  private lifecyclePhase: "idle" | "connecting" | "streaming" | "completed" | "error" = "idle";
 
   private sessionId: string;
   private accessToken: string;
@@ -60,15 +75,19 @@ export class VoiceClient {
   private onStateChange?: (state: VoiceState) => void;
   private onError?: (error: string) => void;
   private onSiteVisitBooked?: (bookingData: any) => void;
-  private onPropertyGallery?: (galleryData: any) => void;
-  private onPropertyRecommendations?: (properties: any[]) => void;
+  private onLanguageChange?: (language: string, voiceId?: string) => void;
   private onPropertySelected?: (projectId: string, projectName?: string) => void;
+  private onPropertyLocation?: (locationData: any) => void;
   private onToolStart?: (toolName: string) => void;
   private onToolComplete?: (toolName: string, success: boolean, data: any) => void;
   private onSessionWarning?: (message: string, remainingSeconds: number) => void;
   private onSessionCompleted?: (message: string) => void;
-  private onTranscript?: (role: "user" | "assistant", delta: string, isFinal: boolean) => void;
+  private onTranscript?: (role: "user" | "assistant", delta: string, isFinal: boolean, turnId?: string) => void;
   private onSessionStarted?: (customerName?: string, sessionId?: string) => void;
+  private onDriverModeChange?: (mode: "mock" | "nova_sonic") => void;
+  private driverMode: "mock" | "nova_sonic" = "nova_sonic";
+  private previewUtterance: SpeechSynthesisUtterance | null = null;
+  private assistantTextSeenInTurn: boolean = false;
 
   constructor(options: VoiceClientOptions) {
     this.sessionId = options.sessionId;
@@ -77,15 +96,16 @@ export class VoiceClient {
     this.onStateChange = options.onStateChange;
     this.onError = options.onError;
     this.onSiteVisitBooked = options.onSiteVisitBooked;
-    this.onPropertyGallery = options.onPropertyGallery;
-    this.onPropertyRecommendations = options.onPropertyRecommendations;
+    this.onLanguageChange = options.onLanguageChange;
     this.onPropertySelected = options.onPropertySelected;
+    this.onPropertyLocation = options.onPropertyLocation;
     this.onToolStart = options.onToolStart;
     this.onToolComplete = options.onToolComplete;
     this.onSessionWarning = options.onSessionWarning;
     this.onSessionCompleted = options.onSessionCompleted;
     this.onTranscript = options.onTranscript;
     this.onSessionStarted = options.onSessionStarted;
+    this.onDriverModeChange = options.onDriverModeChange;
     if (options.language) this.language = options.language;
     if (options.voiceId) this.voiceId = options.voiceId;
   }
@@ -95,12 +115,42 @@ export class VoiceClient {
     this.onStateChange?.(state);
   }
 
+  private setReadyState(): void {
+    if (!this.isConnected) return;
+    this.setState(this.driverMode === "mock" ? "offline_preview" : this.mediaStream ? "listening" : "connecting");
+  }
+
   public getState(): VoiceState {
     return this.state;
   }
 
   public getIsMuted(): boolean {
     return this.isMuted;
+  }
+
+  public getDiagnostics() {
+    return {
+      lastAudioCaptureAt: this.lastAudioCaptureAt,
+      lastAudioFrameSentAt: this.lastAudioFrameSentAt,
+      lastInteractiveEventAt: this.lastInteractiveEventAt,
+      isMuted: this.isMuted,
+      wsState: this.ws ? this.ws.readyState : null,
+      audioFramesSentCount: this.audioFramesSentCount,
+      silenceFramesSentCount: this.silenceFramesSentCount,
+      lastErrorCode: this.lastErrorCode,
+      lifecyclePhase: this.lifecyclePhase,
+    };
+  }
+
+  private sendKeepaliveSilenceFrame(): void {
+    if (!this.isConnected || this.driverMode !== "nova_sonic") return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    if (this.lastAudioFrameSentAt !== null && now - this.lastAudioFrameSentAt < 10000) return;
+    const zeroPcm = new Int16Array(3840); // 160ms of 24kHz PCM silence
+    this.ws.send(zeroPcm.buffer);
+    this.lastAudioFrameSentAt = now;
+    this.silenceFramesSentCount++;
   }
 
   public mute(): void {
@@ -171,162 +221,133 @@ export class VoiceClient {
   }
 
   public async start(): Promise<void> {
-    if (this.isConnected) return;
+    if (this.isConnected || this.state === "connecting") return;
+    this.conversationStartPerf = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.setState("connecting");
 
     try {
-      // 1. Request microphone permission early with flexible constraints
-      if (typeof navigator !== "undefined" && navigator.mediaDevices) {
-        let stream: MediaStream | null = null;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              channelCount: 1,
-              sampleRate: { ideal: 24000 },
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          });
-        } catch (initialErr: any) {
-          // If browser driver rejects strict sample rate constraints, retry with standard audio
-          if (initialErr?.name === "OverconstrainedError" || initialErr?.name === "TypeError") {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          } else {
-            throw initialErr;
-          }
-        }
-
-        this.mediaStream = stream;
-
-        if (this.isMuted) {
-          this.mediaStream.getAudioTracks().forEach((t) => {
-            t.enabled = false;
-          });
-        }
-      }
-
-      // Initialize and unlock Web Audio context directly within user click handler
+      // Unlock playback during the deliberate Start click. Offline preview does not
+      // request microphone permission; Nova sessions request it after driver detection.
       if (typeof window !== "undefined") {
         const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-        if (AudioCtx && !this.audioContext) {
-          this.audioContext = new AudioCtx({ sampleRate: 24000 });
-        }
-        if (this.audioContext && this.audioContext.state === "suspended") {
-          await this.audioContext.resume();
+        if (AudioCtx && !this.audioContext) this.audioContext = new AudioCtx({ sampleRate: 24000 });
+        if (this.audioContext?.state === "suspended") await this.audioContext.resume();
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.cancel();
+          const unlockSpeech = new SpeechSynthesisUtterance(" ");
+          unlockSpeech.volume = 0;
+          window.speechSynthesis.speak(unlockSpeech);
         }
       }
     } catch (err: any) {
       this.teardownAudio();
       this.setState("error");
-
-      const errName = err?.name || "";
-      let detailedMsg = "Microphone unavailable. Please verify your audio input settings and retry.";
-
-      if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
-        detailedMsg =
-          "Microphone permission blocked. In Brave / Chrome, click the site settings / lock icon (🔒) on the left of your address bar, toggle Microphone to 'Allow', and click 'Retry Connection'.";
-      } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
-        detailedMsg =
-          "No microphone found. Please connect or enable an audio input device (headset or microphone) and click 'Retry Connection'.";
-      } else if (errName === "NotReadableError" || errName === "TrackStartError") {
-        detailedMsg =
-          "Microphone is busy or inaccessible. Please close other applications that may be using your audio device (e.g. Teams, Zoom, Discord) and click 'Retry Connection'.";
-      } else if (errName === "OverconstrainedError") {
-        detailedMsg =
-          "Microphone hardware constraints could not be satisfied. Please check your default recording device settings.";
-      } else if (errName === "SecurityError") {
-        detailedMsg =
-          "Microphone access requires a secure HTTPS context or localhost.";
-      } else if (err?.message) {
-        detailedMsg = `Microphone error (${errName || "Unknown"}): ${err.message}`;
-      }
-
-      this.onError?.(detailedMsg);
+      this.onError?.(`Audio output could not be initialized: ${err?.message || "browser audio is unavailable"}`);
       return;
     }
 
-    // 2. Start bounded session initialization timeout watchdog (10.0s)
-    if (this.initTimeoutTimer) {
-      clearTimeout(this.initTimeoutTimer);
-    }
+    if (this.initTimeoutTimer) clearTimeout(this.initTimeoutTimer);
     this.initTimeoutTimer = setTimeout(() => {
       if (!this.isConnected) {
         this.setState("error");
         this.teardownAudio();
         if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
-          try {
-            this.ws.close(1000, "Initialization timed out");
-          } catch (e) {
-            // ignore
-          }
+          try { this.ws.close(1000, "Initialization timed out"); } catch { /* ignore */ }
         }
-        this.onError?.("Voice session initialization timed out. Could not establish real-time voice channel within 10 seconds.");
+        this.onError?.("Voice session initialization timed out. The voice service did not respond.");
       }
     }, 10000);
 
-    // 3. Open WebSocket connection (strictly without query-string tokens)
     const targetUrl = `${this.wsUrl}/${this.sessionId}`;
+    console.info(`[VoiceStartDiag] voice_client_start_called websocket_open_attempted url=${targetUrl}`);
     this.ws = new WebSocket(targetUrl);
     this.ws.binaryType = "arraybuffer";
-
     this.ws.onopen = () => {
-      // MANDATORY: Send initial JSON authentication handshake
-      this.ws?.send(
-        JSON.stringify({
-          type: "auth",
-          token: this.accessToken,
-          language: this.language,
-          voice_id: this.voiceId,
-        })
-      );
+      console.info(`[VoiceStartDiag] websocket_connected url=${targetUrl}`);
+      this.ws?.send(JSON.stringify({
+        type: "auth", token: this.accessToken, language: this.language, voice_id: this.voiceId,
+      }));
     };
-
     this.ws.onmessage = async (event) => {
-      // Binary PCM audio frame from backend
       if (event.data instanceof ArrayBuffer) {
         this.playAudioChunk(event.data);
         return;
       }
-
-      // JSON Control frames
-      try {
-        const msg = JSON.parse(event.data);
-        this.handleControlMessage(msg);
-      } catch (err) {
-        // Plain text or unparseable frame
-      }
+      try { this.handleControlMessage(JSON.parse(event.data)); } catch { /* ignore malformed frames */ }
     };
-
-    this.ws.onerror = (err) => {
-      if (this.initTimeoutTimer) {
-        clearTimeout(this.initTimeoutTimer);
-        this.initTimeoutTimer = null;
-      }
+    this.ws.onerror = () => {
+      console.error(`[VoiceStartDiag] websocket_error url=${targetUrl}`);
+      if (this.initTimeoutTimer) clearTimeout(this.initTimeoutTimer);
+      this.initTimeoutTimer = null;
       this.teardownAudio();
       this.setState("error");
-      this.onError?.(`Voice server unreachable: Could not connect to WebSocket at ${targetUrl}. Please ensure the backend server is running.`);
+      this.onError?.(`Voice server unreachable: Could not connect to WebSocket at ${targetUrl}.`);
     };
-
     this.ws.onclose = (event) => {
-      if (this.initTimeoutTimer) {
-        clearTimeout(this.initTimeoutTimer);
-        this.initTimeoutTimer = null;
-      }
+      console.warn(`[VoiceStartDiag] websocket_closed code=${event.code} clean=${event.wasClean}`);
+      if (this.initTimeoutTimer) clearTimeout(this.initTimeoutTimer);
+      this.initTimeoutTimer = null;
       this.isConnected = false;
       this.teardownAudio();
       if (event.code === 1008) {
         this.setState("error");
         this.onError?.(`Session rejected: ${event.reason || "Authentication token invalid or expired"}`);
-      } else if (this.state === "error" || this.state === "completed") {
-        // Retain existing terminal error/completed state
-      } else if (event.code !== 1000) {
-        this.setState("error");
-        this.onError?.(`Voice connection closed unexpectedly (code: ${event.code}). Please click Retry Connection.`);
-      } else {
-        this.setState("idle");
+      } else if (this.state !== "error" && this.state !== "completed") {
+        if (event.code !== 1000) {
+          this.setState("error");
+          this.onError?.(`Voice connection closed unexpectedly (code: ${event.code}).`);
+        } else {
+          this.setState("completed");
+        }
       }
     };
+  }
+
+  private async initializeMicrophone(): Promise<void> {
+    if (this.driverMode !== "nova_sonic" || typeof navigator === "undefined" || !navigator.mediaDevices || this.mediaStream) return;
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, sampleRate: { ideal: 24000 }, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
+      } catch (initialErr: any) {
+        if (initialErr?.name === "OverconstrainedError" || initialErr?.name === "TypeError") {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } else {
+          throw initialErr;
+        }
+      }
+      this.mediaStream = stream;
+      console.info("[VoiceStartDiag] microphone_permission_granted");
+      if (this.isMuted) stream.getAudioTracks().forEach((track) => { track.enabled = false; });
+      if (!this.isConnected) {
+        stream.getTracks().forEach((track) => track.stop());
+        this.mediaStream = null;
+        return;
+      }
+      this.setupAudioRecording();
+      if (this.firstMicPerf === 0 && typeof performance !== "undefined") {
+        this.firstMicPerf = performance.now();
+        console.info(`[VoiceTiming] microphone_ready_ms=${Math.round(this.firstMicPerf - this.conversationStartPerf)}`);
+      }
+      if (this.state !== "speaking" && this.state !== "thinking") this.setState("listening");
+    } catch (err: any) {
+      if (!this.isConnected) return;
+      const name = err?.name || "UnknownError";
+      const messages: Record<string, string> = {
+        NotAllowedError: "Microphone permission was denied. Allow microphone access and retry.",
+        PermissionDeniedError: "Microphone permission was denied. Allow microphone access and retry.",
+        NotFoundError: "No microphone was found. Connect or enable an audio input device and retry.",
+        DevicesNotFoundError: "No microphone was found. Connect or enable an audio input device and retry.",
+        NotReadableError: "The microphone is busy or inaccessible. Close other apps using it and retry.",
+        SecurityError: "Microphone access requires a secure HTTPS context or localhost.",
+      };
+      this.setState("error");
+      this.onError?.(messages[name] || `Microphone error (${name}): ${err?.message || "unknown error"}`);
+      if (this.ws?.readyState === WebSocket.OPEN) this.ws.close(1011, "Microphone unavailable");
+      this.teardownAudio();
+    }
   }
 
   private handleControlMessage(msg: any) {
@@ -337,30 +358,40 @@ export class VoiceClient {
           this.initTimeoutTimer = null;
         }
         this.isConnected = true;
-        this.setupAudioRecording();
-        // Await incoming assistant greeting audio; fallback to listening if no audio within 3.5s
+        this.lifecyclePhase = "streaming";
+        this.lastInteractiveEventAt = Date.now();
+        this.lastAudioFrameSentAt = Date.now();
+        this.driverMode = String(msg.driver_mode || msg.provider || "").toUpperCase() === "MOCK" || msg.provider === "mock" ? "mock" : "nova_sonic";
+        this.onDriverModeChange?.(this.driverMode);
+        if (this.driverMode === "nova_sonic") {
+          void this.initializeMicrophone();
+          if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
+          this.keepaliveTimer = setInterval(() => this.sendKeepaliveSilenceFrame(), 10000);
+        }
+        if (typeof performance !== "undefined") {
+          console.info(`[VoiceTiming] session_started_ms=${Math.round(performance.now() - this.conversationStartPerf)}`);
+        }
+        // Await assistant greeting audio; offline preview does not activate the microphone.
         this.onSessionStarted?.(msg.customer_name, msg.session_id);
         setTimeout(() => {
           if (this.isConnected && !this.isPlaying && this.state !== "speaking" && this.state !== "thinking") {
-            this.setState("listening");
+            this.setReadyState();
           }
         }, 3500);
-        break;
-
-      case "show_property_gallery":
-        this.onPropertyGallery?.(msg);
-        break;
-
-      case "property_recommendations":
-        this.onPropertyRecommendations?.(msg.properties || []);
         break;
 
       case "property_selected":
         this.onPropertySelected?.(msg.project_id, msg.project_name);
         break;
 
-      case "site_visit_booked":
-        this.onSiteVisitBooked?.(msg.booking_data || msg);
+      case "property_location":
+        this.onPropertyLocation?.(msg);
+        break;
+
+      case "language_changed":
+        this.language = msg.language || this.language;
+        this.voiceId = msg.voice_id || this.voiceId;
+        this.onLanguageChange?.(this.language, this.voiceId);
         break;
 
       case "tool_call_start":
@@ -370,26 +401,53 @@ export class VoiceClient {
 
       case "tool_call_complete":
         this.onToolComplete?.(msg.tool_name, msg.success, msg.data || msg);
-        if (msg.tool_name === "book_site_visit" && msg.success) {
+        if (msg.tool_name === "book_site_visit" && msg.success && msg.data?.saved === true) {
           this.onSiteVisitBooked?.(msg.data || msg);
-        }
-        if (msg.tool_name === "show_property_images" && msg.success && msg.data) {
-          this.onPropertyGallery?.(msg.data);
         }
         break;
 
       case "transcript":
-        this.onTranscript?.(msg.role, msg.delta || "", Boolean(msg.is_final));
+        console.info(
+          `[VoiceDiagnostic] transcript source=${msg.source || "unspecified"} role=${msg.role || "unknown"} ` +
+          `final=${Boolean(msg.is_final)} driver=${this.driverMode} state=${this.state}`,
+        );
+        this.onTranscript?.(msg.role, msg.delta || "", Boolean(msg.is_final), msg.turn_id);
         if (msg.role === "assistant") {
+          if (String(msg.delta || "").trim().length > 0) {
+            this.assistantTextSeenInTurn = true;
+          }
+          if (this.driverMode === "mock" && msg.is_final && String(msg.delta || "").trim()) {
+            const turnKey = String(msg.turn_id || `text:${String(msg.delta).trim().toLocaleLowerCase()}`);
+            if (!this.spokenMockTurns.has(turnKey)) {
+              this.spokenMockTurns.add(turnKey);
+              this.speakBrowserPreview(String(msg.delta));
+            }
+          }
           if (msg.is_final) {
             // End of assistant turn transcript
+            if (this.driverMode === "nova_sonic" && this.assistantTextSeenInTurn && !this.assistantAudioSeen) {
+              if (this.responseAudioTimer) clearTimeout(this.responseAudioTimer);
+              this.responseAudioTimer = setTimeout(() => {
+                this.responseAudioTimer = null;
+                if (this.isConnected && this.assistantTextSeenInTurn && !this.assistantAudioSeen && this.state !== "completed") {
+                  this.setState("error");
+                  this.onError?.("Assistant text arrived without audio output. Check the speaker output and reconnect; the voice response was not played.");
+                }
+              }, 8000);
+            }
             if (!this.isPlaying && this.isConnected && this.state !== "completed") {
-              this.setState("listening");
+              this.setReadyState();
             }
           } else if (this.isPlaying) {
             this.setState("speaking");
           }
         } else if (msg.role === "user") {
+          this.assistantAudioSeen = false;
+          this.assistantTextSeenInTurn = false;
+          if (this.responseAudioTimer) {
+            clearTimeout(this.responseAudioTimer);
+            this.responseAudioTimer = null;
+          }
           this.setState("thinking");
         }
         break;
@@ -419,6 +477,9 @@ export class VoiceClient {
 
       case "error":
         this.isConnected = false;
+        this.lifecyclePhase = "error";
+        this.lastErrorCode = String(msg.error_type || "VoiceSessionError");
+        console.warn("[VoiceClient] Session error diagnostics:", this.getDiagnostics());
         this.setState("error");
         this.teardownAudio();
         if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
@@ -431,6 +492,77 @@ export class VoiceClient {
         this.onError?.(msg.message || "Voice session error occurred");
         break;
     }
+  }
+
+  private async speakBrowserPreview(text: string): Promise<void> {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      this.onError?.("Offline preview has no browser speech voice available. No remote voice provider was used.");
+      if (this.isConnected) this.setState("offline_preview");
+      return;
+    }
+    if (this.previewUtterance) {
+      this.previewUtterance.onend = null;
+      this.previewUtterance.onerror = null;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = this.language;
+    let voices = window.speechSynthesis.getVoices().filter((voice) => voice.localService === true);
+    if (!voices.length) {
+      await new Promise<void>((resolve) => {
+        let onVoicesChanged: (() => void) | undefined;
+        const timer = window.setTimeout(() => {
+          if (onVoicesChanged) window.speechSynthesis.removeEventListener("voiceschanged", onVoicesChanged);
+          resolve();
+        }, 1200);
+        onVoicesChanged = () => {
+          window.clearTimeout(timer);
+          window.speechSynthesis.removeEventListener("voiceschanged", onVoicesChanged!);
+          resolve();
+        };
+        window.speechSynthesis.addEventListener("voiceschanged", onVoicesChanged, { once: true });
+      });
+      voices = window.speechSynthesis.getVoices().filter((voice) => voice.localService === true);
+    }
+    const selectedVoice = voices.find((voice) => voice.lang.toLowerCase() === this.language.toLowerCase())
+      || voices.find((voice) => voice.lang.toLowerCase().startsWith(this.language.slice(0, 2).toLowerCase()));
+    if (!selectedVoice) {
+      this.onError?.(`No local ${this.language} browser voice is installed. Offline preview will not use a remote voice provider.`);
+      if (this.isConnected) this.setState("offline_preview");
+      return;
+    }
+    utterance.voice = selectedVoice;
+    this.previewUtterance = utterance;
+    this.isPlaying = true;
+    utterance.onstart = () => this.setState("speaking");
+    utterance.onend = () => {
+      window.clearTimeout(startTimer);
+      this.previewUtterance = null;
+      this.isPlaying = false;
+      if (this.isConnected && this.state !== "error" && this.state !== "completed") this.setReadyState();
+    };
+    utterance.onerror = () => {
+      window.clearTimeout(startTimer);
+      this.previewUtterance = null;
+      this.isPlaying = false;
+      this.onError?.("Browser voice preview could not play. Check the browser audio output and local speech voices.");
+      if (this.isConnected) this.setReadyState();
+    };
+    const startTimer = window.setTimeout(() => {
+      if (this.previewUtterance === utterance && this.isPlaying) {
+        this.previewUtterance = null;
+        this.isPlaying = false;
+        window.speechSynthesis.cancel();
+        this.onError?.("Browser speech did not start. Check autoplay settings and local speech voices.");
+        if (this.isConnected) this.setReadyState();
+      }
+    }, 5000);
+    const onStart = utterance.onstart;
+    utterance.onstart = (event) => {
+      window.clearTimeout(startTimer);
+      onStart?.call(utterance, event);
+    };
+    window.speechSynthesis.speak(utterance);
   }
 
   private setupAudioRecording() {
@@ -452,7 +584,12 @@ export class VoiceClient {
       // Acoustic Echo Suppression: When the robot is speaking, prevent speaker audio from bleeding
       // into the microphone and triggering false Bedrock interruptions. Send silence frames to maintain stream.
       this.processor.onaudioprocess = (e) => {
-        if (!this.isConnected || this.isMuted) return;
+        if (!this.isConnected) return;
+        this.lastAudioCaptureAt = Date.now();
+        if (this.isMuted) {
+          this.sendKeepaliveSilenceFrame();
+          return;
+        }
 
         const inputData = e.inputBuffer.getChannelData(0);
         const actualRate = e.inputBuffer.sampleRate || this.audioContext?.sampleRate || 24000;
@@ -507,6 +644,8 @@ export class VoiceClient {
             const zeroPcm = new Int16Array(channelData.length);
             if (this.ws && this.ws.readyState === WebSocket.OPEN) {
               this.ws.send(zeroPcm.buffer);
+              this.lastAudioFrameSentAt = Date.now();
+              this.silenceFramesSentCount++;
             }
             return;
           }
@@ -521,6 +660,8 @@ export class VoiceClient {
 
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
           this.ws.send(pcm16.buffer);
+          this.lastAudioFrameSentAt = Date.now();
+          this.audioFramesSentCount++;
           framesSentCount++;
           if (framesSentCount <= 3 || framesSentCount % 50 === 0) {
             console.log(`[VoiceClient] Streaming mic frame #${framesSentCount} (${pcm16.byteLength} bytes at 24kHz)`);
@@ -540,6 +681,18 @@ export class VoiceClient {
   }
 
   private playAudioChunk(arrayBuffer: ArrayBuffer) {
+    // Mock PCM consists of synthetic tones, not spoken language. Browser TTS speaks
+    // the mock assistant transcript instead, keeping offline mode clearly distinct.
+    if (this.driverMode === "mock") return;
+    this.assistantAudioSeen = true;
+    if (this.firstAudioPerf === 0 && typeof performance !== "undefined") {
+      this.firstAudioPerf = performance.now();
+      console.info(`[VoiceTiming] first_nova_audio_ms=${Math.round(this.firstAudioPerf - this.conversationStartPerf)}`);
+    }
+    if (this.responseAudioTimer) {
+      clearTimeout(this.responseAudioTimer);
+      this.responseAudioTimer = null;
+    }
     if (!this.audioContext) {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       this.audioContext = new AudioCtx({ sampleRate: 24000 });
@@ -617,10 +770,14 @@ export class VoiceClient {
       }, remainingMs + 100);
     } catch (err) {
       console.error("Error decoding PCM audio frame:", err);
+      this.setState("error");
+      this.onError?.("Assistant audio could not be decoded for playback. Check the browser audio output and reconnect.");
     }
   }
 
   private stopAudioPlayback() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
+    this.previewUtterance = null;
     if (this.playbackEndTimer) {
       clearTimeout(this.playbackEndTimer);
       this.playbackEndTimer = null;
@@ -650,15 +807,34 @@ export class VoiceClient {
   }
 
   public stop() {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({ type: "stop" }));
-      this.ws.close();
+    const socket = this.ws;
+    this.ws = null;
+    if (socket) {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onerror = null;
+      socket.onclose = null;
+      if (socket.readyState === WebSocket.OPEN) {
+        try { socket.send(JSON.stringify({ type: "stop" })); } catch { /* socket is already closing */ }
+      }
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+        try { socket.close(1000, "Client stopped"); } catch { /* ignore closed socket */ }
+      }
     }
     this.teardownAudio();
-    this.setState("idle");
+    this.setState("completed");
   }
 
   private teardownAudio() {
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+    if (this.responseAudioTimer) {
+      clearTimeout(this.responseAudioTimer);
+      this.responseAudioTimer = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
     if (this.initTimeoutTimer) {
       clearTimeout(this.initTimeoutTimer);
       this.initTimeoutTimer = null;

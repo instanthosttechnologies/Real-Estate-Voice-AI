@@ -20,7 +20,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 
 export default function LoginPage() {
-  const { login, customerOnboard, requestOtp, verifyOtp } = useAuth();
+  const { login, customerOnboard, requestOtp, readDevelopmentOtp, verifyOtp } = useAuth();
 
   // Tab: "admin" | "customer"
   const [activeTab, setActiveTab] = useState<"admin" | "customer">("admin");
@@ -38,6 +38,10 @@ export default function LoginPage() {
   const [otpCode, setOtpCode] = useState("");
   const [onboardingToken, setOnboardingToken] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpDeliveryMode, setOtpDeliveryMode] = useState<
+    "development_test_inbox" | "email" | "sms" | null
+  >(null);
+  const [loadingDevelopmentOtp, setLoadingDevelopmentOtp] = useState(false);
 
   // Common UI states
   const [error, setError] = useState<string | null>(null);
@@ -115,15 +119,29 @@ export default function LoginPage() {
       const token = onboardSession.accessToken;
       setOnboardingToken(token);
 
-      await requestOtp(cleanPhone, "email", token);
+      const delivery = await requestOtp(cleanPhone, "email", token);
 
       setResendCooldown(60);
-      setInfoMessage(`Verification code dispatched to ${cleanEmail}.`);
+      setOtpDeliveryMode(delivery.delivery_mode);
+      setOtpCode("");
+      setInfoMessage(delivery.message);
       setCustomerOtpStep("verify");
     } catch (err: any) {
       setError(err.message || "Failed to initiate customer sign-in. Please verify your details.");
     } finally {
       setCustomerSubmitting(false);
+    }
+  };
+
+  const handleLoadDevelopmentOtp = async () => {
+    setError(null);
+    setLoadingDevelopmentOtp(true);
+    try {
+      setOtpCode(await readDevelopmentOtp(onboardingToken || undefined));
+    } catch (err: any) {
+      setError(err.message || "Development OTP test inbox is unavailable.");
+    } finally {
+      setLoadingDevelopmentOtp(false);
     }
   };
 
@@ -161,9 +179,11 @@ export default function LoginPage() {
     const cleanPhone = customerPhone.replace(/[^\d+]/g, "");
     const cleanEmail = customerEmail.trim().toLowerCase();
     try {
-      await requestOtp(cleanPhone, "email", onboardingToken || undefined);
+      const delivery = await requestOtp(cleanPhone, "email", onboardingToken || undefined);
       setResendCooldown(60);
-      setInfoMessage(`A fresh verification code has been dispatched to ${cleanEmail}.`);
+      setOtpDeliveryMode(delivery.delivery_mode);
+      setOtpCode("");
+      setInfoMessage(delivery.message);
     } catch (err: any) {
       setError(err.message || "Failed to resend verification code. Please try again later.");
     } finally {
@@ -172,8 +192,8 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-[85vh] flex items-center justify-center px-4 sm:px-6 lg:px-8 py-8 bg-slate-50">
-      <div className="max-w-md w-full space-y-6 bg-white p-8 rounded-2xl border border-sky-100 shadow-sm">
+    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-md w-full space-y-6 bg-white/85 backdrop-blur-md p-8 rounded-2xl border border-white/90 shadow-xl">
         <div>
           <Link
             href="/"
@@ -230,8 +250,8 @@ export default function LoginPage() {
               {activeTab === "admin"
                 ? "Secure access to platform management and operational controls."
                 : customerOtpStep === "verify"
-                ? `Enter the 6-digit code sent to ${customerEmail}`
-                : "Enter your registered contact details to receive an Email OTP."}
+                ? `Enter the 6-digit email verification code for ${customerEmail}.`
+                : "Enter your registered contact details to request an Email OTP."}
             </p>
           </div>
         </div>
@@ -271,7 +291,6 @@ export default function LoginPage() {
                 />
               </div>
             </div>
-
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
                 Password
@@ -382,7 +401,7 @@ export default function LoginPage() {
                     {customerSubmitting ? (
                       <span className="flex items-center space-x-2">
                         <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
-                        <span>Dispatching Email OTP...</span>
+                        <span>Requesting verification code...</span>
                       </span>
                     ) : (
                       <span className="flex items-center space-x-1.5">
@@ -412,9 +431,24 @@ export default function LoginPage() {
                     />
                   </div>
                   <p className="mt-1.5 text-xs text-slate-500 text-center">
-                    Check your spam/junk folder if the verification code does not arrive in your inbox.
+                    {otpDeliveryMode === "development_test_inbox"
+                      ? "Load the code from the Development test inbox. No email was sent."
+                      : "Check your spam/junk folder if the verification code does not arrive in your inbox."}
                   </p>
                 </div>
+
+                {otpDeliveryMode === "development_test_inbox" && (
+                  <button
+                    type="button"
+                    onClick={handleLoadDevelopmentOtp}
+                    disabled={loadingDevelopmentOtp}
+                    className="w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    {loadingDevelopmentOtp
+                      ? "Loading Development test inbox..."
+                      : "Load code from Development test inbox"}
+                  </button>
+                )}
 
                 <div>
                   <button

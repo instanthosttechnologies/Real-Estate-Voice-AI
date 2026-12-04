@@ -5,6 +5,9 @@ from app.db.session import get_db
 from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.site_visit import SiteVisit
+from app.models.appointment import Appointment
+from app.services.real_estate.appointment_booking_service import ensure_appointment_schema
+from app.api.v1.appointments import AppointmentSchema
 from app.schemas.customer import (
     CustomerLeadResponse,
     CustomerProfileResponse,
@@ -22,7 +25,7 @@ router = APIRouter(prefix="/customer", tags=["Customer Portal"])
 
 @router.get("/properties/{project_identifier}/images")
 def get_project_images(project_identifier: str):
-    """Retrieves 4 representative property images for a project identifier."""
+    """Return verified official images linked to this exact project ID, if available."""
     from app.services.real_estate.demo_dataset import DemoDatasetService
     demo_svc = DemoDatasetService.get_instance()
     res = demo_svc.get_property_images(project_identifier)
@@ -159,6 +162,26 @@ def list_customer_site_visits(
     return visits
 
 
+@router.get("/appointments", response_model=list[AppointmentSchema])
+def list_customer_appointments(
+    current_customer: Customer = Depends(get_current_customer),
+    db: Session = Depends(get_db),
+):
+    """Returns the authenticated customer's own Property Visit appointments only."""
+    if not current_customer.is_verified:
+        return []
+    ensure_appointment_schema(db)
+    return (
+        db.execute(
+            select(Appointment)
+            .where(Appointment.customer_id == current_customer.id)
+            .order_by(Appointment.visit_date.desc(), Appointment.created_at.desc())
+        )
+        .scalars()
+        .all()
+    )
+
+
 @router.get("/properties/{project_identifier}/offers")
 def get_project_offers(project_identifier: str, db: Session = Depends(get_db)):
     """Retrieves verified promotional offers for a project identifier."""
@@ -184,11 +207,12 @@ def list_customer_properties(
         city=city,
         property_type=property_type,
         limit=1000,
+        include_unverified_preview=demo_svc._development_preview_enabled(),
     )
     results = all_matches[:limit]
     return {
         "total_matching_results": len(all_matches),
-        "total_available_projects": len(demo_svc.projects),
+        "total_available_projects": len(all_matches),
         "returned_count": len(results),
         "properties": results,
     }

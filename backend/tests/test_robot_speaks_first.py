@@ -54,8 +54,7 @@ async def test_requirement_a_english_speaks_first():
     transcript_evt = next((e for e in received_events if e.event_type == VoiceEventType.TRANSCRIPT_DELTA), None)
     assert transcript_evt is not None
     assert transcript_evt.transcript_payload.role == "assistant"
-    assert "Alex" in transcript_evt.transcript_payload.delta
-    assert "property assistant" in transcript_evt.transcript_payload.delta
+    assert transcript_evt.transcript_payload.delta == "Welcome back, Alex! I'm your property assistant. How can I help you today?"
 
     # Verify audio output is emitted first
     audio_evt = next((e for e in received_events if e.event_type == VoiceEventType.AUDIO_OUTPUT), None)
@@ -295,9 +294,9 @@ async def test_nova_sonic_driver_event_flow_includes_init_user():
             "contentStart",  # AUDIO_USER
         ]
 
-        # Verify Hindi personalization in INIT_USER
+        # Verify INIT_USER triggers Hindi greeting without impersonating the customer
         init_text = sent_events[6]["event"]["textInput"]["content"]
-        assert "Kaviya" in init_text
+        assert "Kaviya" not in init_text
         assert "नमस्ते" in init_text
 
         await driver.end_session(session_id)

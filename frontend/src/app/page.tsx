@@ -18,12 +18,26 @@ import {
   KeyRound,
   RotateCcw,
   Clock,
+  Building2,
+  Layers3,
+  Waves,
+  CalendarDays,
+  Globe2,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 
 export default function WelcomePage() {
-  const { session, isLoading, customerOnboard, requestOtp, verifyOtp } = useAuth();
+  const {
+    session,
+    isLoading,
+    developmentAutoLogin,
+    customerOnboard,
+    requestOtp,
+    readDevelopmentOtp,
+    verifyOtp,
+  } = useAuth();
   const router = useRouter();
+  const [developmentEntryResolved, setDevelopmentEntryResolved] = useState(false);
 
   // Mode: "selection" | "customer_form" | "otp_verification"
   const [viewMode, setViewMode] = useState<"selection" | "customer_form" | "otp_verification">("selection");
@@ -38,6 +52,10 @@ export default function WelcomePage() {
   const [otpCode, setOtpCode] = useState("");
   const [onboardingToken, setOnboardingToken] = useState<string | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [otpDeliveryMode, setOtpDeliveryMode] = useState<
+    "development_test_inbox" | "email" | "sms" | null
+  >(null);
+  const [loadingDevelopmentOtp, setLoadingDevelopmentOtp] = useState(false);
 
   // Status & error states
   const [formError, setFormError] = useState<string | null>(null);
@@ -48,7 +66,7 @@ export default function WelcomePage() {
 
   // If already authenticated with a verified session, redirect to appropriate portal
   useEffect(() => {
-    if (!isLoading && session) {
+    if (!isLoading && developmentEntryResolved && session) {
       if (session.role === "customer" && session.isVerified) {
         router.push("/customer");
       } else if (session.role === "admin") {
@@ -57,7 +75,26 @@ export default function WelcomePage() {
         router.push("/super-owner");
       }
     }
-  }, [session, isLoading, router]);
+  }, [session, isLoading, developmentEntryResolved, router]);
+
+  // The backend decides whether the restricted local Development session is enabled.
+  // A disabled or unavailable endpoint leaves the existing login flow unchanged.
+  useEffect(() => {
+    if (isLoading) return;
+    let active = true;
+    developmentAutoLogin()
+      .then((enabled) => {
+        if (!active) return;
+        if (enabled) router.replace("/customer");
+        setDevelopmentEntryResolved(true);
+      })
+      .catch(() => {
+        if (active) setDevelopmentEntryResolved(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isLoading, developmentAutoLogin, router]);
 
   // Resend cooldown timer
   useEffect(() => {
@@ -106,16 +143,30 @@ export default function WelcomePage() {
       const token = onboardSession.accessToken;
       setOnboardingToken(token);
 
-      // 2. Automatically request 6-digit Email OTP (Default: Email via Gmail SMTP)
-      await requestOtp(cleanPhone, "email", token);
+      // 2. Request an email OTP; the backend reports whether delivery is mocked.
+      const delivery = await requestOtp(cleanPhone, "email", token);
 
       setResendCooldown(60);
-      setInfoMessage(`A 6-digit verification code has been sent to ${cleanEmail}.`);
+      setOtpDeliveryMode(delivery.delivery_mode);
+      setOtpCode("");
+      setInfoMessage(delivery.message);
       setViewMode("otp_verification");
     } catch (err: any) {
       setFormError(err.message || "Failed to initialize verification. Please verify your details.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleLoadDevelopmentOtp = async () => {
+    setFormError(null);
+    setLoadingDevelopmentOtp(true);
+    try {
+      setOtpCode(await readDevelopmentOtp(onboardingToken || undefined));
+    } catch (err: any) {
+      setFormError(err.message || "Development OTP test inbox is unavailable.");
+    } finally {
+      setLoadingDevelopmentOtp(false);
     }
   };
 
@@ -154,9 +205,11 @@ export default function WelcomePage() {
     const cleanPhone = phone.replace(/[^\d+]/g, "");
     const cleanEmail = email.trim().toLowerCase();
     try {
-      await requestOtp(cleanPhone, "email", onboardingToken || undefined);
+      const delivery = await requestOtp(cleanPhone, "email", onboardingToken || undefined);
       setResendCooldown(60);
-      setInfoMessage(`A fresh verification code has been dispatched to ${cleanEmail}.`);
+      setOtpDeliveryMode(delivery.delivery_mode);
+      setOtpCode("");
+      setInfoMessage(delivery.message);
     } catch (err: any) {
       setFormError(err.message || "Failed to resend verification code. Please try again later.");
     } finally {
@@ -164,7 +217,7 @@ export default function WelcomePage() {
     }
   };
 
-  if (isLoading) {
+  if (isLoading || !developmentEntryResolved) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <div className="flex flex-col items-center space-y-3">
@@ -176,99 +229,66 @@ export default function WelcomePage() {
   }
 
   return (
-    <div className="min-h-[90vh] flex flex-col justify-center px-4 sm:px-6 lg:px-8 py-10 bg-slate-50">
-      <div className="max-w-4xl mx-auto w-full">
-        {/* Brand Header */}
-        <div className="text-center mb-10">
-          <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold mb-4 shadow-sm">
-            <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse"></span>
-            <span>Voice Assistance • Bidirectional Voice AI</span>
-          </div>
-          <div className="flex items-center justify-center space-x-3 mb-2">
-            <Image
-              src="/brainmagic-logo.png"
-              alt="Brain Magic Logo"
-              width={32}
-              height={66}
-              className="h-10 sm:h-12 w-auto object-contain flex-shrink-0"
-              priority
-            />
-            <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-              Brain Magic RealEstate Voice AI
-            </h1>
-          </div>
-          <p className="text-base text-slate-600 max-w-xl mx-auto">
-            Autonomous multi-turn property intelligence. Speak naturally to search authentic inventory, schedule site visits, and explore real estate.
-          </p>
+    <div className="bm-estate-world bm-welcome-page">
+      <header className="bm-welcome-nav">
+        <Link href="/" className="bm-brand" aria-label="Brainmagic Real Estate Voice AI homepage">
+          <Image src="/brainmagic-logo.png" alt="Brainmagic logo" width={37} height={58} priority className="bm-brand-mark" />
+          <span>Brainmagic Real Estate Voice AI</span>
+        </Link>
+        <button type="button" className="bm-top-pill" onClick={() => { setViewMode("customer_form"); setIsReturning(false); }}>
+          <User size={21} aria-hidden="true" /> Customer Portal
+        </button>
+      </header>
+
+      <main className={`bm-welcome-main ${viewMode !== "selection" ? "bm-form-view" : ""}`}>
+        <div className="bm-home-intro">
+          <span className="bm-eyebrow"><Sparkles size={19} aria-hidden="true" /> Voice Assistance <span aria-hidden="true">•</span> Real Estate AI</span>
+          <h1>Real Estate Voice AI</h1>
+          <p>Speak naturally to discover properties, get project details, explore amenities,<br className="bm-desktop-only" /> and schedule site visits — all through a simple voice conversation.</p>
         </div>
 
-        {/* View 1: Welcome & Role Selection */}
         {viewMode === "selection" && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
-            {/* Option 1: I'm a Customer */}
-            <div
-              onClick={() => {
-                setViewMode("customer_form");
-                setFormError(null);
-                setInfoMessage(null);
-              }}
-              className="group relative bg-white p-8 rounded-2xl border-2 border-sky-100 hover:border-sky-500 shadow-sm hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between"
-            >
-              <div>
-                <div className="h-14 w-14 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600 mb-6 group-hover:scale-105 group-hover:bg-sky-600 group-hover:text-white transition-all duration-200 shadow-sm">
-                  <Mic className="h-7 w-7" />
-                </div>
-                <div className="inline-flex items-center text-xs font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-md mb-2">
-                  <Sparkles className="w-3.5 h-3.5 mr-1" />
-                  Voice-Only Experience
-                </div>
-                <h2 className="text-2xl font-bold text-slate-900 mb-2">I&apos;m a Customer</h2>
-                <p className="text-slate-600 text-sm mb-6 leading-relaxed">
-                  Explore properties with our AI voice assistant. Speak freely to find exact floorplans, verify live pricing, and schedule on-site viewings.
-                </p>
-              </div>
-
-              <div className="pt-4 border-t border-sky-100 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">Secure Email OTP</span>
-                <span className="inline-flex items-center font-semibold text-sm text-sky-600 group-hover:text-sky-700 group-hover:translate-x-0.5 transition-transform">
-                  Continue
-                  <ArrowRight className="w-4 h-4 ml-1.5" />
-                </span>
-              </div>
-            </div>
-
-            {/* Option 2: Admin Login */}
-            <Link
-              href="/login"
-              className="group relative bg-white p-8 rounded-2xl border-2 border-sky-100 hover:border-sky-400 shadow-sm hover:shadow-md transition-all duration-200 flex flex-col justify-between"
-            >
-              <div>
-                <div className="h-14 w-14 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-700 mb-6 group-hover:scale-105 group-hover:bg-sky-700 group-hover:text-white transition-all duration-200 shadow-sm">
-                  <ShieldCheck className="h-7 w-7" />
-                </div>
-                <div className="inline-flex items-center text-xs font-semibold text-sky-700 bg-sky-50 px-2.5 py-1 rounded-md mb-2">
-                  Staff & Operations
-                </div>
-                <h2 className="text-2xl font-bold text-slate-900 mb-2">Admin Login</h2>
-                <p className="text-slate-600 text-sm mb-6 leading-relaxed">
-                  Secure access to platform management. Monitor high-priority leads, manage CRM property listings, and oversee operational audit logs.
-                </p>
-              </div>
-
-              <div className="pt-4 border-t border-sky-100 flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-500">Authorized personnel</span>
-                <span className="inline-flex items-center font-semibold text-sm text-sky-700 group-hover:text-sky-900 group-hover:translate-x-0.5 transition-transform">
-                  Sign In
-                  <ArrowRight className="w-4 h-4 ml-1.5" />
-                </span>
-              </div>
-            </Link>
+          <div className="bm-greeting-bubble">
+            Hello! I'm your property assistant. How can I help you today?
           </div>
         )}
 
+        {viewMode === "selection" ? (
+          <>
+            <div className="bm-welcome-robot" aria-hidden="true">
+              <img src="/design/robot-reference-art.png" alt="" />
+            </div>
+            <div className="bm-entry-cards">
+              <button
+                type="button"
+                className="bm-entry-card bm-entry-card-customer"
+                onClick={() => { setViewMode("customer_form"); setFormError(null); setInfoMessage(null); }}
+              >
+                <span className="bm-entry-icon bm-customer-icon"><Mic size={31} aria-hidden="true" /></span>
+                <span className="bm-entry-arrow"><ArrowRight size={25} aria-hidden="true" /></span>
+                <span className="bm-entry-title">I’m a Customer</span>
+                <span className="bm-entry-description">Explore properties with our AI voice assistant. Get project details, check floor plans and pricing, learn about amenities, and schedule a site visit.</span>
+              </button>
+              <Link href="/login" className="bm-entry-card bm-entry-card-admin">
+                <span className="bm-entry-icon"><ShieldCheck size={34} aria-hidden="true" /></span>
+                <span className="bm-entry-arrow"><ArrowRight size={25} aria-hidden="true" /></span>
+                <span className="bm-entry-title">Admin Login</span>
+                <span className="bm-entry-description">Secure access to platform management. Monitor leads, manage property listings, update project details, and view operational logs.</span>
+              </Link>
+            </div>
+            <div className="bm-home-features" aria-label="Voice advisor features">
+              <div><Building2 size={31} aria-hidden="true" /><span>Project<br/>Information</span></div>
+              <div><Layers3 size={31} aria-hidden="true" /><span>Floor Plans<br/>&amp; Pricing</span></div>
+              <div><Waves size={30} aria-hidden="true" /><span>Amenities<br/>&amp; Features</span></div>
+              <div><CalendarDays size={30} aria-hidden="true" /><span>Site Visit<br/>Scheduling</span></div>
+              <div><Globe2 size={31} aria-hidden="true" /><span>Multilingual<br/>Support</span></div>
+            </div>
+          </>
+        ) : (
+          <div className="bm-welcome-form-stage">
         {/* View 2: Customer Onboarding & Returning Customer Login Form */}
         {viewMode === "customer_form" && (
-          <div className="max-w-md mx-auto bg-white p-8 rounded-2xl border border-sky-100 shadow-sm">
+          <div className="bm-auth-card max-w-md mx-auto bg-white p-8 rounded-2xl border border-sky-100 shadow-sm">
             <button
               onClick={() => {
                 setViewMode("selection");
@@ -318,7 +338,7 @@ export default function WelcomePage() {
               </h2>
               <p className="text-sm text-slate-600 mt-1">
                 {isReturning
-                  ? "Enter your registered contact details to receive your 6-digit Email verification code."
+                  ? "Enter your registered contact details to request your 6-digit Email verification code."
                   : "Provide your contact details to begin your voice session with our 3D AI assistant."}
               </p>
             </div>
@@ -400,7 +420,7 @@ export default function WelcomePage() {
                   {submitting ? (
                     <span className="flex items-center space-x-2">
                       <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
-                      <span>Dispatching Email OTP...</span>
+                      <span>Requesting verification code...</span>
                     </span>
                   ) : (
                     <span className="flex items-center space-x-1.5">
@@ -421,7 +441,7 @@ export default function WelcomePage() {
 
         {/* View 3: Six-Digit Email OTP Verification Form */}
         {viewMode === "otp_verification" && (
-          <div className="max-w-md mx-auto bg-white p-8 rounded-2xl border border-sky-100 shadow-sm">
+          <div className="bm-auth-card max-w-md mx-auto bg-white p-8 rounded-2xl border border-sky-100 shadow-sm">
             <button
               onClick={() => {
                 setViewMode("customer_form");
@@ -440,7 +460,7 @@ export default function WelcomePage() {
               </div>
               <h2 className="text-2xl font-bold text-slate-900">Verify Your Identity</h2>
               <p className="text-sm text-slate-600 mt-1">
-                We sent a 6-digit verification code to <span className="font-semibold text-slate-900">{email}</span>.
+                Enter the 6-digit verification code for <span className="font-semibold text-slate-900">{email}</span>.
               </p>
             </div>
 
@@ -476,9 +496,24 @@ export default function WelcomePage() {
                   />
                 </div>
                 <p className="mt-1.5 text-xs text-slate-500 text-center">
-                  Code expires in 10 minutes. Check your spam/junk folder if not received.
+                  Code expires in 10 minutes.{" "}
+                  {otpDeliveryMode === "development_test_inbox"
+                    ? "Load it from the Development test inbox."
+                    : "Check your spam/junk folder if it is not visible."}
                 </p>
               </div>
+              {otpDeliveryMode === "development_test_inbox" && (
+                <button
+                  type="button"
+                  onClick={handleLoadDevelopmentOtp}
+                  disabled={loadingDevelopmentOtp}
+                  className="w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                >
+                  {loadingDevelopmentOtp
+                    ? "Loading Development test inbox..."
+                    : "Load code from Development test inbox"}
+                </button>
+              )}
 
               <div>
                 <button
@@ -521,7 +556,9 @@ export default function WelcomePage() {
             </form>
           </div>
         )}
-      </div>
+          </div>
+        )}
+      </main>
     </div>
   );
 }

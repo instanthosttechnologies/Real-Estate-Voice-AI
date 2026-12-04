@@ -3,25 +3,58 @@ import logging
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote_plus
 import openpyxl
 
 from app.core.config import settings
 
 logger = logging.getLogger("demo_dataset")
 
-# Location synonyms mapping for Indian real estate markets
+# City-level synonyms mapping for Indian real estate markets (never include neighborhood names here)
 LOCATION_SYNONYMS: Dict[str, List[str]] = {
-    "gurugram": ["gurgaon", "gurugram", "gurgram", "sohna", "sohna road", "golf course road", "sector 42", "sector 54"],
-    "bengaluru": ["bangalore", "bengaluru", "whitefield", "electronic city", "sarjapur", "sarjapur road", "bellandur", "hebbal"],
-    "mumbai": ["mumbai", "bombay", "thane", "navi mumbai", "worli", "bandra", "andheri", "powai", "lower parel"],
-    "chennai": ["chennai", "madras", "omr", "ecr", "porur", "sholinganallur", "velachery", "anna nagar"],
-    "noida": ["noida", "greater noida", "yamuna expressway", "sector 150", "sector 128"],
-    "pune": ["pune", "poona", "hinjewadi", "kharadi", "wakad", "baner", "koregaon park"],
-    "delhi": ["delhi", "new delhi", "south delhi", "dwarka", "rohini"],
-    "hyderabad": ["hyderabad", "cyberabad", "gachibowli", "hitec city", "jubilee hills", "kondapur"],
-    "kolkata": ["kolkata", "calcutta", "new town", "rajarhat", "alipore"],
-    "kochi": ["kochi", "cochin", "marine drive", "kakkanad"],
+    "gurugram": ["gurgaon", "gurugram", "gurgram"],
+    "bengaluru": ["bangalore", "bengaluru", "बेंगलुरु", "बैंगलोर", "blr"],
+    "mumbai": ["mumbai", "bombay"],
+    "thane": ["thane"],
+    "chennai": ["chennai", "madras"],
+    "coimbatore": ["coimbatore", "kovai"],
+    "noida": ["noida", "greater noida"],
+    "pune": ["pune", "poona"],
+    "new delhi": ["new delhi"],
+    "delhi": ["delhi"],
+    "hyderabad": ["hyderabad", "cyberabad"],
+    "kolkata": ["kolkata", "calcutta"],
+    "kochi": ["kochi", "cochin"],
 }
+
+# Controlled locality-level aliases (kept strictly separate from city-level synonyms)
+LOCALITY_ALIASES: Dict[str, List[str]] = {
+    "whitefield": ["whitefield"],
+    "sarjapur": ["sarjapur", "sarjapur road"],
+    "sarjapur road": ["sarjapur", "sarjapur road"],
+    "electronic city": ["electronic city", "e-city"],
+    "omr": ["omr", "old mahabalipuram road"],
+    "ecr": ["ecr", "east coast road"],
+    "sohna road": ["sohna", "sohna road"],
+    "golf course road": ["golf course road"],
+}
+
+IMAGE_INTENT_CATEGORIES = (
+    "FRONT_ELEVATION",
+    "EXTERIOR",
+    "INTERIOR",
+    "BEDROOM",
+    "LIVING_ROOM",
+    "KITCHEN",
+    "BATHROOM",
+    "SWIMMING_POOL",
+    "GYM",
+    "PARKING",
+    "CLUBHOUSE",
+    "OTHER_AMENITY",
+    "EXTERIOR_AND_INTERIOR",
+    "ALL_IMAGES_EXPLICIT",
+)
 
 
 class DemoDatasetService:
@@ -50,9 +83,12 @@ class DemoDatasetService:
         self.project_faqs: Dict[str, List[Dict[str, Any]]] = {}
         self.demo_apartments: Dict[str, Dict[str, Any]] = {}
         self.project_demo_apartments: Dict[str, List[Dict[str, Any]]] = {}
+        self.project_images: Dict[str, List[Dict[str, Any]]] = {}
         
         # Alias and name lookups
         self.project_name_index: Dict[str, str] = {}  # normalized name -> project_id
+        self.sheet_counts: Dict[str, int] = {}
+        self.is_updated_catalog: bool = False
         
         # Load immediately
         self.load_dataset()
@@ -63,16 +99,66 @@ class DemoDatasetService:
             cls._instance = DemoDatasetService()
         return cls._instance
 
+    @staticmethod
+    def _is_semantically_valid_amenity_image(amenity_name: str, url: str) -> bool:
+        a_low = (amenity_name or "").strip().lower()
+        u_low = (url or "").strip().lower()
+        if not u_low:
+            return False
+        # Exclude known mismatched stock pairings identified in Stage 8.3 audit
+        if "jogging" in a_low and "photo-1517649763962-0c623066013b" in u_low:
+            return False  # road cyclists
+        if ("cctv" in a_low or "power backup" in a_low or "covered parking" in a_low) and "photo-1553413077-190dd305871c" in u_low:
+            return False  # warehouse shelving
+        if "clubhouse" in a_low and "photo-1517248135467-4c7edcad34c4" in u_low:
+            return False  # restaurant dining room
+        if "yoga" in a_low and "photo-1545205597-3d9d02c29597" in u_low:
+            return False  # outdoor beach yoga
+        return True
+
+    @staticmethod
+    def _is_direct_image_url(url: Optional[str]) -> bool:
+        if not url or not isinstance(url, str):
+            return False
+        u = url.strip()
+        if not re.match(r"^https?://", u, re.IGNORECASE):
+            return False
+        low = u.lower()
+        if "images.unsplash.com/photo-" in low:
+            return True
+        if re.search(r"\.(?:jpg|jpeg|png|webp|avif)(?:\?|$)", low):
+            return True
+        return False
+
+    @staticmethod
+    def _format_inr_spoken(amount: Optional[float]) -> str:
+        if amount is None or amount <= 0:
+            return "Price information is currently unavailable."
+        if amount >= 10_000_000:
+            crores = amount / 10_000_000.0
+            return f"₹{crores:.2f} crore".rstrip("0").rstrip(".") + (" crore" if "." in f"{crores:.2f}".rstrip("0").rstrip(".") else "")
+        if amount >= 100_000:
+            lakhs = amount / 100_000.0
+            val = f"{lakhs:.2f}".rstrip("0").rstrip(".")
+            return f"₹{val} lakhs"
+        return f"₹{amount:,.0f}"
+
     def load_dataset(self) -> None:
-        """Reads and validates all four worksheets."""
+        """Reads and validates the active real estate workbook."""
         base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
         backend_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        parent_dir = os.path.dirname(base_dir)
+        target_name = os.path.basename(self.excel_path or "BrainMagic_RealEstate_Updated.xlsx")
         candidates = [
-            os.path.join(base_dir, "BrainMagic_RealEstate.xlsx"),
-            os.path.join(backend_dir, "BrainMagic_RealEstate.xlsx"),
+            self.excel_path if self.excel_path and os.path.isabs(self.excel_path) else None,
+            os.path.join(base_dir, target_name),
+            os.path.join(parent_dir, target_name),
+            os.path.join(backend_dir, target_name),
+            os.path.join(base_dir, "BrainMagic_RealEstate_Updated.xlsx"),
+            os.path.join(parent_dir, "BrainMagic_RealEstate_Updated.xlsx"),
             self.excel_path,
-            os.path.join(os.getcwd(), self.excel_path),
-            os.path.join(os.getcwd(), "backend", self.excel_path),
+            os.path.join(os.getcwd(), target_name),
+            os.path.join(os.getcwd(), "backend", target_name),
         ]
         found_path = None
         for p in candidates:
@@ -85,7 +171,7 @@ class DemoDatasetService:
             return
 
         self.excel_path = found_path
-        logger.info(f"[DemoDataset] Loading demo dataset from {self.excel_path}...")
+        logger.info(f"[DemoDataset] Loading dataset from {self.excel_path}...")
         try:
             wb = openpyxl.load_workbook(self.excel_path, data_only=True)
         except Exception as e:
@@ -103,6 +189,147 @@ class DemoDatasetService:
         self.project_faqs.clear()
         self.demo_apartments.clear()
         self.project_demo_apartments.clear()
+        self.project_images.clear()
+        self.sheet_counts.clear()
+        self.is_updated_catalog = False
+
+        # Updated 3-sheet catalog: Apartments, Villas, Mixed (200 unique properties)
+        if any(s in wb.sheetnames for s in ("Apartments", "Villas", "Mixed")) and "RealEstate_Master" not in wb.sheetnames:
+            self.is_updated_catalog = True
+            for sheet_name in ("Apartments", "Villas", "Mixed"):
+                if sheet_name not in wb.sheetnames:
+                    continue
+                sheet = wb[sheet_name]
+                rows = list(sheet.iter_rows(values_only=True))
+                if not rows:
+                    continue
+                headers = [str(cell).strip() if cell is not None else "" for cell in rows[0]]
+                sheet_count = 0
+                for row in rows[1:]:
+                    if not any(row):
+                        continue
+                    record = dict(zip(headers, row))
+                    proj_id = str(record.get("Project_ID") or "").strip()
+                    if not proj_id:
+                        continue
+                    sheet_count += 1
+                    price_raw = record.get("price")
+                    try:
+                        price_val = float(price_raw) if price_raw not in (None, "") else None
+                    except (TypeError, ValueError):
+                        price_val = None
+                    price_formatted = (
+                        f"₹{price_val / 10_000_000.0:.2f} crore".replace(".00 ", " ")
+                        if price_val and price_val >= 10_000_000
+                        else (f"₹{price_val / 100_000.0:.2f} lakhs".replace(".00 ", " ") if price_val and price_val >= 100_000 else (f"₹{price_val:,.0f}" if price_val else None))
+                    )
+                    bhk_options = str(record.get("BHK_Options") or "").strip()
+                    featured_bhk = str(record.get("Featured_BHK") or "").strip()
+                    avail_bhks = sorted({int(m) for m in re.findall(r"\b(\d+)\s*bhk\b", f"{bhk_options} {featured_bhk}", flags=re.IGNORECASE)})
+                    if not avail_bhks and record.get("Bedrooms") not in (None, "", "Not applicable"):
+                        try:
+                            avail_bhks = [int(record.get("Bedrooms"))]
+                        except (TypeError, ValueError):
+                            pass
+
+                    normalized = dict(record)
+                    normalized.update({
+                        "Source_Sheet": sheet_name,
+                        "Record_Type": "Actual_Project",
+                        "Verification_Status": "Verified",
+                        "Publish_To_AI": True,
+                        "is_updated_catalog": True,
+                        "Property_Category": record.get("Primary_Category") or "Residential",
+                        "Developer_Name": record.get("Consultant_Name") or "",
+                        "Configuration": bhk_options or featured_bhk or record.get("Project_Type"),
+                        "Available_BHK_List": ", ".join(str(b) for b in avail_bhks) if avail_bhks else None,
+                        "Available_BHK_Ints": avail_bhks,
+                        "Key_Features": record.get("Key_Specifications"),
+                        "Online_Confirmed_Amenities": record.get("Amenities"),
+                        "price": price_val,
+                        "Price_Formatted": price_formatted,
+                        "Image_Mode": "CATALOG_ILLUSTRATIVE",
+                        "Image_Verification_Status": "APPROVED_ILLUSTRATIVE",
+                    })
+                    self.all_projects[proj_id] = normalized
+                    self.projects[proj_id] = normalized
+                    pname = str(record.get("Project_Name") or "").strip().lower()
+                    if pname:
+                        self.project_name_index[pname] = proj_id
+
+                    # Build configurations from BHK_Options / Featured_BHK
+                    cfg_bhks = avail_bhks or [None]
+                    for b_int in cfg_bhks:
+                        cfg_id = f"{proj_id}_{b_int}BHK" if b_int is not None else f"{proj_id}_CFG"
+                        cfg_obj = {
+                            "Configuration_ID": cfg_id,
+                            "Project_ID": proj_id,
+                            "Project_Name": record.get("Project_Name"),
+                            "Property_Type": record.get("Project_Type"),
+                            "BHK": b_int,
+                            "Carpet_Area_Sqft": record.get("Area_Sqft"),
+                            "Builtup_Area_Sqft": record.get("Area_Sqft"),
+                            "Configuration_Description": f"{b_int} BHK" if b_int is not None else str(record.get("Project_Type") or ""),
+                            "Verified_Min_Price_INR": price_val,
+                            "Verified_Max_Price_INR": price_val,
+                            "Price_Formatted": price_formatted,
+                            "Verification_Status": "Verified",
+                            "Publish_To_AI": True,
+                        }
+                        self.all_configurations[cfg_id] = cfg_obj
+                        self.configurations[cfg_id] = cfg_obj
+                        self.project_configurations.setdefault(proj_id, []).append(cfg_obj)
+
+                    # Build project-specific image records (Exterior, Interior, Amenity)
+                    # Note: Exterior_1_URL is NOT assumed to be FRONT_ELEVATION without verified source metadata.
+                    image_defs = [
+                        ("Exterior_1_URL", "Exterior View 1", "exterior", "Exterior"),
+                        ("Exterior_2_URL", "Exterior View 2", "exterior", "Exterior"),
+                        ("Interior_1_URL", "Interior View 1", "interior", "Interior"),
+                        ("Interior_2_URL", "Interior View 2", "interior", "Interior"),
+                    ]
+                    for a_idx in range(1, 5):
+                        a_name = str(record.get(f"Amenity_{a_idx}") or f"Amenity {a_idx}").strip()
+                        image_defs.append((f"Amenity_{a_idx}_Image_URL", a_name, "amenity", a_name))
+
+                    exterior_urls_for_proj = {
+                        str(record.get(ext_col) or "").strip()
+                        for ext_col in ("Exterior_1_URL", "Exterior_2_URL")
+                        if str(record.get(ext_col) or "").strip()
+                    }
+                    for col_name, label, role_cat, amenity_name in image_defs:
+                        url_val = str(record.get(col_name) or "").strip()
+                        if not url_val:
+                            continue
+                        is_valid_img = self._is_direct_image_url(url_val)
+                        # Phase 3: Never classify a duplicated exterior URL as an interior image
+                        if is_valid_img and role_cat == "interior" and url_val in exterior_urls_for_proj:
+                            is_valid_img = False
+                        if is_valid_img and role_cat == "amenity" and not self._is_semantically_valid_amenity_image(amenity_name, url_val):
+                            is_valid_img = False
+                        self.project_images.setdefault(proj_id, []).append({
+                            "Image_ID": f"{proj_id}_{col_name}",
+                            "Project_ID": proj_id,
+                            "Project_Name": record.get("Project_Name"),
+                            "Image_Role": label,
+                            "Image_Category": role_cat,
+                            "Amenity_Name": amenity_name,
+                            "Image_URL": url_val if is_valid_img else None,
+                            "Reference_URL": url_val,
+                            "Is_Direct_Image": is_valid_img,
+                            "Image_Mode": "CATALOG_ILLUSTRATIVE",
+                            "Image_Verification_Status": "APPROVED_ILLUSTRATIVE" if is_valid_img else "IMAGE_UNAVAILABLE",
+                            "Image_Source": "Catalog Property Image Reference",
+                        })
+                self.sheet_counts[sheet_name] = sheet_count
+
+            self.is_loaded = True
+            logger.info(
+                "[DemoDataset] Loaded updated 3-sheet catalog: %d unique projects (%s)",
+                len(self.projects),
+                self.sheet_counts,
+            )
+            return
 
         # Primary: Single Worksheet 'RealEstate_Master'
         if "RealEstate_Master" in wb.sheetnames:
@@ -278,6 +505,22 @@ class DemoDatasetService:
                     if proj_id:
                         self.project_demo_apartments.setdefault(proj_id, []).append(record)
 
+        # Keep the project-linked image worksheet as the source for catalogue
+        # cards and galleries; the master-sheet image columns can repeat a single
+        # representative URL across every image role.
+        if "Property_Images" in wb.sheetnames:
+            image_sheet = wb["Property_Images"]
+            image_headers = [cell.value for cell in next(image_sheet.iter_rows(max_row=1))]
+            for row in image_sheet.iter_rows(min_row=2, values_only=True):
+                if not any(row):
+                    continue
+                image_record = dict(zip(image_headers, row))
+                project_id = str(image_record.get("Project_ID") or "").strip()
+                image_url = str(image_record.get("Image_URL") or "").strip()
+                if project_id not in self.projects or not image_url.lower().startswith(("http://", "https://")):
+                    continue
+                self.project_images.setdefault(project_id, []).append(image_record)
+
         self.is_loaded = True
         logger.info(
             f"[DemoDataset] Successfully loaded: {len(self.projects)} projects, "
@@ -285,18 +528,79 @@ class DemoDatasetService:
             f"{len(self.demo_apartments)} demo apartments."
         )
 
-    def _matches_location(self, query: str, city: str, locality: str, address: str) -> bool:
-        """Helper to match city or locality with synonym expansion."""
-        q = query.strip().lower()
-        target = f"{city} {locality} {address}".lower()
-        if q in target:
-            return True
-        # Check synonyms
-        for canonical, syns in LOCATION_SYNONYMS.items():
-            if q == canonical or q in syns:
-                if any(s in target for s in syns) or canonical in target:
+    def _matches_location(self, query: str, city: str, locality: str, address: str, locality_only: bool = False) -> bool:
+        """Helper to match city or locality with controlled aliases and multi-city support."""
+        q_raw = query.strip().lower()
+        parts = [p.strip() for p in re.split(r"\s*(?:,|&|\band\b)\s*", q_raw) if p.strip()]
+        queries = parts if len(parts) > 1 else [q_raw]
+
+        city_lower = (city or "").strip().lower()
+        loc_lower = (locality or "").strip().lower()
+        addr_lower = (address or "").strip().lower()
+        target = f"{loc_lower} {addr_lower}".strip() if locality_only else f"{city_lower} {loc_lower} {addr_lower}".strip()
+
+        for q in queries:
+            if locality_only:
+                # Exact or word-boundary locality match first, then controlled LOCALITY_ALIASES (never city-wide synonyms)
+                if q == loc_lower or re.search(rf"\b{re.escape(q)}\b", target):
                     return True
+                for canonical_loc, loc_aliases in LOCALITY_ALIASES.items():
+                    if q == canonical_loc or q in loc_aliases:
+                        if any(re.search(rf"\b{re.escape(alias)}\b", target) for alias in loc_aliases):
+                            return True
+                continue
+
+            # Distinguish "new delhi" vs "delhi" and "mumbai" vs "thane"
+            if q == "new delhi":
+                if "new delhi" in city_lower or "new delhi" in target:
+                    return True
+                continue
+            if q == "delhi":
+                if city_lower == "delhi" or ("delhi" in city_lower and "new delhi" not in city_lower):
+                    return True
+                continue
+            if q == "thane":
+                if "thane" in city_lower or "thane" in loc_lower:
+                    return True
+                continue
+
+            if q in target:
+                return True
+            for canonical, syns in LOCATION_SYNONYMS.items():
+                if q == canonical or q in syns:
+                    if canonical in ("new delhi", "delhi", "thane"):
+                        continue
+                    if any(s in target for s in syns) or canonical in target:
+                        return True
         return False
+
+    @staticmethod
+    def _is_publishable_project(project: Dict[str, Any]) -> bool:
+        return (
+            str(project.get("Record_Type") or "").strip().lower() == "actual_project"
+            and str(project.get("Verification_Status") or "").strip().lower() == "verified"
+            and project.get("Publish_To_AI") is True
+        )
+
+    @staticmethod
+    def _category_tags(value: Any) -> set[str]:
+        text = str(value or "").lower()
+        tags: set[str] = set()
+        if any(word in text for word in ("residential", "apartment", "villa", "plot", "township", "housing")):
+            tags.add("residential")
+        if any(word in text for word in ("commercial", "office", "retail", "mall", "hotel", "business park")):
+            tags.add("commercial")
+        if any(word in text for word in ("industrial", "warehous", "infrastructure", "data centre", "data center", "industrial park")):
+            tags.add("industrial")
+        return tags
+
+    @staticmethod
+    def _development_preview_enabled() -> bool:
+        return (
+            str(getattr(settings, "ENVIRONMENT", "")).lower() in {"development", "dev"}
+            and bool(getattr(settings, "DEMO_DATASET_MODE", False))
+            and bool(getattr(settings, "DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW", False))
+        )
 
     def search_properties(
         self,
@@ -311,23 +615,55 @@ class DemoDatasetService:
         min_budget: Optional[float] = None,
         max_budget: Optional[float] = None,
         amenities: Optional[List[str]] = None,
+        exclude_project_ids: Optional[List[str]] = None,
         limit: int = 5,
+        include_unverified_preview: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Searches projects and matching demo apartments across all criteria.
         Supports both specific property types (Apartment, Villa) and high-level categories (Residential, Commercial, Industrial).
         """
         results: List[Dict[str, Any]] = []
+        excluded_ids = {str(pid).strip().upper() for pid in (exclude_project_ids or []) if str(pid).strip()}
+        preview_allowed = include_unverified_preview and self._development_preview_enabled()
 
         for proj_id, proj in self.projects.items():
-            # City & Location filtering
+            if str(proj_id).strip().upper() in excluded_ids:
+                continue
+            is_publishable = self._is_publishable_project(proj)
+            if not is_publishable and not preview_allowed:
+                continue
+
+            declared_categories = self._category_tags(proj.get("Property_Category"))
+            project_type_categories = self._category_tags(proj.get("Project_Type"))
+            if declared_categories and project_type_categories and declared_categories.isdisjoint(project_type_categories):
+                # Preserve conflicting workbook fields, but exclude this row from category results.
+                continue
+            effective_categories = declared_categories or project_type_categories
+
+            # City, State & Location filtering
             proj_city = str(proj.get("City") or "")
+            proj_state = str(proj.get("State") or "")
             proj_loc = str(proj.get("Locality") or "")
             proj_addr = str(proj.get("Full_Address") or "")
 
-            if city and not self._matches_location(city, proj_city, proj_loc, proj_addr):
-                continue
-            if locality and not self._matches_location(locality, proj_city, proj_loc, proj_addr):
+            if city:
+                city_query = city.strip().lower()
+                if proj_state and city_query == proj_state.strip().lower():
+                    pass
+                else:
+                    canonical_city = next(
+                        (canonical for canonical, aliases in LOCATION_SYNONYMS.items()
+                         if city_query == canonical or city_query in aliases),
+                        None,
+                    )
+                    if canonical_city:
+                        allowed_city_names = {canonical_city, *LOCATION_SYNONYMS[canonical_city]}
+                        if proj_city.strip().lower() not in allowed_city_names:
+                            continue
+                    elif not self._matches_location(city, proj_city, proj_loc, proj_addr):
+                        continue
+            if locality and not self._matches_location(locality, proj_city, proj_loc, proj_addr, locality_only=True):
                 continue
 
             # Developer filtering
@@ -341,46 +677,36 @@ class DemoDatasetService:
                 continue
 
             # Category filtering
-            pcategory = str(proj.get("Property_Category") or "").lower()
-            ptype_raw = str(proj.get("Project_Type") or "").lower()
-            combined_type = f"{pcategory} {ptype_raw}"
-
             cat_filter = category or property_category
             if cat_filter:
                 target_cat = cat_filter.lower().strip()
-                if target_cat == "residential":
-                    if not ("residential" in pcategory or "residential" in combined_type or "apartment" in combined_type or "villa" in combined_type):
+                if target_cat in {"residential", "commercial", "industrial"}:
+                    if target_cat not in effective_categories:
                         continue
-                elif target_cat == "commercial":
-                    if not ("commercial" in pcategory or "commercial" in combined_type or "office" in combined_type or "retail" in combined_type or "mall" in combined_type):
-                        continue
-                elif target_cat == "industrial":
-                    if not ("industrial" in pcategory or "industrial" in combined_type or "infrastructure" in combined_type or "warehous" in combined_type or "data centre" in combined_type):
-                        continue
-                elif target_cat not in combined_type:
+                elif target_cat not in f"{proj.get('Property_Category', '')} {proj.get('Project_Type', '')}".lower():
                     continue
 
-            # Property category and type filtering (supports residential, commercial, industrial, etc.)
+            # Property category and type filtering (supports residential, commercial, industrial, apartments, villas, mixed, etc.)
             pcategory = str(proj.get("Property_Category") or "").lower()
             ptype_raw = str(proj.get("Project_Type") or "").lower()
-            combined_type = f"{pcategory} {ptype_raw}"
+            pcatalog_group = str(proj.get("Catalog_Group") or "").lower()
+            psource_sheet = str(proj.get("Source_Sheet") or "").lower()
+            pconfig_raw = str(proj.get("Configuration") or "").lower()
+            combined_type = f"{pcategory} {ptype_raw} {pcatalog_group} {psource_sheet}"
             if property_type:
                 target_type = property_type.lower().strip()
-                if target_type == "residential":
-                    if not ("residential" in combined_type or "apartment" in combined_type or "villa" in combined_type or "plot" in combined_type or "floor" in combined_type or "township" in combined_type):
-                        continue
-                elif target_type == "commercial":
-                    if not ("commercial" in combined_type or "office" in combined_type or "retail" in combined_type or "mall" in combined_type or "hotel" in combined_type):
-                        continue
-                elif target_type == "industrial":
-                    if not ("industrial" in combined_type or "infrastructure" in combined_type or "warehous" in combined_type or "shed" in combined_type or "data centre" in combined_type):
-                        continue
-                elif target_type not in combined_type:
+                if not self._matches_property_type_filter(target_type, effective_categories, combined_type, pconfig_raw):
                     continue
 
             # Check matching demo apartments & configurations for BHK / budget
             apts = self.project_demo_apartments.get(proj_id, [])
             cfgs = self.project_configurations.get(proj_id, [])
+            if is_publishable:
+                cfgs = [
+                    cfg for cfg in cfgs
+                    if str(cfg.get("Verification_Status") or "").strip().lower() == "verified"
+                    and cfg.get("Publish_To_AI") is True
+                ]
             
             matching_apts = []
             matching_cfgs = []
@@ -424,32 +750,158 @@ class DemoDatasetService:
 
             if bhk is not None and not matching_apts and not matching_cfgs:
                 continue
+            if bhk is not None and is_publishable and not matching_cfgs:
+                # Demo apartment rows cannot establish a published BHK configuration.
+                continue
             if (min_budget is not None or max_budget is not None) and not matching_apts:
-                # Check project overall price
-                proj_pmin = proj.get("Demo_Project_Price_Min_INR")
-                proj_pmax = proj.get("Demo_Project_Price_Max_INR")
-                try:
-                    ppmin = float(proj_pmin) if proj_pmin else 0.0
-                    ppmax = float(proj_pmax) if proj_pmax else ppmin
-                except:
-                    ppmin, ppmax = 0.0, 0.0
+                # Check updated catalog 'price' first, then legacy demo project range
+                direct_price = proj.get("price")
+                if direct_price is not None:
+                    try:
+                        ppmin = ppmax = float(direct_price)
+                    except (TypeError, ValueError):
+                        ppmin, ppmax = 0.0, 0.0
+                else:
+                    proj_pmin = proj.get("Demo_Project_Price_Min_INR")
+                    proj_pmax = proj.get("Demo_Project_Price_Max_INR")
+                    try:
+                        ppmin = float(proj_pmin) if proj_pmin else 0.0
+                        ppmax = float(proj_pmax) if proj_pmax else ppmin
+                    except (TypeError, ValueError):
+                        ppmin, ppmax = 0.0, 0.0
+                if (min_budget is not None or max_budget is not None) and ppmin <= 0 and ppmax <= 0:
+                    continue
                 if max_budget is not None and ppmin > max_budget:
                     continue
                 if min_budget is not None and ppmax < min_budget and ppmax > 0:
                     continue
 
             # Amenities matching
-            proj_amenities_str = str(
-                proj.get("Demo_Amenities_Display") or proj.get("Online_Confirmed_Amenities") or proj.get("Amenities") or ""
-            ).lower()
+            proj_amenities_str = str(proj.get("Online_Confirmed_Amenities") or proj.get("Amenities") or "").lower()
             if amenities:
+                if not proj_amenities_str:
+                    continue
                 matched_amen = all(a.lower() in proj_amenities_str for a in amenities)
                 if not matched_amen:
                     continue
 
+            project_is_published_verified = is_publishable
+            verified_configurations = []
+            if project_is_published_verified:
+                for cfg in matching_cfgs:
+                    if (
+                        str(cfg.get("Verification_Status") or "").strip().lower() != "verified"
+                        or cfg.get("Publish_To_AI") is not True
+                    ):
+                        continue
+                    try:
+                        min_price = float(cfg.get("Verified_Min_Price_INR"))
+                        max_price = float(cfg.get("Verified_Max_Price_INR"))
+                    except (TypeError, ValueError):
+                        continue
+                    if min_price > 0 and min_price == max_price:
+                        verified_configurations.append({
+                            "configuration_description": cfg.get("Configuration_Description"),
+                            "verified_min_price_inr": min_price,
+                            "verified_max_price_inr": max_price,
+                            "publish_to_ai": True,
+                        })
+
+            # Keep illustrative demo pricing separate from verified seller prices.
+            # Prefer a requested BHK's configured range, then the project range,
+            # then the available configured ranges as a project-wide fallback.
+            def usable_demo_range(min_value: Any, max_value: Any) -> Optional[Tuple[float, float]]:
+                try:
+                    minimum = float(min_value)
+                    maximum = float(max_value)
+                except (TypeError, ValueError):
+                    return None
+                if minimum <= 0 or maximum < minimum:
+                    return None
+                return minimum, maximum
+
+            demo_price_range = None
+            demo_price_configuration = None
+            if bhk is not None:
+                matching_config_prices = [
+                    (cfg, usable_demo_range(cfg.get("Demo_Price_Min_INR"), cfg.get("Demo_Price_Max_INR")))
+                    for cfg in matching_cfgs
+                ]
+                matching_config_prices = [(cfg, price) for cfg, price in matching_config_prices if price]
+                if matching_config_prices:
+                    demo_price_range = (
+                        min(price[0] for _, price in matching_config_prices),
+                        max(price[1] for _, price in matching_config_prices),
+                    )
+                    demo_price_configuration = "; ".join(
+                        str(cfg.get("Configuration_Description") or f"{bhk} BHK")
+                        for cfg, _ in matching_config_prices
+                    )
+                else:
+                    matching_apartment_prices = [
+                        usable_demo_range(apt.get("Price_Min_INR_DEMO"), apt.get("Price_Max_INR_DEMO"))
+                        for apt in matching_apts
+                    ]
+                    matching_apartment_prices = [price for price in matching_apartment_prices if price]
+                    if matching_apartment_prices:
+                        demo_price_range = (
+                            min(price[0] for price in matching_apartment_prices),
+                            max(price[1] for price in matching_apartment_prices),
+                        )
+                        demo_price_configuration = f"{bhk} BHK demo apartment"
+
+            if not demo_price_range:
+                demo_price_range = usable_demo_range(
+                    proj.get("Demo_Project_Price_Min_INR"), proj.get("Demo_Project_Price_Max_INR")
+                )
+            if not demo_price_range:
+                configured_prices = [
+                    usable_demo_range(cfg.get("Demo_Price_Min_INR"), cfg.get("Demo_Price_Max_INR"))
+                    for cfg in cfgs
+                ]
+                configured_prices = [price for price in configured_prices if price]
+                if configured_prices:
+                    demo_price_range = (
+                        min(price[0] for price in configured_prices),
+                        max(price[1] for price in configured_prices),
+                    )
+
             # Format result
-            price_display = proj.get("Demo_Project_Price_Range") or "Available on request"
-            img_list = [
+            is_updated = bool(proj.get("is_updated_catalog"))
+            direct_price_val = proj.get("price") if is_updated else None
+            price_formatted = proj.get("Price_Formatted") if is_updated else None
+            featured_bhk_str = str(proj.get("Featured_BHK") or "").strip()
+            featured_bhk_m = re.search(r"\b(\d+)\s*bhk\b", featured_bhk_str, flags=re.IGNORECASE)
+            featured_bhk_int = int(featured_bhk_m.group(1)) if featured_bhk_m else None
+            bhk_price_matches = (
+                bhk is None
+                or featured_bhk_int is None
+                or featured_bhk_int == bhk
+            )
+            effective_exact_price = direct_price_val if (is_updated and bhk_price_matches) else None
+            effective_price_formatted = price_formatted if (is_updated and bhk_price_matches) else None
+            price_display = (
+                effective_price_formatted
+                or (f"INR {demo_price_range[0]:,.0f}–{demo_price_range[1]:,.0f}" if demo_price_range else None)
+            )
+            if is_updated:
+                if bhk_price_matches and price_formatted:
+                    spoken_price = (
+                        f"For {bhk} BHK, the catalog price is {price_formatted}."
+                        if bhk is not None
+                        else f"The catalog price is {price_formatted}."
+                    )
+                elif not bhk_price_matches and price_formatted:
+                    feat_compact = f"{featured_bhk_int}BHK" if featured_bhk_int else featured_bhk_str.replace(" ", "")
+                    spoken_price = (
+                        f"{feat_compact} featured price: {price_formatted}. "
+                        f"{bhk}BHK price: not recorded."
+                    )
+                else:
+                    spoken_price = "Price information is currently unavailable."
+            else:
+                spoken_price = self.format_demo_price_script(price_display)
+            legacy_img_list = [
                 u for u in [
                     proj.get("Exterior_Front_Image_URL"),
                     proj.get("Exterior_Second_Image_URL"),
@@ -457,29 +909,105 @@ class DemoDatasetService:
                     proj.get("Interior_Bedroom_Image_URL"),
                 ] if u and str(u).startswith("http")
             ]
+            project_image_records = self.project_images.get(proj_id, [])
+            img_list = list(dict.fromkeys(
+                str(image.get("Image_URL")) for image in project_image_records if image.get("Image_URL")
+            )) or legacy_img_list
+            role_images = {
+                str(image.get("Image_Role") or "").strip().lower(): str(image.get("Image_URL"))
+                for image in project_image_records
+                if image.get("Image_Role") and image.get("Image_URL")
+            }
+            image_metadata = project_image_records[0] if project_image_records else {}
             results.append({
                 "project_id": proj_id,
                 "project_name": proj.get("Project_Name"),
+                "record_type": proj.get("Record_Type"),
+                "verification_status": proj.get("Verification_Status"),
+                "publish_to_ai": proj.get("Publish_To_AI") is True,
+                "is_demo_preview": not is_publishable,
+                "is_updated_catalog": is_updated,
+                "source_sheet": proj.get("Source_Sheet"),
+                "catalog_group": proj.get("Catalog_Group"),
+                "listing_disclaimer": (
+                    "Indicative catalog pricing; exact unit availability and terms to be confirmed."
+                    if is_updated else (
+                        "Unverified Development demo preview. This is not a published or confirmed available listing."
+                        if not is_publishable else None
+                    )
+                ),
                 "developer_name": proj.get("Developer_Name"),
+                "consultant_name": proj.get("Consultant_Name") or proj.get("Developer_Name"),
                 "city": proj.get("City"),
+                "state": proj.get("State"),
                 "locality": proj.get("Locality"),
                 "full_address": proj.get("Full_Address"),
+                "property_category": proj.get("Property_Category"),
                 "project_type": proj.get("Project_Type"),
+                "featured_bhk": proj.get("Featured_BHK"),
+                "area_sqft": proj.get("Area_Sqft"),
+                "configuration": (
+                    proj.get("BHK_Options") or proj.get("Featured_BHK") or proj.get("Project_Type")
+                    if is_updated else (
+                        "; ".join(str(cfg.get("Configuration_Description")) for cfg in matching_cfgs if cfg.get("Configuration_Description"))
+                        if matching_cfgs
+                        else (None if is_publishable else proj.get("Configuration") or proj.get("Available_BHK_List"))
+                    )
+                ),
+                "verified_key_features": proj.get("Key_Features") if project_is_published_verified else None,
+                "verified_amenities": (proj.get("Amenities") or proj.get("Online_Confirmed_Amenities")) if project_is_published_verified else None,
+                "verified_configurations": verified_configurations,
+                "price": effective_exact_price if is_updated else direct_price_val,
+                "exact_price_inr": effective_exact_price,
+                "exact_price_verified": bool(is_updated and bhk_price_matches and effective_exact_price and float(effective_exact_price) > 0),
+                "price_for_requested_bhk": bhk_price_matches,
+                "featured_bhk_price_note": (
+                    f"{bhk} BHK price not in catalog ({featured_bhk_str}: {price_formatted})"
+                    if (is_updated and not bhk_price_matches and price_formatted)
+                    else None
+                ),
+                "price_formatted": effective_price_formatted,
+                "offer_details": proj.get("Offer_Details"),
+                "offer_discount_pct": proj.get("Offer_Discount_Pct"),
+                "indicative_demo_price_min_inr": demo_price_range[0] if demo_price_range else None,
+                "indicative_demo_price_max_inr": demo_price_range[1] if demo_price_range else None,
+                "indicative_demo_price_configuration": demo_price_configuration,
                 "possession_status": proj.get("Possession_Status"),
-                "amenities": proj.get("Demo_Amenities_Display") or proj.get("Amenities"),
+                "amenities": (proj.get("Amenities") or proj.get("Online_Confirmed_Amenities")) if project_is_published_verified else None,
                 "price_range": price_display,
-                "spoken_price_script": self.format_demo_price_script(proj.get("Demo_Project_Price_Range")),
-                "demo_apartments_count": len(matching_apts) if matching_apts else len(apts),
-                "sample_apartment": matching_apts[0] if matching_apts else (apts[0] if apts else None),
+                "spoken_price_script": spoken_price,
+                "demo_apartments_count": (len(matching_cfgs) if is_publishable else (len(matching_apts) if matching_apts else len(apts))),
+                "sample_apartment": None if is_publishable else (matching_apts[0] if matching_apts else (apts[0] if apts else None)),
                 "official_url": proj.get("Official_Project_Page_URL") or proj.get("Amenities_Official_Source_URL"),
-                "images": {
-                    "exterior_front": proj.get("Exterior_Front_Image_URL"),
-                    "exterior_second": proj.get("Exterior_Second_Image_URL"),
-                    "interior_living": proj.get("Interior_Living_Image_URL"),
-                    "interior_bedroom": proj.get("Interior_Bedroom_Image_URL"),
-                    "mode": proj.get("Image_Mode") or "DEMO_REPRESENTATIVE",
-                    "disclaimer": "Representative demo image, not developer photograph",
-                },
+                "images": (
+                    [
+                        {
+                            "label": img.get("Image_Role"),
+                            "category": img.get("Image_Category"),
+                            "amenity_name": img.get("Amenity_Name"),
+                            "url": img.get("Image_URL"),
+                            "image_mode": img.get("Image_Mode"),
+                            "image_verification_status": img.get("Image_Verification_Status"),
+                            "project_id": proj_id,
+                        }
+                        for img in project_image_records
+                        if img.get("Image_URL")
+                    ]
+                    if is_updated else {
+                        "exterior_front": role_images.get("exterior_front") or proj.get("Exterior_Front_Image_URL"),
+                        "exterior_second": role_images.get("exterior_second") or proj.get("Exterior_Second_Image_URL"),
+                        "interior_living": role_images.get("interior_living") or proj.get("Interior_Living_Image_URL"),
+                        "interior_bedroom": role_images.get("interior_bedroom") or proj.get("Interior_Bedroom_Image_URL"),
+                        "mode": image_metadata.get("Image_Mode") or proj.get("Image_Mode") or "DEMO_REPRESENTATIVE",
+                        "disclaimer": "Representative demo image, not developer photograph",
+                        "verification_status": image_metadata.get("Image_Verification_Status") or proj.get("Image_Verification_Status"),
+                        "source": image_metadata.get("Image_Source") or proj.get("Image_Source"),
+                        "image_type": image_metadata.get("Image_Type") or proj.get("Image_Type"),
+                    }
+                ),
+                "image_mode": image_metadata.get("Image_Mode") or proj.get("Image_Mode") or "DEMO_REPRESENTATIVE",
+                "image_verification_status": image_metadata.get("Image_Verification_Status") or proj.get("Image_Verification_Status"),
+                "image_source": image_metadata.get("Image_Source") or proj.get("Image_Source"),
                 "image_urls": img_list,
                 "is_demo_mode": True,
             })
@@ -490,18 +1018,39 @@ class DemoDatasetService:
         return results
 
     def format_demo_price_script(self, raw_price_range: Optional[str]) -> str:
-        """
-        Formats demo price strictly according to Step 3 specification:
-        'For this demo, the estimated price is around {price_range}. The actual selling price may vary.'
-        """
-        if not raw_price_range or str(raw_price_range).strip() in ("", "None", "null", "N/A"):
-            return "For this demo, estimated pricing information is being researched. The actual selling price may vary."
-
+        """Only speak a configured numeric demo price; never narrate placeholders."""
+        if not raw_price_range:
+            return "Price information is currently unavailable."
         clean_range = str(raw_price_range).strip()
-        # Clean currency symbol redundancy for spoken clarity, but PRESERVE decimal points (e.g. 1.25 Cr)
-        clean_range = re.sub(r"(?i)\b(inr|rs\.?)\b|[₹]", "", clean_range).strip()
+        if not re.search(r"\d", clean_range) or re.search(r"(?i)not\s+applicable|\bn/?a\b|available on request", clean_range):
+            return "Price information is currently unavailable."
+        if not re.search(r"(?i)(?:\b(?:cr|crore|crores|lakh|lakhs|lac|lacs|million|mn|k)\b|₹|\binr\b|\$|€|£)", clean_range):
+            return "Price information is currently unavailable."
         clean_range = re.sub(r"\s+", " ", clean_range)
-        return f"For this demo, the estimated price is around {clean_range}. The actual selling price may vary."
+        return f"Indicative demo price: {clean_range}. This is not an official seller quotation."
+
+    @staticmethod
+    def _valid_configured_price_range(minimum: Any, maximum: Any) -> Optional[Tuple[float, float]]:
+        try:
+            low = float(minimum)
+            high = float(maximum)
+        except (TypeError, ValueError):
+            return None
+        if low <= 0 or high < low:
+            return None
+        return low, high
+
+    @staticmethod
+    def _format_numeric_price_range(price_range: Optional[Tuple[float, float]]) -> Optional[str]:
+        if not price_range:
+            return None
+        low, high = price_range
+        return f"INR {low:,.0f}" if low == high else f"INR {low:,.0f}–{high:,.0f}"
+
+    def _configured_demo_price_text(self, raw_range: Any, minimum: Any, maximum: Any) -> Optional[str]:
+        if self.format_demo_price_script(raw_range) != "Price information is currently unavailable.":
+            return str(raw_range)
+        return self._format_numeric_price_range(self._valid_configured_price_range(minimum, maximum))
 
     def get_property_details(self, identifier: str) -> Optional[Dict[str, Any]]:
         """
@@ -533,34 +1082,88 @@ class DemoDatasetService:
         if not proj:
             return None
 
+        is_publishable = self._is_publishable_project(proj)
+        if not is_publishable and not self._development_preview_enabled():
+            return None
+
         cfgs = self.project_configurations.get(proj_id, [])
+        if is_publishable:
+            cfgs = [
+                cfg for cfg in cfgs
+                if str(cfg.get("Verification_Status") or "").strip().lower() == "verified"
+                and cfg.get("Publish_To_AI") is True
+            ]
         apts = self.project_demo_apartments.get(proj_id, [])
         gallery = self.get_property_gallery(proj_id)
+        is_updated = bool(proj.get("is_updated_catalog"))
+        project_price_range = proj.get("Price_Formatted") if is_updated else proj.get("Demo_Project_Price_Range")
+        if is_updated:
+            spoken_price = (
+                f"The catalog price is {project_price_range}."
+                if project_price_range else "Price information is currently unavailable."
+            )
+        else:
+            if self.format_demo_price_script(project_price_range) == "Price information is currently unavailable.":
+                project_price_range = self._format_numeric_price_range(
+                    self._valid_configured_price_range(
+                        proj.get("Demo_Project_Price_Min_INR"), proj.get("Demo_Project_Price_Max_INR")
+                    )
+                )
+            spoken_price = self.format_demo_price_script(project_price_range)
 
         return {
             "project_id": proj_id,
             "project_name": proj.get("Project_Name"),
             "developer_name": proj.get("Developer_Name"),
+            "consultant_name": proj.get("Consultant_Name") or proj.get("Developer_Name"),
             "city": proj.get("City"),
+            "state": proj.get("State"),
             "locality": proj.get("Locality"),
             "full_address": proj.get("Full_Address"),
+            "source_sheet": proj.get("Source_Sheet"),
+            "catalog_group": proj.get("Catalog_Group"),
+            "property_category": proj.get("Property_Category"),
+            "project_type": proj.get("Project_Type"),
+            "featured_bhk": proj.get("Featured_BHK"),
+            "area_sqft": proj.get("Area_Sqft"),
+            "is_updated_catalog": is_updated,
             "project_overview": proj.get("Project_Overview"),
+            "verification_status": proj.get("Verification_Status"),
+            "publish_to_ai": proj.get("Publish_To_AI") is True,
+            "is_demo_preview": not is_publishable,
+            "listing_disclaimer": (
+                "Indicative catalog pricing; exact unit availability and terms to be confirmed."
+                if is_updated else (
+                    "Unverified Development demo preview. This is not a published or confirmed available listing."
+                    if not is_publishable else None
+                )
+            ),
             "possession_status": proj.get("Possession_Status"),
             "rera_number": proj.get("RERA_Number"),
-            "amenities": proj.get("Demo_Amenities_Display") or proj.get("Amenities"),
-            "estimated_price_range": proj.get("Demo_Project_Price_Range"),
-            "spoken_demo_price": self.format_demo_price_script(proj.get("Demo_Project_Price_Range")),
+            "key_features": proj.get("Key_Features") if is_publishable else None,
+            "amenities": (proj.get("Amenities") or proj.get("Online_Confirmed_Amenities")) if is_publishable else None,
+            "offer_details": proj.get("Offer_Details"),
+            "offer_discount_pct": proj.get("Offer_Discount_Pct"),
+            "price": proj.get("price") if is_updated else None,
+            "exact_price_inr": proj.get("price") if is_updated else None,
+            "exact_price_verified": bool(is_updated and proj.get("price") and float(proj.get("price")) > 0),
+            "estimated_price_range": project_price_range,
+            "spoken_demo_price": spoken_price,
             "configurations": [
                 {
                     "configuration_id": c.get("Configuration_ID"),
                     "bhk": c.get("BHK"),
                     "description": c.get("Configuration_Description"),
-                    "estimated_price_range": c.get("Demo_Price_Range"),
-                    "spoken_price": self.format_demo_price_script(c.get("Demo_Price_Range")),
+                    "estimated_price_range": self._configured_demo_price_text(
+                        c.get("Demo_Price_Range"), c.get("Demo_Price_Min_INR"), c.get("Demo_Price_Max_INR")
+                    ),
+                    "spoken_price": self.format_demo_price_script(self._configured_demo_price_text(
+                        c.get("Demo_Price_Range"), c.get("Demo_Price_Min_INR"), c.get("Demo_Price_Max_INR")
+                    )),
                 }
                 for c in cfgs
             ],
-            "demo_apartments": [
+            "demo_apartments": [] if is_publishable else [
                 {
                     "apartment_id": a.get("Demo_Apartment_ID"),
                     "variant": a.get("Apartment_Variant"),
@@ -596,11 +1199,44 @@ class DemoDatasetService:
         chosen_range = None
         chosen_entity = details["project_name"]
 
+        if details.get("is_updated_catalog"):
+            featured_str = str(details.get("featured_bhk") or "").strip()
+            feat_m = re.search(r"\b(\d+)\s*bhk\b", featured_str, flags=re.IGNORECASE)
+            feat_int = int(feat_m.group(1)) if feat_m else None
+            if bhk is not None and feat_int is not None and feat_int != bhk:
+                feat_compact = f"{feat_int}BHK" if feat_int else featured_str.replace(" ", "")
+                msg = (
+                    f"{feat_compact} featured price: {details['estimated_price_range']}. "
+                    f"{bhk}BHK price: not recorded."
+                )
+                return {
+                    "success": True,
+                    "price_available_for_bhk": False,
+                    "project_name": details["project_name"],
+                    "entity": f"{bhk}BHK at {details['project_name']}",
+                    "bhk": bhk,
+                    "featured_bhk": featured_str,
+                    "featured_bhk_price": details["estimated_price_range"],
+                    "estimated_price_range": None,
+                    "spoken_price_script": msg,
+                    "is_demo_mode": True,
+                }
+            return {
+                "success": True,
+                "price_available_for_bhk": True,
+                "project_name": details["project_name"],
+                "entity": chosen_entity,
+                "bhk": bhk,
+                "estimated_price_range": details["estimated_price_range"],
+                "spoken_price_script": details["spoken_demo_price"],
+                "is_demo_mode": True,
+            }
+
         if bhk is not None:
             # Check demo apartments first for exact BHK
             proj_id = details["project_id"]
             apts = self.project_demo_apartments.get(proj_id, [])
-            for a in apts:
+            for a in ([] if details.get("publish_to_ai") and str(details.get("verification_status", "")).lower() == "verified" else apts):
                 if str(a.get("BHK_DEMO")) == str(bhk):
                     chosen_range = a.get("Spoken_Price_Range_DEMO") or a.get("Price_Min_INR_DEMO")
                     chosen_entity = f"{bhk}BHK at {details['project_name']}"
@@ -617,10 +1253,16 @@ class DemoDatasetService:
         if not chosen_range:
             chosen_range = details["estimated_price_range"]
 
+        if isinstance(chosen_range, (int, float)):
+            numeric_range = self._valid_configured_price_range(chosen_range, chosen_range)
+            chosen_range = self._format_numeric_price_range(numeric_range)
+
         spoken_script = self.format_demo_price_script(chosen_range)
 
+        price_available = spoken_script != "Price information is currently unavailable."
         return {
-            "success": True,
+            "success": price_available,
+            "error": None if price_available else "Price information is currently unavailable.",
             "project_name": details["project_name"],
             "entity": chosen_entity,
             "bhk": bhk,
@@ -686,48 +1328,162 @@ class DemoDatasetService:
         matches.sort(key=lambda x: x[0], reverse=True)
         return [item[1] for item in matches[:limit]]
 
-    def get_property_gallery(self, project_id: str) -> Dict[str, Any]:
+    def get_property_gallery(self, project_id: str, image_filter: Optional[str] = None) -> Dict[str, Any]:
         """
-        Returns 4 representative images for the project if available.
+        Returns representative/approved images for the project if available.
         """
-        return self.get_property_images(project_id)
+        return self.get_property_images(project_id, image_filter=image_filter)
 
-    def get_property_images(self, identifier: str) -> Dict[str, Any]:
+    def get_property_location(self, identifier: str, include_nearby_query: bool = False) -> Dict[str, Any]:
         """
-        Retrieves 4 representative property images (Exterior Front, Exterior Second,
-        Interior Living, Interior Bedroom) for a project ID or project name.
-        Enforces clear demo disclaimer: 'Representative demo image, not official developer photograph'.
+        Retrieves verified recorded location, full address, and Google Maps link
+        for an exact Project_ID or project name without inventing coordinates or nearby distances.
         """
-        proj = None
-        proj_id = None
-        # 1. Exact match on Project_ID
-        if identifier in self.projects:
-            proj_id = identifier
-            proj = self.projects[proj_id]
-        elif identifier in self.all_projects:
-            proj_id = identifier
-            proj = self.all_projects[proj_id]
-        # 2. Match by normalized project name
-        elif identifier.lower() in self.project_name_index:
-            proj_id = self.project_name_index[identifier.lower()]
-            proj = self.projects.get(proj_id) or self.all_projects.get(proj_id)
-        else:
-            # 3. Substring match
-            for name, pid in self.project_name_index.items():
-                if identifier.lower() in name or name in identifier.lower():
-                    proj_id = pid
-                    proj = self.projects.get(pid) or self.all_projects.get(pid)
-                    break
-
+        ident = str(identifier or "").strip()
+        if not ident:
+            return {
+                "success": False,
+                "error": "No property is currently selected. Please specify which property's location you mean.",
+            }
+        proj = self.projects.get(ident) or self.all_projects.get(ident)
+        if not proj:
+            pid = self.project_name_index.get(ident.lower())
+            if not pid:
+                for pname, candidate_id in self.project_name_index.items():
+                    if ident.lower() in pname or pname in ident.lower():
+                        pid = candidate_id
+                        break
+            if pid:
+                proj = self.projects.get(pid) or self.all_projects.get(pid)
         if not proj:
             return {
                 "success": False,
+                "error": f"Property '{ident}' was not found in the active catalog.",
+            }
+
+        pid = str(proj.get("Project_ID") or ident).strip()
+        pname = str(proj.get("Project_Name") or pid).strip()
+        city = str(proj.get("City") or "").strip()
+        locality = str(proj.get("Locality") or "").strip()
+        state = str(proj.get("State") or "").strip()
+        pincode = str(proj.get("Pincode") or "").strip()
+        full_address = str(proj.get("Full_Address") or "").strip()
+
+        # Verify address precision before constructing a Google Maps destination URL
+        address_precision_sufficient = bool(
+            full_address
+            and len(full_address) >= 12
+            and (not city or city.lower() in full_address.lower())
+            and (not locality or locality.lower() in full_address.lower())
+        )
+        google_maps_url = (
+            f"https://www.google.com/maps/search/?api=1&query={quote_plus(full_address)}"
+            if address_precision_sufficient
+            else None
+        )
+
+        nearby_facilities_note = (
+            "Verified nearby schools, hospitals, transport hubs, and distances are not available in the current property record."
+        )
+        if not full_address:
+            voice_summary = (
+                f"{pname} is located in {locality}, {city}."
+                if locality and city
+                else f"The full street address for {pname} is not recorded."
+            )
+        elif not address_precision_sufficient:
+            voice_summary = (
+                f"{pname} is recorded at {full_address}. Note: this recorded address is not sufficiently detailed for turn-by-turn map navigation."
+            )
+        else:
+            voice_summary = f"{pname} is located at {full_address}."
+
+        if include_nearby_query:
+            voice_summary += f" {nearby_facilities_note}"
+
+        return {
+            "success": True,
+            "project_id": pid,
+            "project_name": pname,
+            "city": city,
+            "locality": locality,
+            "state": state,
+            "pincode": pincode or None,
+            "full_address": full_address or None,
+            "address_precision_sufficient": address_precision_sufficient,
+            "google_maps_url": google_maps_url,
+            "nearby_facilities_verified": False,
+            "nearby_facilities_note": nearby_facilities_note,
+            "voice_summary": voice_summary,
+        }
+
+    @staticmethod
+    def classify_image_intent(image_filter: Optional[str]) -> str:
+        """
+        Deterministically classifies an image filter or customer image request into
+        one of the canonical Phase 2 image intents. Never silently expands narrow intents.
+        """
+        f_low = str(image_filter or "").strip().lower()
+        upper_raw = str(image_filter or "").strip().upper()
+        if upper_raw in IMAGE_INTENT_CATEGORIES:
+            return upper_raw
+        if not f_low or f_low in {
+            "front elevation", "front_elevation", "elevation",
+            "apartment pictures", "show apartment pictures", "pictures", "photos", "pics", "images", "default",
+        }:
+            return "FRONT_ELEVATION"
+        if "all property images" in f_low or f_low in {"all", "all images", "all photos", "all available photos", "all_images_explicit"}:
+            return "ALL_IMAGES_EXPLICIT"
+        if ("exterior" in f_low and "interior" in f_low) or f_low == "exterior_interior":
+            return "EXTERIOR_AND_INTERIOR"
+        if "swimming pool" in f_low or f_low == "pool":
+            return "SWIMMING_POOL"
+        if "gym" in f_low or "fitness" in f_low:
+            return "GYM"
+        if "parking" in f_low:
+            return "PARKING"
+        if "clubhouse" in f_low or "club house" in f_low:
+            return "CLUBHOUSE"
+        if "bedroom" in f_low:
+            return "BEDROOM"
+        if "living room" in f_low or "living_room" in f_low:
+            return "LIVING_ROOM"
+        if "kitchen" in f_low:
+            return "KITCHEN"
+        if "bathroom" in f_low or "bath room" in f_low:
+            return "BATHROOM"
+        if any(tok in f_low for tok in ("interior", "interiors", "inside")):
+            return "INTERIOR"
+        if any(tok in f_low for tok in ("exterior", "exteriors", "outside", "building", "facade")):
+            return "EXTERIOR"
+        if any(tok in f_low for tok in ("amenit", "facilit")):
+            return "OTHER_AMENITY"
+        return "OTHER_AMENITY"
+
+    def get_property_images(self, identifier: str, image_filter: Optional[str] = None) -> Dict[str, Any]:
+        """Return project-matched image records linked to the exact project ID."""
+        proj_id = str(identifier or "").strip()
+        proj = self.projects.get(proj_id) or self.all_projects.get(proj_id)
+        if not proj or str(proj.get("Project_ID") or "").strip() != proj_id:
+            return {
+                "success": False,
                 "has_images": False,
-                "project_name": identifier,
-                "error": f"Property '{identifier}' not found in active dataset.",
+                "project_name": proj_id,
+                "error": f"Property ID '{proj_id}' not found in active dataset.",
                 "images": [],
                 "official_url": None,
-                "message": f"I couldn't locate '{identifier}' in our portfolio. You can ask for projects in Gurugram, Bengaluru, Mumbai, or Pune.",
+                "message": "This property ID is not available in the active listing set.",
+            }
+
+        if not self._is_publishable_project(proj) and not self._development_preview_enabled():
+            return {
+                "success": False,
+                "has_images": False,
+                "project_id": proj_id,
+                "project_name": proj.get("Project_Name") or proj_id,
+                "images": [],
+                "error": "This project is not published as a verified customer listing.",
+                "message": "Pictures are unavailable because this project is not a published verified listing.",
             }
 
         project_name = proj.get("Project_Name") or identifier
@@ -735,59 +1491,139 @@ class DemoDatasetService:
         locality = proj.get("Locality") or ""
         developer = proj.get("Developer_Name") or ""
         official_url = proj.get("Official_Project_Page_URL") or proj.get("Amenities_Official_Source_URL")
+        is_updated = bool(proj.get("is_updated_catalog"))
 
-        # 4 representative images
-        ext_front = proj.get("Exterior_Front_Image_URL")
-        ext_second = proj.get("Exterior_Second_Image_URL")
-        int_living = proj.get("Interior_Living_Image_URL")
-        int_bed = proj.get("Interior_Bedroom_Image_URL")
-
+        # Never show curated stock/representative assets as official photographs on legacy records;
+        # for updated catalog records, validate direct project-mapped image URLs and label as illustrative.
         image_items = []
-        if ext_front:
+        seen_image_urls = set()
+        for image in self.project_images.get(proj_id, []):
+            image_mode = str(image.get("Image_Mode") or "").strip().upper()
+            image_status = str(image.get("Image_Verification_Status") or "").strip().upper()
+            if is_updated:
+                if image_mode != "CATALOG_ILLUSTRATIVE" or image_status != "APPROVED_ILLUSTRATIVE":
+                    continue
+            else:
+                if image_mode not in {"OFFICIAL", "OFFICIAL_VERIFIED", "VERIFIED_OFFICIAL"}:
+                    continue
+                if image_status not in {"VERIFIED", "APPROVED", "VERIFIED_OFFICIAL"}:
+                    continue
+            image_url = str(image.get("Image_URL") or "").strip()
+            if not image_url or image_url in seen_image_urls:
+                continue
+            if not is_updated:
+                linked_project_ids = {
+                    linked_id
+                    for linked_id, linked_records in self.project_images.items()
+                    if linked_id != proj_id and any(
+                        str(record.get("Image_URL") or "").strip() == image_url
+                        for record in linked_records
+                    )
+                }
+                if linked_project_ids:
+                    continue
+            seen_image_urls.add(image_url)
+            image_role = str(image.get("Image_Role") or "Project Image").replace("_", " ").strip()
+            image_cat = str(image.get("Image_Category") or "").strip().lower()
+            amenity_name = str(image.get("Amenity_Name") or "").strip()
             image_items.append({
-                "label": "Building Facade (Exterior Front)",
-                "category": "Exterior Front",
-                "url": ext_front,
-                "description": f"Representative architecture and facade of {project_name}"
-            })
-        if ext_second:
-            image_items.append({
-                "label": "Community Entrance & Grounds",
-                "category": "Exterior Community",
-                "url": ext_second,
-                "description": f"Representative landscaping and entrance grounds for {project_name}"
-            })
-        if int_living:
-            image_items.append({
-                "label": "Living Room & Lounge Area",
-                "category": "Interior Living",
-                "url": int_living,
-                "description": f"Representative open living layout and natural lighting at {project_name}"
-            })
-        if int_bed:
-            image_items.append({
-                "label": "Master Bedroom Suite",
-                "category": "Interior Bedroom",
-                "url": int_bed,
-                "description": f"Representative master bedroom aesthetic and finish for {project_name}"
+                "label": image_role if is_updated else image_role.title(),
+                "category": image_cat or image_role,
+                "amenity_name": amenity_name or None,
+                "url": image_url,
+                "description": (
+                    f"Representative {image_role.lower()} image for {project_name}."
+                    if is_updated else f"Verified official {image_role.lower()} photograph."
+                ),
+                "image_mode": image_mode,
+                "image_verification_status": image.get("Image_Verification_Status"),
+                "image_source": image.get("Image_Source"),
+                "project_id": proj_id,
             })
 
-        # Fallback to demo apartment image or JSON assets if columns were empty
-        if not image_items:
-            apts = self.project_demo_apartments.get(proj_id, [])
-            for a in apts:
-                img = a.get("Image_URL")
-                if img and str(img).startswith("http") and not any(it["url"] == img for it in image_items):
-                    image_items.append({
-                        "label": f"Representative Unit {a.get('Apartment_Variant') or ''}",
-                        "category": "Interior",
-                        "url": str(img),
-                        "description": "Representative apartment layout"
-                    })
-                if len(image_items) >= 4:
-                    break
+        image_intent = self.classify_image_intent(image_filter)
+        if is_updated:
+            f_low = str(image_filter or "").strip().lower()
+            if image_intent == "FRONT_ELEVATION":
+                # Critical rule: Exterior_1_URL must NOT be assumed to represent front elevation.
+                # Only return items explicitly verified with category == "front_elevation".
+                image_items = [item for item in image_items if item.get("category") == "front_elevation"]
+            elif image_intent == "ALL_IMAGES_EXPLICIT":
+                pass  # Return all available verified categories
+            elif image_intent == "EXTERIOR_AND_INTERIOR":
+                image_items = [item for item in image_items if item.get("category") in {"exterior", "interior"}]
+            elif image_intent == "EXTERIOR":
+                image_items = [item for item in image_items if item.get("category") == "exterior"]
+            elif image_intent == "INTERIOR":
+                image_items = [item for item in image_items if item.get("category") == "interior"]
+            elif image_intent in {"BEDROOM", "LIVING_ROOM", "KITCHEN", "BATHROOM"}:
+                target_sub = image_intent.lower().replace("_", " ")
+                image_items = [
+                    item for item in image_items
+                    if item.get("category") == image_intent.lower()
+                    or target_sub in str(item.get("label") or "").lower()
+                ]
+            elif image_intent in {"SWIMMING_POOL", "GYM", "PARKING", "CLUBHOUSE"}:
+                target_kw = image_intent.lower().replace("_", " ")
+                image_items = [
+                    item for item in image_items
+                    if item.get("category") == "amenity"
+                    and (
+                        target_kw in str(item.get("amenity_name") or "").lower()
+                        or target_kw in str(item.get("label") or "").lower()
+                    )
+                ]
+            elif image_intent == "OTHER_AMENITY":
+                if any(tok in f_low for tok in ("amenit", "facilit")):
+                    image_items = [item for item in image_items if item.get("category") == "amenity"]
+                else:
+                    image_items = [
+                        item for item in image_items
+                        if item.get("category") == "amenity"
+                        and (
+                            f_low in str(item.get("label") or "").lower()
+                            or f_low in str(item.get("amenity_name") or "").lower()
+                        )
+                    ]
+        elif image_filter and image_items:
+            f_low = str(image_filter).strip().lower()
+            filtered = [
+                item for item in image_items
+                if f_low in str(item.get("label") or "").lower()
+                or f_low in str(item.get("category") or "").lower()
+                or f_low in str(item.get("amenity_name") or "").lower()
+                or ("bedroom" in f_low and item.get("category") == "interior")
+                or ("amenit" in f_low and item.get("category") == "amenity")
+            ]
+            if filtered:
+                image_items = filtered
 
         urls_only = [item["url"] for item in image_items]
+        unavailable_amenities = [
+            str(image.get("Amenity_Name") or image.get("Image_Role") or "").strip()
+            for image in self.project_images.get(proj_id, [])
+            if str(image.get("Image_Category") or "").strip().lower() == "amenity"
+            and not str(image.get("Image_URL") or "").strip()
+        ]
+        unavailable_reason = None
+        if not image_items:
+            logger.warning("No verified official photographs are linked to property ID %s", proj_id)
+            if is_updated and image_intent == "FRONT_ELEVATION":
+                unavailable_reason = f"No verified front elevation photograph is currently available for {project_name}."
+            elif is_updated and image_intent in {"BEDROOM", "LIVING_ROOM", "KITCHEN", "BATHROOM"}:
+                room_label = image_intent.lower().replace("_", " ")
+                unavailable_reason = f"No verified {room_label} images are currently available for {project_name}."
+            elif is_updated and image_filter:
+                f_clean = str(image_filter).strip()
+                if any(tok in f_clean.lower() for tok in ("amenit", "facilit")):
+                    unavailable_reason = (
+                        f"No amenity images are currently available for {project_name}"
+                        + (f" ({', '.join(unavailable_amenities)} unavailable)." if unavailable_amenities else ".")
+                    )
+                else:
+                    unavailable_reason = f"No {f_clean} images are currently available for {project_name}."
+            else:
+                unavailable_reason = f"No illustrative images are currently available for {project_name}."
 
         return {
             "success": True,
@@ -800,12 +1636,24 @@ class DemoDatasetService:
             "total_images": len(image_items),
             "images": image_items,
             "image_urls": urls_only,
-            "disclaimer": "Representative demo images, not official developer photographs",
-            "image_mode": proj.get("Image_Mode") or "DEMO_REPRESENTATIVE",
-            "image_source": proj.get("Image_Source") or "Curated Architectural Photography (Unsplash)",
+            "missing_photo_project_ids": [] if image_items else [proj_id],
+            "photo_status": "available" if image_items else "unavailable",
+            "image_intent": image_intent,
+            "image_filter": image_filter,
+            "unavailable_amenities": unavailable_amenities,
+            "unavailable_reason": unavailable_reason,
+            "image_mode": image_items[0].get("image_mode") if image_items else None,
+            "image_verification_status": image_items[0].get("image_verification_status") if image_items else None,
+            "image_source": image_items[0].get("image_source") if image_items else None,
             "official_url": official_url,
-            "message": f"Displaying {len(image_items)} representative demo pictures for {project_name} in {city}.",
-            "spoken_summary": f"I have brought up representative pictures of {project_name} on your screen, featuring the building facade, grounds, and living spaces.",
+            "message": (
+                (
+                    f"Showing {len(image_items)} illustrative reference pictures for {project_name}."
+                    if is_updated
+                    else f"Displaying {len(image_items)} verified official photographs for {project_name}."
+                )
+                if image_items else (unavailable_reason or f"Photos unavailable for property ID {proj_id} ({project_name}).")
+            ),
         }
 
     def get_dataset_summary(self, city_filter: Optional[str] = None) -> Dict[str, Any]:
@@ -813,12 +1661,16 @@ class DemoDatasetService:
         Dynamically calculates verified project counts, unique cities, and representative image stats
         from the active dataset. Guarantees 100% grounded answers to questions about dataset scope.
         """
-        total_projects = len(self.projects)
+        published_projects = {
+            pid: project for pid, project in self.projects.items()
+            if self._is_publishable_project(project)
+        }
+        total_projects = len(published_projects)
         city_counts: Dict[str, int] = {}
         city_developers: Dict[str, set] = {}
         city_bhk_types: Dict[str, set] = {}
 
-        for pid, p in self.projects.items():
+        for pid, p in published_projects.items():
             c = str(p.get("City") or "Unknown").strip()
             city_counts[c] = city_counts.get(c, 0) + 1
             dev = str(p.get("Developer_Name") or "").strip()
@@ -827,8 +1679,12 @@ class DemoDatasetService:
 
         for cid, cfg in self.configurations.items():
             pid = str(cfg.get("Project_ID") or "")
-            proj = self.projects.get(pid)
-            if proj:
+            proj = published_projects.get(pid)
+            if (
+                proj
+                and str(cfg.get("Verification_Status") or "").strip().lower() == "verified"
+                and cfg.get("Publish_To_AI") is True
+            ):
                 c = str(proj.get("City") or "Unknown").strip()
                 bhk = cfg.get("BHK")
                 if bhk:
@@ -878,6 +1734,7 @@ class DemoDatasetService:
         # Overall summary
         top_cities = sorted(city_counts.items(), key=lambda x: x[1], reverse=True)[:5]
         city_breakdown_str = ", ".join([f"{c}: {n} projects" for c, n in top_cities])
+        category_catalog = self.get_property_category_catalog()
 
         return {
             "success": True,
@@ -886,8 +1743,119 @@ class DemoDatasetService:
             "total_representative_images": total_images,
             "top_cities": [{"city": c, "project_count": n} for c, n in top_cities],
             "all_city_counts": city_counts,
+            "supported_categories": category_catalog["supported_categories"],
+            "category_catalog": category_catalog["categories"],
+            "category_voice_summary": category_catalog["voice_summary"],
             "voice_summary": (
                 f"Our active real estate portfolio contains {total_projects} verified projects across {unique_cities_count} major Indian cities, "
                 f"with {total_images} representative property images. Our largest selections are in {city_breakdown_str}."
             ),
+        }
+
+    @staticmethod
+    def _matches_property_type_filter(
+        target_type: str,
+        effective_categories: set,
+        combined_type: str,
+        config_raw: str = "",
+    ) -> bool:
+        t = target_type.lower().strip()
+        if t in {"residential", "commercial", "industrial"}:
+            return t in effective_categories
+        if t in {"apartments", "apartment"}:
+            return "apartment" in combined_type and "mixed" not in combined_type
+        if t in {"mixed", "mixed-use", "mixed use", "mixed development", "mixed properties"}:
+            return "mixed" in combined_type
+        if "villa plot" in t:
+            return "villa plot" in combined_type
+        if t in {"villa", "villas"}:
+            return "villa" in combined_type and "villa plot" not in combined_type
+        if t in {"plot", "plots", "residential plot", "residential plots"}:
+            return "plot" in combined_type
+        if t in {"independent floor", "independent floors", "floor", "floors"}:
+            return "floor" in combined_type
+        if "township" in t or "integrated city" in t:
+            return "township" in combined_type or "integrated city" in combined_type
+        if t in {"office", "offices", "commercial office", "commercial offices"}:
+            return "office" in combined_type or "business centre" in combined_type
+        if t in {"retail", "mall", "shopping mall", "shopping malls"}:
+            return "retail" in combined_type or "mall" in combined_type
+        if "penthouse" in t:
+            return "penthouse" in combined_type or "penthouse" in config_raw
+        return t in combined_type
+
+    def count_catalog_category_matches(self, property_type: str) -> int:
+        if not property_type:
+            return 0
+        count = 0
+        for proj in self.projects.values():
+            declared = self._category_tags(proj.get("Property_Category"))
+            proj_type_tags = self._category_tags(proj.get("Project_Type"))
+            effective = declared or proj_type_tags
+            combined = f"{str(proj.get('Property_Category') or '').lower()} {str(proj.get('Project_Type') or '').lower()}"
+            config_raw = str(proj.get("Configuration") or "").lower()
+            if self._matches_property_type_filter(property_type, effective, combined, config_raw):
+                count += 1
+        return count
+
+    def get_property_category_catalog(self) -> Dict[str, Any]:
+        """Derives supported property categories directly from the master project records."""
+        definitions = [
+            ("residential_apartments", "Residential apartments", lambda cat, ptype, cfg: "apartment" in ptype),
+            ("penthouses", "Penthouses", lambda cat, ptype, cfg: "penthouse" in ptype or "penthouse" in cfg),
+            ("villas", "Villas and mixed villa/apartment projects", lambda cat, ptype, cfg: "villa" in ptype and "villa plot" not in ptype),
+            ("independent_floors", "Independent floors", lambda cat, ptype, cfg: "floor" in ptype),
+            ("residential_plots", "Residential plots", lambda cat, ptype, cfg: "residential plot" in ptype),
+            ("villa_plots", "Villa plots", lambda cat, ptype, cfg: "villa plot" in ptype),
+            ("integrated_townships", "Integrated townships", lambda cat, ptype, cfg: "township" in ptype or "integrated city" in ptype),
+            ("commercial_offices", "Commercial offices", lambda cat, ptype, cfg: "office" in ptype),
+            ("retail_malls", "Retail and shopping malls", lambda cat, ptype, cfg: "retail" in ptype or "mall" in ptype),
+            ("mixed_use", "Mixed-use developments", lambda cat, ptype, cfg: "mixed" in cat or "mixed" in ptype or ("office" in ptype and "retail" in ptype) or ("apartment" in ptype and "hotel" in ptype)),
+            ("industrial", "Industrial projects and plots", lambda cat, ptype, cfg: "industrial" in cat or "industrial" in ptype),
+            ("hospitality_specialized", "Hospitality and specialized properties", lambda cat, ptype, cfg: "hotel" in ptype or "data centre" in ptype or "data center" in ptype),
+        ]
+
+        categories: List[Dict[str, Any]] = []
+        for slug, label, matcher in definitions:
+            catalog_count = 0
+            publishable_count = 0
+            for proj in self.projects.values():
+                cat = str(proj.get("Property_Category") or "").lower()
+                ptype = str(proj.get("Project_Type") or "").lower()
+                cfg = str(proj.get("Configuration") or "").lower()
+                if matcher(cat, ptype, cfg):
+                    catalog_count += 1
+                    if self._is_publishable_project(proj):
+                        publishable_count += 1
+            if catalog_count > 0:
+                categories.append({
+                    "id": slug,
+                    "label": label,
+                    "catalog_supported": True,
+                    "publishable_available": publishable_count > 0,
+                    "publishable_count": publishable_count,
+                })
+
+        supported_labels = [c["label"] for c in categories]
+        publishable_labels = [c["label"] for c in categories if c["publishable_available"]]
+        if supported_labels:
+            voice_summary = (
+                "We cover a range of property categories including "
+                + ", ".join(supported_labels[:8])
+                + (f", and {', '.join(supported_labels[8:])}" if len(supported_labels) > 8 else "")
+                + ". "
+                + (
+                    f"Currently, our verified ready-to-recommend listings are in {', '.join(publishable_labels)}, "
+                    "while availability and details for other categories require confirmation. "
+                    if publishable_labels else ""
+                )
+                + "Which type of property are you looking for?"
+            )
+        else:
+            voice_summary = "Which type of property are you looking for?"
+
+        return {
+            "supported_categories": supported_labels,
+            "categories": categories,
+            "voice_summary": voice_summary,
         }

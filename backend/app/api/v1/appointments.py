@@ -6,11 +6,23 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_current_actor, require_role
 from app.db.session import get_db
-from app.models.appointment import Appointment
+from app.models.appointment import Appointment, AppointmentReminder
+from app.models.user import User
+from app.services.real_estate.appointment_booking_service import (
+    book_appointment as svc_book_appointment,
+    cancel_appointment_record as svc_cancel_appointment,
+    cancel_reminders_for_appointment,
+    dispatch_due_reminders as svc_dispatch_due_reminders,
+    ensure_appointment_schema,
+    reschedule_appointment_record as svc_reschedule_appointment,
+)
 from app.services.real_estate.demo_dataset import DemoDatasetService
 
 router = APIRouter(prefix="/appointments", tags=["Appointments & Calendar"])
+
+ADMIN_APPOINTMENT_ROLES = ["admin", "super_owner", "super_admin", "sales_manager"]
 
 STANDARD_SLOTS = [
     "10:00 AM - 11:00 AM",
@@ -23,11 +35,13 @@ STANDARD_SLOTS = [
 
 class AppointmentSchema(BaseModel):
     id: uuid.UUID
+    visiting_id: Optional[str] = None
     customer_id: Optional[uuid.UUID] = None
     customer_name: str
     contact_number: Optional[str] = None
     project_id: str
     property_name: str
+    property_address: Optional[str] = None
     city: str
     visit_date: date
     visit_time: str
@@ -40,6 +54,21 @@ class AppointmentSchema(BaseModel):
     assigned_agent: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class AppointmentReminderSchema(BaseModel):
+    id: uuid.UUID
+    appointment_id: uuid.UUID
+    visiting_id: str
+    reminder_type: str
+    scheduled_for: datetime
+    delivery_status: str
+    delivered_at: Optional[datetime] = None
+    failure_reason: Optional[str] = None
+    message: str
 
     class Config:
         from_attributes = True
@@ -64,6 +93,7 @@ class CreateAppointmentRequest(BaseModel):
     appointment_type: Optional[str] = "In-Person Site Visit"
     customer_notes: Optional[str] = None
     assigned_agent: Optional[str] = "Senior Property Advisor"
+    idempotency_key: Optional[str] = None
 
 
 class RescheduleAppointmentRequest(BaseModel):
@@ -91,11 +121,13 @@ def list_appointments(
     search: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    current_admin: User = Depends(require_role(ADMIN_APPOINTMENT_ROLES)),
     db: Session = Depends(get_db),
 ):
     """
     Lists appointments with rich filtering for the Admin Calendar and Booking Management.
     """
+    ensure_appointment_schema(db)
     stmt = select(Appointment)
 
     if status_filter and status_filter.lower() != "all":
@@ -113,6 +145,7 @@ def list_appointments(
         s = f"%{search.strip()}%"
         stmt = stmt.where(
             or_(
+                Appointment.visiting_id.ilike(s),
                 Appointment.customer_name.ilike(s),
                 Appointment.property_name.ilike(s),
                 Appointment.contact_number.ilike(s),
@@ -146,10 +179,35 @@ def list_appointments(
     )
 
 
+@router.get("/reminders", response_model=List[AppointmentReminderSchema])
+def list_appointment_reminders(
+    delivery_status: Optional[str] = Query(None),
+    current_admin: User = Depends(require_role(ADMIN_APPOINTMENT_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Lists scheduled, delivered, failed, and cancelled admin reminders."""
+    ensure_appointment_schema(db)
+    stmt = select(AppointmentReminder)
+    if delivery_status and delivery_status.lower() != "all":
+        stmt = stmt.where(AppointmentReminder.delivery_status == delivery_status.lower())
+    stmt = stmt.order_by(AppointmentReminder.scheduled_for.asc())
+    return db.scalars(stmt).all()
+
+
+@router.post("/reminders/dispatch")
+def dispatch_appointment_reminders(
+    current_admin: User = Depends(require_role(ADMIN_APPOINTMENT_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Evaluates and delivers due 24h / 1h admin reminders for active appointments."""
+    return svc_dispatch_due_reminders(db)
+
+
 @router.get("/slots", response_model=SlotsResponse)
 def get_appointment_slots(
     project_identifier: str = Query(..., description="Project name or ID"),
     target_date: date = Query(..., description="Date to check (YYYY-MM-DD)"),
+    actor=Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
     """
@@ -186,66 +244,47 @@ def get_appointment_slots(
 @router.post("", response_model=AppointmentSchema, status_code=status.HTTP_201_CREATED)
 def create_appointment(
     payload: CreateAppointmentRequest,
+    actor=Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
     """
-    Creates a new appointment with strict double-booking prevention.
+    Creates a new appointment with unique Visiting ID, strict double-booking prevention,
+    idempotency key support, and automatic 24h / 1h admin reminder scheduling.
     """
-    demo_svc = DemoDatasetService.get_instance()
-    details = demo_svc.get_property_details(payload.property_name)
-    proj_id = payload.project_id or (details["project_id"] if details else "PROJ_GEN")
-    proj_name = details["project_name"] if details else payload.property_name
-    city = payload.city or (details.get("city") if details else "Primary Location")
-
-    # Double booking check
-    conflict = db.scalars(
-        select(Appointment).where(
-            or_(
-                Appointment.project_id == proj_id,
-                Appointment.property_name.ilike(f"%{proj_name}%"),
-            ),
-            Appointment.visit_date == payload.visit_date,
-            Appointment.visit_time == payload.visit_time,
-            Appointment.booking_status.in_(["confirmed", "rescheduled"]),
+    actor_type, actor_obj = actor
+    try:
+        return svc_book_appointment(
+            db,
+            customer_name=actor_obj.full_name if actor_type == "customer" and getattr(actor_obj, "full_name", None) else payload.customer_name,
+            contact_number=actor_obj.phone if actor_type == "customer" and getattr(actor_obj, "phone", None) else payload.contact_number,
+            customer_id=actor_obj.id if actor_type == "customer" else None,
+            project_id=payload.project_id,
+            property_name=payload.property_name,
+            city=payload.city,
+            visit_date=payload.visit_date,
+            visit_time=payload.visit_time,
+            appointment_type=payload.appointment_type or "In-Person Site Visit",
+            booking_source="Customer Portal" if actor_type == "customer" else "Admin Portal",
+            customer_notes=payload.customer_notes,
+            assigned_agent=payload.assigned_agent,
+            idempotency_key=payload.idempotency_key,
         )
-    ).first()
-
-    if conflict:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"The time slot '{payload.visit_time}' on {payload.visit_date} for {proj_name} is already booked.",
-        )
-
-    appt = Appointment(
-        id=uuid.uuid4(),
-        customer_name=payload.customer_name,
-        contact_number=payload.contact_number,
-        project_id=proj_id,
-        property_name=proj_name,
-        city=city,
-        visit_date=payload.visit_date,
-        visit_time=payload.visit_time,
-        timezone="Asia/Kolkata",
-        appointment_type=payload.appointment_type or "In-Person Site Visit",
-        booking_status="confirmed",
-        booking_source="Admin Portal",
-        customer_notes=payload.customer_notes,
-        assigned_agent=payload.assigned_agent or "Senior Property Advisor",
-    )
-    db.add(appt)
-    db.commit()
-    db.refresh(appt)
-    return appt
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
 
 @router.get("/{appointment_id}", response_model=AppointmentSchema)
 def get_appointment(
     appointment_id: uuid.UUID,
+    actor=Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
+    actor_type, actor_obj = actor
     appt = db.get(Appointment, appointment_id)
     if not appt:
         raise HTTPException(status_code=404, detail="Appointment not found")
+    if actor_type == "customer" and appt.customer_id != actor_obj.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied to another customer's appointment.")
     return appt
 
 
@@ -253,71 +292,52 @@ def get_appointment(
 def reschedule_appointment(
     appointment_id: uuid.UUID,
     payload: RescheduleAppointmentRequest,
+    actor=Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
     """
-    Reschedules an appointment to a new date and time slot, checking for slot conflict.
+    Reschedules an appointment to a new date and time slot, preserving Visiting ID and updating reminders.
     """
-    appt = db.get(Appointment, appointment_id)
-    if not appt:
-        raise HTTPException(status_code=404, detail="Appointment not found")
-
-    # Conflict check on new date & time slot
-    conflict = db.scalars(
-        select(Appointment).where(
-            Appointment.id != appointment_id,
-            or_(
-                Appointment.project_id == appt.project_id,
-                Appointment.property_name.ilike(f"%{appt.property_name}%"),
-            ),
-            Appointment.visit_date == payload.new_visit_date,
-            Appointment.visit_time == payload.new_visit_time,
-            Appointment.booking_status.in_(["confirmed", "rescheduled"]),
+    actor_type, actor_obj = actor
+    try:
+        return svc_reschedule_appointment(
+            db,
+            identifier=str(appointment_id),
+            new_visit_date=payload.new_visit_date,
+            new_visit_time=payload.new_visit_time,
+            customer_id=actor_obj.id if actor_type == "customer" else None,
+            reschedule_reason=payload.reschedule_reason,
         )
-    ).first()
-
-    if conflict:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"The slot '{payload.new_visit_time}' on {payload.new_visit_date} is already reserved by another customer.",
-        )
-
-    old_date = appt.visit_date
-    old_time = appt.visit_time
-    appt.visit_date = payload.new_visit_date
-    appt.visit_time = payload.new_visit_time
-    appt.booking_status = "rescheduled"
-
-    reason_note = f"\n[Rescheduled from {old_date} {old_time} to {payload.new_visit_date} {payload.new_visit_time}]"
-    if payload.reschedule_reason:
-        reason_note += f" Reason: {payload.reschedule_reason}"
-    appt.customer_notes = (appt.customer_notes or "") + reason_note
-
-    db.commit()
-    db.refresh(appt)
-    return appt
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ValueError as exc:
+        msg = str(exc)
+        code = 404 if "not found" in msg.lower() else status.HTTP_409_CONFLICT
+        raise HTTPException(status_code=code, detail=msg)
 
 
 @router.delete("/{appointment_id}", response_model=AppointmentSchema)
 def cancel_appointment(
     appointment_id: uuid.UUID,
     reason: Optional[str] = Query(None),
+    actor=Depends(get_current_actor),
     db: Session = Depends(get_db),
 ):
     """
-    Cancels an appointment and marks status as 'cancelled'.
+    Cancels an appointment, marks status as 'cancelled', and cancels future reminders.
     """
-    appt = db.get(Appointment, appointment_id)
-    if not appt:
-        raise HTTPException(status_code=404, detail="Appointment not found")
-
-    appt.booking_status = "cancelled"
-    cancel_note = f"\n[Cancelled on {datetime.now(timezone.utc).isoformat()}]"
-    if reason:
-        cancel_note += f" Reason: {reason}"
-    db.commit()
-    db.refresh(appt)
-    return appt
+    actor_type, actor_obj = actor
+    try:
+        return svc_cancel_appointment(
+            db,
+            identifier=str(appointment_id),
+            customer_id=actor_obj.id if actor_type == "customer" else None,
+            reason=reason,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 class UpdateAppointmentStatusRequest(BaseModel):
@@ -328,6 +348,7 @@ class UpdateAppointmentStatusRequest(BaseModel):
 def update_appointment_status(
     appointment_id: uuid.UUID,
     payload: UpdateAppointmentStatusRequest,
+    current_admin: User = Depends(require_role(ADMIN_APPOINTMENT_ROLES)),
     db: Session = Depends(get_db),
 ):
     """
@@ -349,5 +370,7 @@ def update_appointment_status(
     appt.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(appt)
+    if st in {"cancelled", "completed"}:
+        cancel_reminders_for_appointment(db, appt.id)
     return appt
 

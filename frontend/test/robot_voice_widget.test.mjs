@@ -64,7 +64,6 @@ runTest("Strict Voice-Only UI: Zero chat bubbles, zero transcript displays, zero
 
   // Forbidden text chat constructs
   const forbiddenPatterns = [
-    "<input",
     "<textarea",
     "chatHistory",
     "transcriptHistory",
@@ -79,6 +78,7 @@ runTest("Strict Voice-Only UI: Zero chat bubbles, zero transcript displays, zero
     assert(!widgetSrc.includes(pattern), `RobotVoiceWidget must not contain ${pattern}`);
     assert(!customerSrc.includes(pattern), `Customer page must not contain ${pattern}`);
   }
+  assert(!/<input[^>]*type="(text|email|search|password)"/i.test(customerSrc), "Customer page must not contain text-entry inputs");
 
   // Permitted voice-only elements
   assert(widgetSrc.includes("RobotAvatar3D"), "Widget must render 3D Robot Avatar");
@@ -127,8 +127,13 @@ runTest("State machine implements all 10 required states and configuration mappi
 
   // Authentic tool results mapping
   assert.strictEqual(
-    mapBackendEventToRobotState("tool_call_complete", { tool_name: "book_site_visit", success: true }),
+    mapBackendEventToRobotState("tool_call_complete", { tool_name: "book_site_visit", success: true, data: { saved: true } }),
     "HAPPY"
+  );
+  assert.notStrictEqual(
+    mapBackendEventToRobotState("tool_call_complete", { tool_name: "book_site_visit", success: true, data: { simulated: true, saved: false } }),
+    "HAPPY",
+    "A simulated booking must not be presented as a completed appointment"
   );
   assert.strictEqual(
     mapBackendEventToRobotState("tool_call_complete", {
@@ -275,6 +280,16 @@ runTest("VoiceClient transitions states accurately upon receiving user and assis
   assert(voiceClientSrc.includes('this.setState("listening")'), "Must return to listening state when audio playback finishes");
 });
 
+runTest("Offline mock uses browser speech preview and never labels itself Live Stream", () => {
+  const voiceClientSrc = fs.readFileSync(path.join(rootDir, "src/lib/voice-client.ts"), "utf8");
+  const customerSrc = fs.readFileSync(path.join(rootDir, "src/app/customer/page.tsx"), "utf8");
+  assert(voiceClientSrc.includes("window.speechSynthesis.speak(utterance)"));
+  assert(voiceClientSrc.includes('this.driverMode === "mock"') && voiceClientSrc.includes("if (this.driverMode === \"mock\") return"));
+  assert(customerSrc.includes("Offline Preview"));
+  assert(customerSrc.includes("spoken input is not transcribed"));
+  assert(!customerSrc.includes("Live Stream"), "Mock customer UI must not claim a live audio stream");
+});
+
 // ----------------------------------------------------------------------------
 // TEST 14: Comprehensive Audio Teardown and Hardware Release
 // ----------------------------------------------------------------------------
@@ -317,6 +332,7 @@ runTest("Expressive 3D Robot implements full head, neck, movable mouth, expressi
 // ----------------------------------------------------------------------------
 runTest("Animation system smoothly blends poses across all core states and resets speaking animation on audio silence or interruption", () => {
   const avatar3dSrc = fs.readFileSync(path.join(rootDir, "src/components/RobotAvatar3D.tsx"), "utf8");
+  const stylesSrc = fs.readFileSync(path.join(rootDir, "src/app/globals.css"), "utf8");
 
   // State poses in animation loop
   assert(avatar3dSrc.includes('currentState === "IDLE"'), "Must handle IDLE state pose");
@@ -324,6 +340,11 @@ runTest("Animation system smoothly blends poses across all core states and reset
   assert(avatar3dSrc.includes('currentState === "THINKING"'), "Must handle THINKING state pose");
   assert(avatar3dSrc.includes('currentState === "SPEAKING"'), "Must handle SPEAKING state pose");
   assert(avatar3dSrc.includes('currentState === "HAPPY"'), "Must handle HAPPY state pose");
+  assert(avatar3dSrc.includes("camera.position.set(0, 0.15, 3.5)"), "Voice Advisor camera must use the approved Stable Demo framing");
+  assert(!/\.bm-robot-stage canvas\s*\{[^}]*transform:\s*scale\(/s.test(stylesSrc), "Robot canvas styling must not zoom and clip the complete model");
+  assert(avatar3dSrc.includes("torsoGroup") && avatar3dSrc.includes("headGroup"), "Robot must include full torso and head hierarchy");
+  assert(avatar3dSrc.includes("leftShoulderGroup") && avatar3dSrc.includes("rightShoulderGroup"), "Robot must include articulated arms and hands");
+  assert(avatar3dSrc.includes("reducedMotion"), "Robot animations must respect reduced-motion preferences");
   assert(avatar3dSrc.includes('currentState === "CONFUSED"'), "Must handle CONFUSED state pose");
   assert(avatar3dSrc.includes('currentState === "ERROR"'), "Must handle ERROR state pose");
   assert(avatar3dSrc.includes('currentState === "DISCONNECTED"'), "Must handle DISCONNECTED state pose");
@@ -333,21 +354,23 @@ runTest("Animation system smoothly blends poses across all core states and reset
   assert(avatar3dSrc.includes("targetPitch"), "Must compute target pitch smoothly");
 
   // Audio-driven mouth behavior: mouth returns to resting neutral when not speaking
-  assert(avatar3dSrc.includes("neutral resting mouth") || avatar3dSrc.includes("0.80, 0.20, 1.0"), "Must set mouth to resting neutral when speaking stops");
+  assert(avatar3dSrc.includes("mouthMeshRef"), "Robot must include reactive mouth mesh for lip-sync");
+  assert(avatar3dSrc.includes("currentState === \"DISCONNECTED\""), "Ended session must return the robot to a neutral pose");
 });
 
 // ----------------------------------------------------------------------------
 // TEST 17: Customer Interface Branding Consistency
 // ----------------------------------------------------------------------------
-runTest("Branding across Navbar, Layout, and Widget reflects Brain Magic RealEstate Voice AI and Voice Assistance", () => {
+runTest("Branding across Navbar, Layout, and Widget reflects the approved Brainmagic Real Estate Voice AI design", () => {
   const navbarSrc = fs.readFileSync(path.join(rootDir, "src/components/Navbar.tsx"), "utf8");
   const layoutSrc = fs.readFileSync(path.join(rootDir, "src/app/layout.tsx"), "utf8");
   const widgetSrc = fs.readFileSync(path.join(rootDir, "src/components/RobotVoiceWidget.tsx"), "utf8");
 
-  assert(navbarSrc.includes("Brain Magic RealEstate Voice AI"), "Navbar must display 'Brain Magic RealEstate Voice AI'");
+  assert(navbarSrc.includes("Brainmagic Real Estate Voice AI"), "Navbar must display 'Brainmagic Real Estate Voice AI'");
   assert(!navbarSrc.includes("Nova 2.5 Sonic</span>"), "Navbar must not contain the Nova 2.5 Sonic badge");
   assert(navbarSrc.includes("brainmagic-logo.png"), "Navbar must render the Brain Magic logo image");
   assert(!navbarSrc.includes("Building2"), "Navbar must not contain the old green building icon");
+  assert(widgetSrc.includes('pathname === "/" || pathname === "/customer"'), "The global widget must not cover the approved welcome or advisor screens");
   assert(layoutSrc.includes("BrainMagic Voice AI"), "Layout metadata title must be 'BrainMagic Voice AI'");
   assert(widgetSrc.includes("Voice Assistance"), "Widget must display 'Voice Assistance'");
 });

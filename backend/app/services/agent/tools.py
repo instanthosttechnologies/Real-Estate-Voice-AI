@@ -23,6 +23,7 @@ from app.schemas.agent_tools import (
     CreateLeadToolInput,
     ExtractRequirementsToolInput,
     GetPropertyDetailsToolInput,
+    GetPropertyLocationToolInput,
     GetPropertyPriceToolInput,
     GetPropertyOffersToolInput,
     RescheduleSiteVisitToolInput,
@@ -39,7 +40,7 @@ from app.services.real_estate.search import PropertySearchCriteria, search_prope
 from app.services.real_estate.matcher import CustomerPreferences, intelligent_property_search
 from app.services.real_estate.details import get_property_unit_details
 from app.services.real_estate.availability import check_unit_availability
-from app.services.real_estate.requirements import extract_requirements_from_text
+from app.services.real_estate.requirements import extract_requirements_from_text, parse_numeric_budget
 from app.services.real_estate.priority import calculate_lead_priority
 from app.services.real_estate.leads import (
     CreateLeadInput,
@@ -58,78 +59,262 @@ from app.services.real_estate.site_visits import (
 from app.services.dataset.manager import get_active_dataset
 from app.services.dataset.retrieval import query_dynamic_dataset, query_universal_dataset
 from app.core.config import settings
-from app.services.real_estate.demo_dataset import DemoDatasetService
+from app.services.real_estate.demo_dataset import DemoDatasetService, LOCATION_SYNONYMS
 import re
+
+
+_WORD_BHK_MAP = {
+    "one": 1,
+    "single": 1,
+    "two": 2,
+    "double": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+}
+_WILDCARD_LOCATION_VALUES = {
+    "", "all", "any", "anywhere", "all cities", "all locations", "india", "none", "null",
+}
+
+
+def _parse_bhk_from_text(text: Optional[str]) -> Optional[int]:
+    if not text:
+        return None
+    raw = str(text).strip().lower()
+    if not raw:
+        return None
+    digit_match = re.search(r"\b(\d+)\s*(?:-\s*)?(?:bhk|bed(?:room)?s?|br)\b", raw)
+    if digit_match:
+        return int(digit_match.group(1))
+    word_match = re.search(
+        r"\b(one|single|two|double|three|four|five)\s*(?:-\s*)?(?:bhk|bed(?:room)?s?|br)\b",
+        raw,
+    )
+    if word_match:
+        return _WORD_BHK_MAP[word_match.group(1)]
+    standalone_digit = re.fullmatch(r"\s*(\d+)\s*", raw)
+    if standalone_digit:
+        return int(standalone_digit.group(1))
+    return None
+
+
+def _extract_bhk_and_clean_property_type(
+    configuration_type: Optional[str],
+    property_type: Optional[str],
+) -> tuple[Optional[int], Optional[str]]:
+    bhk_val = _parse_bhk_from_text(configuration_type)
+    clean_prop_type = property_type.strip() if property_type and str(property_type).strip() else None
+    if clean_prop_type:
+        prop_bhk = _parse_bhk_from_text(clean_prop_type)
+        if prop_bhk is not None:
+            if bhk_val is None:
+                bhk_val = prop_bhk
+            stripped = re.sub(
+                r"\b(?:\d+|one|single|two|double|three|four|five)\s*(?:-\s*)?(?:bhk|bed(?:room)?s?|br)\b",
+                "",
+                clean_prop_type,
+                flags=re.IGNORECASE,
+            ).strip(" ,-/")
+            clean_prop_type = stripped or None
+    return bhk_val, clean_prop_type
+
+
+def _normalize_optional_location(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if cleaned.lower() in _WILDCARD_LOCATION_VALUES:
+        return None
+    return cleaned
+
+
+def _infer_city_from_text(text: Optional[str]) -> Optional[str]:
+    if not text:
+        return None
+    low = str(text).lower()
+    for canonical, aliases in LOCATION_SYNONYMS.items():
+        if re.search(rf"\b{re.escape(canonical)}\b", low):
+            return canonical
+        for alias in aliases:
+            if re.search(rf"\b{re.escape(alias)}\b", low):
+                return alias
+    return None
 
 
 def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> AgentToolResponse:
     # 1. Check if an active dynamic dataset is configured in the database
     active_ds = get_active_dataset(db) if db is not None else None if db is not None else None
-    if active_ds:
+    if active_ds and "brainmagic real estate" not in (active_ds.name or "").lower():
+        norm_city = args.city
+        if norm_city:
+            c_low = norm_city.strip().lower()
+            for canonical, syns in LOCATION_SYNONYMS.items():
+                if c_low == canonical or c_low in syns:
+                    norm_city = canonical
+                    break
+        norm_cfg = args.configuration_type
+        if norm_cfg:
+            import re as _re
+            norm_cfg = _re.sub(r"(\d+)\s*bhk", r"\1 BHK", str(norm_cfg), flags=_re.IGNORECASE)
+
         query_terms = " ".join([
-            v for v in [args.project_name, args.company_name, args.city, args.location_query, args.configuration_type, args.property_type]
+            v for v in [args.project_name, args.company_name, norm_city, args.location_query, norm_cfg, args.property_type]
             if v
         ])
         if not query_terms and args.required_amenities:
             query_terms = " ".join(args.required_amenities)
-        if query_terms:
-            ds_res = query_dynamic_dataset(db, query_terms, limit=max(args.limit, 25))
-            if ds_res.get("found") and ds_res.get("records"):
-                strict_records = ds_res["records"]
-                if args.city:
-                    c_low = args.city.strip().lower()
-                    strict_records = [
-                        r for r in strict_records
-                        if c_low in str((r.get("raw_attributes") or {}).get("City") or "").lower()
-                        or c_low in str((r.get("raw_attributes") or {}).get("Locality") or "").lower()
-                    ]
-                if args.property_type:
-                    pt_low = args.property_type.strip().lower()
-                    strict_records = [
-                        r for r in strict_records
-                        if pt_low in str((r.get("raw_attributes") or {}).get("Property_Type") or "").lower()
-                        or pt_low in str((r.get("raw_attributes") or {}).get("Property_Category") or "").lower()
-                    ]
-                strict_records = strict_records[:args.limit]
-                if strict_records:
-                    return AgentToolResponse(
-                        tool_name="search_properties",
-                        success=True,
-                        data={
-                            "dataset_grounded": True,
-                            "dataset_name": ds_res["dataset_name"],
-                            "dataset_version": ds_res["dataset_version"],
-                            "total_exact_matches": len(strict_records),
-                            "exact_matches": strict_records,
-                            "voice_grounding": ds_res["voice_grounding"],
-                        },
-                        anti_hallucination_guidance=(
-                            "State only the properties returned in exact_matches and use the voice_grounding summary. "
-                            "Never fabricate unlisted projects, prices, or configurations."
-                        ),
+        query_terms = query_terms or "property"
+        ds_res = query_dynamic_dataset(db, query_terms, limit=max(args.limit, 25))
+        if ds_res.get("found") and ds_res.get("records"):
+            strict_records = ds_res["records"]
+            publishable_records = []
+            for record in strict_records:
+                attrs = record.get("raw_attributes") or record
+                record_type = str(record.get("record_type") or attrs.get("Record_Type") or "").strip().lower()
+                if record_type in {"portfolio_summary", "duplicate_alias", "duplicate"}:
+                    continue
+                status = str(record.get("verification_status") or attrs.get("Verification_Status") or "").strip().lower()
+                published = record.get("publish_to_ai", attrs.get("Publish_To_AI"))
+                has_verification_metadata = (
+                    record.get("verification_status") is not None
+                    or attrs.get("Verification_Status") is not None
+                    or record.get("publish_to_ai") is not None
+                    or attrs.get("Publish_To_AI") is not None
+                )
+                if has_verification_metadata and (status != "verified" or published not in (True, "true", 1)):
+                    continue
+                publishable_records.append(record)
+            strict_records = publishable_records
+            if args.city or args.location_query:
+                city_query = (args.city or args.location_query or "").strip().lower()
+                location_matcher = DemoDatasetService.get_instance()
+                strict_records = [
+                    record for record in strict_records
+                    if location_matcher._matches_location(
+                        city_query,
+                        str((record.get("raw_attributes") or record).get("City")
+                            or (record.get("raw_attributes") or record).get("CITY")
+                            or (record.get("raw_attributes") or record).get("city")
+                            or ""),
+                        str((record.get("raw_attributes") or record).get("Locality")
+                            or (record.get("raw_attributes") or record).get("LOCALITY")
+                            or (record.get("raw_attributes") or record).get("locality")
+                            or ""),
+                        str((record.get("raw_attributes") or record).get("Full_Address")
+                            or (record.get("raw_attributes") or record).get("FULL_ADDRESS")
+                            or (record.get("raw_attributes") or record).get("full_address")
+                            or ""),
                     )
-                else:
-                    pt_label = f"{args.property_type.lower()}s" if args.property_type else "properties"
-                    loc_label = f" in {args.city}" if args.city else ""
-                    no_match_msg = (
-                        f"I don't have any {pt_label} listed{loc_label} right now. "
-                        f"Would you like to explore {pt_label} in another location or other properties{loc_label}?"
+                ]
+            if args.property_type:
+                target_type = args.property_type.strip().lower()
+                category_matches = []
+                for record in strict_records:
+                    attrs = record.get("raw_attributes") or record
+                    declared = DemoDatasetService._category_tags(attrs.get("Property_Category"))
+                    project_type = DemoDatasetService._category_tags(attrs.get("Project_Type"))
+                    if declared and project_type and declared.isdisjoint(project_type):
+                        continue
+                    categories = declared or project_type
+                    if target_type in {"residential", "commercial", "industrial"}:
+                        matched = target_type in categories
+                    else:
+                        matched = target_type in " ".join(str(attrs.get(key) or "").lower() for key in ("Property_Category", "Project_Type", "Property_Type"))
+                    if matched:
+                        category_matches.append(record)
+                strict_records = category_matches
+            if args.configuration_type:
+                requested_configuration = str(args.configuration_type).lower().replace(" ", "")
+                strict_records = [
+                    record for record in strict_records
+                    if requested_configuration in " ".join(
+                        str((record.get("raw_attributes") or record).get(key) or "").lower().replace(" ", "")
+                        for key in (
+                            "Configuration", "CONFIGURATION", "configuration",
+                            "Available_BHK_List", "AVAILABLE_BHK_LIST",
+                            "Configuration_Description", "CONFIGURATION_DESCRIPTION",
+                            "BHK",
+                        )
                     )
-                    return AgentToolResponse(
-                        tool_name="search_properties",
-                        success=True,
-                        data={
-                            "dataset_grounded": True,
-                            "dataset_name": ds_res["dataset_name"],
-                            "dataset_version": ds_res["dataset_version"],
-                            "total_exact_matches": 0,
-                            "exact_matches": [],
-                            "voice_grounding": no_match_msg,
-                        },
-                        anti_hallucination_guidance=(
-                            "Zero exact matches found. State the exact voice_grounding message and wait for customer confirmation before showing alternatives."
-                        ),
-                    )
+                ]
+            if args.min_budget is not None or args.max_budget is not None:
+                budget_matches = []
+                for record in strict_records:
+                    attrs = record.get("raw_attributes") or record
+                    low_raw = next((attrs.get(key) for key in ("Verified_Min_Price_INR", "Demo_Project_Price_Min_INR", "Price_Min_INR") if attrs.get(key) not in (None, "")), None)
+                    high_raw = next((attrs.get(key) for key in ("Verified_Max_Price_INR", "Demo_Project_Price_Max_INR", "Price_Max_INR") if attrs.get(key) not in (None, "")), low_raw)
+                    low = parse_numeric_budget(str(low_raw)) if low_raw is not None else None
+                    high = parse_numeric_budget(str(high_raw)) if high_raw is not None else low
+                    if low is None or high is None:
+                        continue
+                    if args.max_budget is not None and low > float(args.max_budget):
+                        continue
+                    if args.min_budget is not None and high < float(args.min_budget):
+                        continue
+                    budget_matches.append(record)
+                strict_records = budget_matches
+
+            strict_records = strict_records[:args.limit]
+            if strict_records:
+                return AgentToolResponse(
+                    tool_name="search_properties",
+                    success=True,
+                    data={
+                        "dataset_grounded": True,
+                        "dataset_name": ds_res["dataset_name"],
+                        "dataset_version": ds_res["dataset_version"],
+                        "total_matches": len(strict_records),
+                        "total_exact_matches": len(strict_records),
+                        "exact_matches": strict_records,
+                        "properties": strict_records,
+                        "all_matches": strict_records,
+                        "show_all": args.show_all,
+                        "voice_grounding": ds_res["voice_grounding"],
+                    },
+                    anti_hallucination_guidance=(
+                        "State only the properties returned in exact_matches and use the voice_grounding summary. "
+                        "Never fabricate unlisted projects, prices, or configurations."
+                    ),
+                )
+            pt_label = f"published, verified {args.property_type.lower()}" if args.property_type else "published, verified properties"
+            loc_label = f" in {args.city or args.location_query}" if args.city or args.location_query else ""
+            no_match_msg = f"I don't currently have any {pt_label} listings{loc_label}. Would you like to try another preference?"
+            return AgentToolResponse(
+                tool_name="search_properties",
+                success=True,
+                data={
+                    "dataset_grounded": True,
+                    "dataset_name": ds_res.get("dataset_name"),
+                    "dataset_version": ds_res.get("dataset_version"),
+                    "total_matches": 0,
+                    "total_exact_matches": 0,
+                    "exact_matches": [],
+                    "properties": [],
+                    "all_matches": [],
+                    "show_all": args.show_all,
+                    "voice_grounding": no_match_msg,
+                },
+                anti_hallucination_guidance=(
+                    "Zero published, verified matches were found. State the exact voice_grounding message and wait for confirmation before searching alternatives."
+                ),
+            )
+        return AgentToolResponse(
+            tool_name="search_properties",
+            success=True,
+            data={
+                "dataset_grounded": True,
+                "dataset_name": ds_res.get("dataset_name"),
+                "dataset_version": ds_res.get("dataset_version"),
+                "total_matches": 0,
+                "total_exact_matches": 0,
+                "exact_matches": [],
+                "properties": [],
+                "all_matches": [],
+                "show_all": args.show_all,
+                "voice_grounding": "I couldn't find any published, verified properties matching those details. Would you like to adjust your preferences?",
+            },
+            anti_hallucination_guidance="No published, verified matches were returned. Do not search another inventory or invent alternatives.",
+        )
 
     has_db_units = False
     if db is not None:
@@ -141,68 +326,96 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
     # 2. Check if DEMO_DATASET_MODE is active (when authentic PropertyUnits are not populated)
     if not has_db_units and getattr(settings, "DEMO_DATASET_MODE", False):
         demo_svc = DemoDatasetService.get_instance()
-        bhk_val = None
-        if args.configuration_type:
-            m = re.search(r"(\d+)", str(args.configuration_type))
-            if m:
-                bhk_val = int(m.group(1))
+        bhk_val, clean_property_type = _extract_bhk_and_clean_property_type(
+            args.configuration_type,
+            args.property_type,
+        )
+        clean_city = _normalize_optional_location(args.city)
+        clean_locality = _normalize_optional_location(args.location_query)
+        if not clean_city and clean_locality:
+            loc_low = clean_locality.lower()
+            is_known_city = any(
+                loc_low == canonical or loc_low in aliases
+                for canonical, aliases in LOCATION_SYNONYMS.items()
+            )
+            if is_known_city:
+                clean_city = clean_locality
+                clean_locality = None
 
-        search_limit = 100 if getattr(args, "show_all", False) else args.limit
         demo_matches = demo_svc.search_properties(
-            city=args.city,
-            locality=args.location_query,
+            city=clean_city,
+            locality=clean_locality,
             project_name=args.project_name,
             developer=args.company_name,
-            property_type=args.property_type,
+            property_type=clean_property_type,
             bhk=bhk_val,
             min_budget=float(args.min_budget) if args.min_budget else None,
             max_budget=float(args.max_budget) if args.max_budget else None,
             amenities=args.required_amenities,
-            limit=search_limit,
+            exclude_project_ids=getattr(args, "exclude_project_ids", None),
+            limit=len(demo_svc.projects),
+            include_unverified_preview=demo_svc._development_preview_enabled(),
         )
         if demo_matches:
-            voice_lines = []
+            is_preview_response = any(p.get("is_demo_preview") for p in demo_matches)
             # If show_all is requested, return all matching listings; otherwise present up to 3 recommendations
             if getattr(args, "show_all", False):
                 top_matches = demo_matches
-                spoken_preview = demo_matches[:3]
-                for idx, p in enumerate(spoken_preview):
-                    cfg_str = f"{p['sample_apartment']['bhk']} BHK, " if (p.get("sample_apartment") and p["sample_apartment"].get("bhk")) else ""
-                    price_script = p.get("spoken_price_script") or f"priced around {p.get('price_range')}"
-                    voice_lines.append(f"Property {idx + 1}: {p['project_name']} in {p['locality']}, {p['city']}: {cfg_str}{price_script}.")
                 grounding_text = (
-                    f"I found {len(demo_matches)} matching properties in our verified catalog for {args.city or 'your search'}. "
-                    + " ".join(voice_lines)
-                    + f" All {len(demo_matches)} listings are displayed on your screen with scrolling. Which property would you like to explore?"
+                    f"I found {len(demo_matches)} unverified sample projects for a Development demo preview. "
+                    "These are not published listings, and availability is not confirmed."
+                    if is_preview_response else
+                    f"I found {len(demo_matches)} matching properties. They're displayed below. "
+                    "Which property would you like to explore?"
                 )
             else:
                 max_rec = min(int(args.limit), 3) if args.limit is not None else 3
                 top_matches = demo_matches[:max_rec]
-                for idx, p in enumerate(top_matches):
-                    raw_amenities = str(p.get("amenities") or "")
-                    amenity_list = [a.strip() for a in raw_amenities.replace(";", ",").split(",") if a.strip()]
-                    top_amenities = ", ".join(amenity_list[:3]) if amenity_list else "clubhouse and landscaped gardens"
+                grounding_text = (
+                    f"I found {len(top_matches)} unverified sample projects for a Development demo preview. "
+                    "These are not published listings, and availability is not confirmed."
+                    if is_preview_response else
+                    f"I found {len(top_matches)} matching properties. They're displayed below. "
+                    "Which property would you like to explore?"
+                )
 
-                    cfg_str = ""
-                    if p.get("sample_apartment") and p["sample_apartment"].get("bhk"):
-                        cfg_str = f"{p['sample_apartment']['bhk']} BHK, "
-
-                    price_script = p.get("spoken_price_script") or f"priced around {p.get('price_range')}"
-
-                    possession = p.get("possession_status")
-                    benefit = f"developed by {p['developer_name']}"
-                    if possession and "ready" in str(possession).lower():
-                        benefit += ", ready for possession"
-                    elif possession:
-                        benefit += f", possession scheduled for {possession}"
-
-                    voice_lines.append(
-                        f"Property {idx + 1}: {p['project_name']} in {p['locality']}, {p['city']}: {cfg_str}{price_script}. "
-                        f"Key amenities include {top_amenities}, {benefit}."
+            if args.required_amenities and not is_preview_response:
+                available_amenities = []
+                for prop in top_matches:
+                    amenities = prop.get("verified_amenities") or []
+                    if isinstance(amenities, str):
+                        amenities = [item.strip() for item in re.split(r"[,;]", amenities) if item.strip()]
+                    for amenity in amenities:
+                        if any(str(amenity).lower() == requested.lower() for requested in args.required_amenities):
+                            if amenity not in available_amenities:
+                                available_amenities.append(amenity)
+                if available_amenities:
+                    grounding_text = (
+                        f"Verified amenities include {', '.join(available_amenities[:3])}. "
+                        "The matching properties are displayed below. Which would you like to explore?"
                     )
-
-                closing_prompt = "Would you like to know more?" if len(top_matches) == 1 else "Which property would you like to explore?"
-                grounding_text = " ".join(voice_lines) + " " + closing_prompt
+                else:
+                    grounding_text = (
+                        f"I found {len(top_matches)} matching properties, but their requested amenities are not currently confirmed. "
+                        "They are displayed below. Which would you like to explore?"
+                    )
+            elif args.project_name and top_matches:
+                prop = top_matches[0]
+                features = prop.get("verified_key_features") or []
+                amenity_items = prop.get("verified_amenities") or []
+                if isinstance(features, str):
+                    features = [item.strip() for item in re.split(r"[,;]", features) if item.strip()]
+                if isinstance(amenity_items, str):
+                    amenity_items = [item.strip() for item in re.split(r"[,;]", amenity_items) if item.strip()]
+                highlights = list(dict.fromkeys(features + amenity_items))[:3]
+                location = prop.get("locality") or prop.get("city")
+                grounding_text = f"{prop.get('project_name')} in {location}. " if location else f"{prop.get('project_name')}. "
+                if highlights:
+                    grounding_text += f"Verified highlights include {', '.join(highlights[:2])}."
+                else:
+                    grounding_text += "Verified features and amenities are not currently confirmed."
+                if prop.get("spoken_price_script") and "unavailable" not in prop["spoken_price_script"].lower():
+                    grounding_text += f" {prop['spoken_price_script']}"
 
             return AgentToolResponse(
                 tool_name="search_properties",
@@ -220,19 +433,34 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     "voice_grounding": grounding_text,
                 },
                 anti_hallucination_guidance=(
-                    "Present verified properties from exact_matches with bold names and checkboxes. "
+                    "Speak the exact voice_summary once without repeating property names twice. "
+                    "Present only published verified properties from exact_matches. "
                     "If show_all was requested, all matching properties are returned for scrollable display. "
                     "Never invent unlisted properties, prices, or configurations."
                 ),
             )
         else:
-            # Polite explanation when listings for the requested category/city are missing in dataset
-            missing_category = args.property_type or "property"
-            city_str = f" in {args.city}" if args.city else ""
-            grounding_text = (
-                f"I checked our verified catalog, and we currently do not have {missing_category} listings{city_str}. "
-                "Would you like to explore residential or commercial options in this area, or check other locations?"
+            # Polite explanation when listings for the requested category/city are missing in verified publishable set
+            missing_category = clean_property_type or args.property_type or "property"
+            city_str = f" in {clean_city}" if clean_city else ""
+            catalog_category_count = (
+                demo_svc.count_catalog_category_matches(missing_category)
+                if (clean_property_type or args.property_type)
+                else 0
             )
+            if catalog_category_count > 0:
+                grounding_text = (
+                    f"We cover {missing_category} developments in our broader portfolio, "
+                    f"but I don't currently have any published, verified {missing_category} listings{city_str} ready to recommend. "
+                    "Availability and project details for those require confirmation. "
+                    "Would you like to explore our verified apartment listings or share a preferred city?"
+                )
+            else:
+                grounding_text = (
+                    f"I don't currently have any published, verified {missing_category} listings{city_str}. "
+                    "Our active catalog covers Bengaluru, Chennai, Coimbatore, Hyderabad, Mumbai, New Delhi, and Pune. "
+                    "Would you like to search in one of those cities?"
+                )
             return AgentToolResponse(
                 tool_name="search_properties",
                 success=True,
@@ -246,6 +474,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     "properties": [],
                     "all_matches": [],
                     "category_missing": True,
+                    "catalog_category_supported": catalog_category_count > 0,
                     "voice_grounding": grounding_text,
                 },
                 anti_hallucination_guidance=(
@@ -254,9 +483,21 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 ),
             )
     active_ds = get_active_dataset(db) if db is not None else None
-    if active_ds:
+    if active_ds and "brainmagic real estate" not in (active_ds.name or "").lower():
+        norm_city = args.city
+        if norm_city:
+            c_low = norm_city.strip().lower()
+            for canonical, syns in LOCATION_SYNONYMS.items():
+                if c_low == canonical or c_low in syns:
+                    norm_city = canonical
+                    break
+        norm_cfg = args.configuration_type
+        if norm_cfg:
+            import re as _re
+            norm_cfg = _re.sub(r"(\d+)\s*bhk", r"\1 BHK", str(norm_cfg), flags=_re.IGNORECASE)
+
         query_terms = " ".join([
-            v for v in [args.project_name, args.company_name, args.city, args.location_query, args.configuration_type, args.property_type]
+            v for v in [args.project_name, args.company_name, norm_city, args.location_query, norm_cfg, args.property_type]
             if v
         ])
         if not query_terms and args.required_amenities:
@@ -267,10 +508,18 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 strict_records = ds_res["records"]
                 if args.city:
                     c_low = args.city.strip().lower()
+                    city_variants = {c_low}
+                    for canonical, syns in LOCATION_SYNONYMS.items():
+                        if c_low == canonical or c_low in syns:
+                            city_variants.add(canonical)
+                            city_variants.update(syns)
                     strict_records = [
                         r for r in strict_records
-                        if c_low in str((r.get("raw_attributes") or {}).get("City") or "").lower()
-                        or c_low in str((r.get("raw_attributes") or {}).get("Locality") or "").lower()
+                        if any(
+                            cv in str((r.get("raw_attributes") or {}).get("City") or "").lower()
+                            or cv in str((r.get("raw_attributes") or {}).get("Locality") or "").lower()
+                            for cv in city_variants
+                        )
                     ]
                 if args.property_type:
                     pt_low = args.property_type.strip().lower()
@@ -356,7 +605,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 "total_exact_matches": 0,
                 "exact_matches": [],
                 "properties": [],
-                "voice_grounding": "No exact matching properties found in the catalog for the specified criteria. Would you like to check other configurations or nearby locations?",
+                "voice_grounding": "I couldn't find properties matching those details. Would you like to check other configurations or nearby locations?",
             },
             anti_hallucination_guidance="Inform the customer that no exact matches were found and ask if they would like to adjust their search criteria.",
         )
@@ -514,6 +763,39 @@ def tool_compare_properties(db: Session, args: ComparePropertiesToolInput) -> Ag
     )
 
 
+def tool_get_property_location(db: Session, args: GetPropertyLocationToolInput) -> AgentToolResponse:
+    """
+    Retrieves recorded address, city, locality, and verified Google Maps link for the selected property.
+    Never invents missing addresses, coordinates, or nearby facility distances.
+    """
+    demo_svc = DemoDatasetService.get_instance()
+    ident = str(args.project_id or args.project_name or "").strip()
+    if not ident:
+        return AgentToolResponse(
+            tool_name="get_property_location",
+            success=False,
+            error_message="Which property's location or address would you like me to check?",
+            anti_hallucination_guidance="No property is selected. Ask which property the customer means without guessing.",
+        )
+    res = demo_svc.get_property_location(ident, include_nearby_query=bool(args.include_nearby_query))
+    if not res.get("success"):
+        return AgentToolResponse(
+            tool_name="get_property_location",
+            success=False,
+            error_message=res.get("error") or f"Location details for '{ident}' are unavailable.",
+            anti_hallucination_guidance="Never invent an address or coordinates.",
+        )
+    return AgentToolResponse(
+        tool_name="get_property_location",
+        success=True,
+        data=res,
+        anti_hallucination_guidance=(
+            f"Speak concisely using voice_summary: '{res.get('voice_summary')}'. "
+            "Never invent coordinates, distances, or nearby school/hospital/transport names."
+        ),
+    )
+
+
 def tool_get_property_details(db: Session, args: GetPropertyDetailsToolInput) -> AgentToolResponse:
     # 0. Check Demo Mode
     if getattr(settings, "DEMO_DATASET_MODE", False):
@@ -525,8 +807,8 @@ def tool_get_property_details(db: Session, args: GetPropertyDetailsToolInput) ->
                 success=True,
                 data=demo_det,
                 anti_hallucination_guidance=(
-                    "Describe the demo property specifications, amenities, and estimated price range faithfully. "
-                    "If quoting price, state: 'For this demo, the estimated price is around [range]. The actual selling price may vary.'"
+                    "Describe only published, verified fields returned in data. Use the indicative/demo label for demo pricing. "
+                    "If price or features are missing, say they are unavailable or unconfirmed; never invent details."
                 ),
             )
 
@@ -562,7 +844,7 @@ def tool_get_property_price(db: Session, args: GetPropertyPriceToolInput) -> Age
     # 0. Check Demo Mode
     if getattr(settings, "DEMO_DATASET_MODE", False):
         demo_svc = DemoDatasetService.get_instance()
-        price_info = demo_svc.get_property_price(str(args.unit_id))
+        price_info = demo_svc.get_property_price(str(args.unit_id), bhk=getattr(args, "bhk", None))
         if price_info.get("success"):
             return AgentToolResponse(
                 tool_name="get_property_price",
@@ -574,6 +856,8 @@ def tool_get_property_price(db: Session, args: GetPropertyPriceToolInput) -> Age
                     "Never quote demo prices as confirmed seller prices."
                 ),
             )
+        # Demo property lookup is a fallback, not a replacement for authenticated database units.
+        # If the identifier belongs to a real unit, continue to the verified database pricing path.
 
     try:
         parsed_uuid = uuid.UUID(str(args.unit_id))
@@ -615,6 +899,82 @@ def tool_get_property_price(db: Session, args: GetPropertyPriceToolInput) -> Age
 
 def tool_get_property_offers(db: Optional[Session], args: GetPropertyOffersToolInput) -> AgentToolResponse:
     from app.services.real_estate.offer_service import OfferService
+    if db is not None:
+        db_offers = OfferService.get_active_offers_for_project(db, args.project_identifier)
+        if db_offers:
+            first_offer = db_offers[0]
+            offer_desc = f"{first_offer['offer_title']}"
+            if first_offer.get("discount_value"):
+                if first_offer.get("discount_type") == "percentage":
+                    offer_desc += f", offering {first_offer['discount_value']}% off on {first_offer['price_applicability']}"
+                else:
+                    offer_desc += f", offering ₹{first_offer['discount_value']:,.0f} off on {first_offer['price_applicability']}"
+            if first_offer.get("complimentary_benefit"):
+                offer_desc += f" along with {first_offer['complimentary_benefit']}"
+            if first_offer.get("valid_until"):
+                offer_desc += f", valid until {first_offer['valid_until']}"
+            grounding_text = (
+                f"There is a confirmed developer offer for {first_offer['property_name']}: {offer_desc}. "
+                "Terms and conditions apply."
+            )
+            return AgentToolResponse(
+                tool_name="get_property_offers",
+                success=True,
+                data={
+                    "project_identifier": args.project_identifier,
+                    "has_offers": True,
+                    "offers": db_offers,
+                    "voice_grounding": grounding_text,
+                },
+                anti_hallucination_guidance="Quote only the confirmed developer offer returned above. Never invent extra discounts.",
+            )
+    if getattr(settings, "DEMO_DATASET_MODE", False):
+        project = DemoDatasetService.get_instance().get_property_details(args.project_identifier)
+        if not project or project.get("is_demo_preview"):
+            return AgentToolResponse(
+                tool_name="get_property_offers",
+                success=True,
+                data={
+                    "project_identifier": args.project_identifier,
+                    "has_offers": False,
+                    "offers": [],
+                    "voice_grounding": "I don't have a confirmed offer for this property right now.",
+                },
+                anti_hallucination_guidance="Only published verified listings can have customer-facing promotional offers. Never fabricate, invent, or imply an offer.",
+            )
+        if project.get("is_updated_catalog"):
+            offer_text = str(project.get("offer_details") or "").strip()
+            discount_pct = project.get("offer_discount_pct")
+            if offer_text and "no special price offer" not in offer_text.lower():
+                offer_item = {
+                    "property_id": project["project_id"],
+                    "property_name": project["project_name"],
+                    "offer_title": offer_text,
+                    "discount_value": discount_pct,
+                    "discount_type": "percentage" if discount_pct else None,
+                }
+                return AgentToolResponse(
+                    tool_name="get_property_offers",
+                    success=True,
+                    data={
+                        "project_identifier": args.project_identifier,
+                        "has_offers": True,
+                        "offers": [offer_item],
+                        "voice_grounding": f"For {project['project_name']}, the catalog notes: {offer_text}.",
+                    },
+                    anti_hallucination_guidance="Quote only the returned catalog offer text. Never invent extra discounts or terms.",
+                )
+            return AgentToolResponse(
+                tool_name="get_property_offers",
+                success=True,
+                data={
+                    "project_identifier": args.project_identifier,
+                    "has_offers": False,
+                    "offers": [],
+                    "voice_grounding": f"No special price offer is recorded for {project['project_name']}.",
+                },
+                anti_hallucination_guidance="Inform the customer that no special offer is recorded. Never invent discounts.",
+            )
     offers = OfferService.get_active_offers_for_project(db, args.project_identifier)
     if offers:
         first_offer = offers[0]
@@ -869,273 +1229,306 @@ def _format_time_slot(raw_time: Optional[str]) -> str:
 
 
 def tool_check_visit_slots(db: Session, args: CheckVisitSlotsToolInput) -> AgentToolResponse:
-    target_date = _parse_visit_date(args.visit_date or args.target_date)
+    """Checks real available visiting slots for a property and date from the appointments table."""
+    project_identifier = str(
+        getattr(args, "project_identifier", None)
+        or getattr(args, "project_id", None)
+        or ""
+    ).strip()
     demo_svc = DemoDatasetService.get_instance()
+    details = demo_svc.get_property_details(project_identifier) if project_identifier else None
+    if db is not None and (details or project_identifier):
+        from sqlalchemy import or_
+        from app.models.appointment import Appointment
+        from app.services.real_estate.appointment_booking_service import STANDARD_SLOTS, ensure_appointment_schema
+        ensure_appointment_schema(db)
+        proj_id = details["project_id"] if details else project_identifier
+        proj_name = details["project_name"] if details else project_identifier
+        target_d = _parse_visit_date(args.visit_date or args.target_date or "tomorrow")
+        booked = set(
+            db.scalars(
+                select(Appointment.visit_time).where(
+                    or_(
+                        Appointment.project_id == proj_id,
+                        Appointment.property_name.ilike(f"%{proj_name}%"),
+                    ),
+                    Appointment.visit_date == target_d,
+                    Appointment.booking_status.in_(["confirmed", "rescheduled"]),
+                )
+            ).all()
+        )
+        avail = [s for s in STANDARD_SLOTS if s not in booked]
+        return AgentToolResponse(
+            tool_name="check_visit_slots",
+            success=True,
+            data={
+                "availability_verified": True,
+                "project_id": proj_id,
+                "project_name": proj_name,
+                "visit_date": target_d.isoformat(),
+                "total_available_slots": len(avail),
+                "available_slots": avail,
+                "booked_slots": list(booked),
+                "voice_summary": (
+                    f"Available slots for {proj_name} on {target_d.isoformat()} are: {', '.join(avail)}."
+                    if avail else f"No slots are available for {proj_name} on {target_d.isoformat()}. Would you like another date?"
+                ),
+            },
+            anti_hallucination_guidance="Quote only the returned available_slots. Never invent unavailable slots.",
+        )
 
-    # Resolve project name and id
-    ident = str(args.project_identifier or getattr(args, "property_name", None) or args.project_id or "").strip()
-    proj_details = demo_svc.get_property_details(ident) if ident else None
-
-    # Check if authentic DB projects exist
-    db_project = None
-    if db is not None and ident:
-        try:
-            val_uuid = uuid.UUID(ident)
-            db_project = db.execute(select(Project).where(Project.id == val_uuid)).scalar_one_or_none()
-        except (ValueError, TypeError):
-            pass
-        if not db_project:
-            try:
-                db_project = db.execute(select(Project).where(Project.name.ilike(f"%{ident}%"))).scalar_one_or_none()
-            except Exception:
-                pass
-
-    if not proj_details and not db_project:
-        has_projects = False
-        if db is not None:
-            try:
-                has_projects = db.execute(select(Project).limit(1)).scalar_one_or_none() is not None
-            except Exception:
-                pass
-        if has_projects:
+    if db is None and getattr(settings, "DEMO_DATASET_MODE", False):
+        if details:
             return AgentToolResponse(
                 tool_name="check_visit_slots",
-                success=False,
-                error_message=f"Project with ID or name '{ident}' was not found in active listings.",
+                success=True,
+                data={
+                    "availability_verified": False,
+                    "total_available_slots": 0,
+                    "available_slots": [],
+                    "voice_summary": (
+                        "I don't have verified visiting hours or slot availability for this property. "
+                        "What date and time would you prefer? Your request would remain unconfirmed."
+                    ),
+                },
+                anti_hallucination_guidance=(
+                    "Do not claim site availability, operating hours, or a booking. Ask for the customer's "
+                    "preferred date and time and clearly say the request is unconfirmed."
+                ),
             )
-
-    if db_project:
-        proj_id = str(db_project.id)
-        proj_name = db_project.name
-    elif proj_details:
-        proj_id = proj_details["project_id"]
-        proj_name = proj_details["project_name"]
-    else:
-        proj_id = ident
-        proj_name = ident or "Selected Property"
-
-    # Query existing booked appointments for this project & date
-    existing_query = select(Appointment.visit_time).where(
-        (Appointment.project_id == proj_id) | (Appointment.property_name.ilike(f"%{proj_name}%")),
-        Appointment.visit_date == target_date,
-        Appointment.booking_status == "confirmed"
-    )
-    booked_slots = set(db.scalars(existing_query).all()) if db is not None else set()
-
-    available_slots = [s for s in STANDARD_VISIT_SLOTS if s not in booked_slots]
-
-    date_str = target_date.strftime("%A, %d %B %Y")
-    if available_slots:
-        voice_text = (
-            f"For {proj_name} on {date_str}, we have available visiting slots at "
-            f"{', '.join(available_slots[:3])}. Would any of those times work for you?"
-        )
-    else:
-        voice_text = (
-            f"All standard visit slots for {proj_name} on {date_str} are fully booked. "
-            f"Would you prefer to check the following day?"
-        )
-
     return AgentToolResponse(
         tool_name="check_visit_slots",
-        success=True,
-        data={
-            "project_id": proj_id,
-            "property_name": proj_name,
-            "target_date": target_date.isoformat(),
-            "formatted_date": date_str,
-            "available_slots": available_slots,
-            "booked_slots": list(booked_slots),
-            "total_available_slots": len(available_slots),
-            "voice_summary": voice_text,
-        },
-        anti_hallucination_guidance="Offer only the time slots listed in 'available_slots'. Do not invent other timings.",
+        success=False,
+        error_message="The requested project could not be verified.",
+        anti_hallucination_guidance="Do not claim that a project or visit schedule exists.",
     )
 
 
 def tool_book_site_visit(db: Session, args: BookSiteVisitToolInput) -> AgentToolResponse:
+    """Return an unconfirmed request only; no verified visit calendar is configured."""
     demo_svc = DemoDatasetService.get_instance()
-
-    # 1. Resolve project
     ident = str(args.property_name or getattr(args, "project_identifier", None) or args.project_id or "").strip()
     proj_details = demo_svc.get_property_details(ident) if ident else None
-
     if proj_details:
-        proj_id = proj_details["project_id"]
-        proj_name = proj_details["project_name"]
-        city = proj_details.get("city", "Primary Location")
-    elif ident:
-        proj_id = ident
-        proj_name = ident
-        city = "Primary Location"
-    else:
-        proj_id = "PROJ_GENERAL"
-        proj_name = "Property Site Visit"
-        city = "Primary Location"
-
-    # 2. Resolve date and time slot
-    resolved_date = _parse_visit_date(args.visit_date or args.scheduled_start)
-    raw_time = args.visit_time
-    if not raw_time and args.scheduled_start:
-        if isinstance(args.scheduled_start, datetime):
-            raw_time = args.scheduled_start.strftime("%I:%M %p")
-            if args.scheduled_start.hour < 9 or args.scheduled_start.hour >= 18:
-                return AgentToolResponse(
-                    tool_name="book_site_visit",
-                    success=False,
-                    error_message=f"Requested time {args.scheduled_start.strftime('%I:%M %p')} is outside standard project operating hours (09:00 AM to 06:00 PM).",
-                    anti_hallucination_guidance="Site visits can only be booked during operating hours between 09:00 AM and 06:00 PM.",
-                )
-        else:
-            raw_time = str(args.scheduled_start)
-            try:
-                dt_check = datetime.fromisoformat(str(args.scheduled_start))
-                if dt_check.hour < 9 or dt_check.hour >= 18:
-                    return AgentToolResponse(
-                        tool_name="book_site_visit",
-                        success=False,
-                        error_message=f"Requested time {dt_check.strftime('%I:%M %p')} is outside standard project operating hours (09:00 AM to 06:00 PM).",
-                        anti_hallucination_guidance="Site visits can only be booked during operating hours between 09:00 AM and 06:00 PM.",
-                    )
-            except Exception:
-                pass
-    formatted_time = _format_time_slot(raw_time)
-
-    # 3. Double-Booking Prevention: Check if already booked for same project, date, and slot
-    if db is not None:
-        conflict_query = select(Appointment).where(
-            (Appointment.project_id == proj_id) | (Appointment.property_name.ilike(f"%{proj_name}%")),
-            Appointment.visit_date == resolved_date,
-            Appointment.visit_time == formatted_time,
-            Appointment.booking_status == "confirmed"
-        )
-        conflict = db.scalars(conflict_query).first()
-        if conflict:
-            # Find next available slot
-            existing_booked = set(db.scalars(
-                select(Appointment.visit_time).where(
-                    (Appointment.project_id == proj_id) | (Appointment.property_name.ilike(f"%{proj_name}%")),
-                    Appointment.visit_date == resolved_date,
-                    Appointment.booking_status == "confirmed"
-                )
-            ).all())
-            alts = [s for s in STANDARD_VISIT_SLOTS if s not in existing_booked]
-            alt_msg = f"Available alternative slots are: {', '.join(alts)}." if alts else "Please choose another date."
+        if (
+            getattr(settings, "DEMO_DATASET_MODE", False)
+            and (
+                str(proj_details.get("verification_status") or "").lower() != "verified"
+                or proj_details.get("publish_to_ai") is not True
+            )
+        ):
             return AgentToolResponse(
                 tool_name="book_site_visit",
                 success=False,
-                error_message=(
-                    f"The time slot '{formatted_time}' on {resolved_date} for {proj_name} is already reserved. {alt_msg}"
-                ),
-                anti_hallucination_guidance="Inform the customer of the scheduling conflict and offer one of the alternative available slots.",
+                error_message="This preview is not a published listing, so a site visit cannot be booked.",
             )
+        project_id = proj_details["project_id"]
+        project_name = proj_details["project_name"]
+    elif ident:
+        try:
+            project_uuid = uuid.UUID(str(ident))
+            project = db.get(Project, project_uuid) if db is not None else None
+        except (ValueError, TypeError, AttributeError):
+            project = None
+        if project is not None:
+            project_id = str(project.id)
+            project_name = project.name
+        elif not getattr(settings, "DEMO_DATASET_MODE", False):
+            project_id = ident
+            project_name = ident
+        else:
+            return AgentToolResponse(
+                tool_name="book_site_visit",
+                success=False,
+                error_message="Please select a published property before requesting a site visit.",
+            )
+    else:
+        return AgentToolResponse(
+            tool_name="book_site_visit",
+            success=False,
+            error_message="Please select a published property before requesting a site visit.",
+        )
 
-    # 4. Create and persist Appointment in development PostgreSQL database
-    customer_name = (args.customer_name or "").strip() or "Valued Customer"
-    contact_number = (args.contact_number or "").strip() or "Not Provided"
+    requested_date = args.visit_date or args.scheduled_start
+    requested_time = args.visit_time
+    if not requested_time and args.scheduled_start:
+        try:
+            parsed_start = (
+                args.scheduled_start
+                if isinstance(args.scheduled_start, datetime)
+                else datetime.fromisoformat(str(args.scheduled_start))
+            )
+            requested_time = parsed_start.strftime("%I:%M %p")
+        except (TypeError, ValueError):
+            pass
 
-    appt_id = uuid.uuid4()
-    new_appt = Appointment(
-        id=appt_id,
-        customer_name=customer_name,
-        contact_number=contact_number,
-        project_id=proj_id,
-        property_name=proj_name,
-        city=city,
-        visit_date=resolved_date,
-        visit_time=formatted_time,
-        timezone="Asia/Kolkata",
-        appointment_type=args.appointment_type or "In-Person Site Visit",
-        booking_status="confirmed",
-        booking_source="AI Voice",
-        customer_notes=args.customer_notes or "Booked via live voice conversation.",
-        assigned_agent=args.assigned_agent_name or "Senior Property Advisor",
-    )
-    if db is not None:
-        db.add(new_appt)
-        db.commit()
-        db.refresh(new_appt)
+    if requested_time:
+        try:
+            parsed_time = datetime.strptime(str(requested_time).strip(), "%I:%M %p")
+            if not (9 <= parsed_time.hour < 18):
+                return AgentToolResponse(
+                    tool_name="book_site_visit",
+                    success=False,
+                    error_message="The requested time is outside operating hours (09:00 AM to 06:00 PM).",
+                    anti_hallucination_guidance="Do not confirm or pretend to save a visit outside operating hours.",
+                )
+        except ValueError:
+            pass
 
-        # If customer and project exist as UUIDs, also create SiteVisit record for CRM integration
+    if not requested_date or not requested_time:
+        return AgentToolResponse(
+            tool_name="book_site_visit",
+            success=True,
+            data={
+                "saved": False,
+                "booking_confirmed": False,
+                "status": "unconfirmed_request",
+                "project_id": project_id,
+                "project_name": project_name,
+                "message": "What date and time would you prefer? Your site visit request is unconfirmed.",
+            },
+            anti_hallucination_guidance=(
+                "Ask for the customer's preferred date and time. Clearly state that no visit has been booked or confirmed."
+            ),
+        )
+
+    requested_date_obj = _parse_visit_date(requested_date)
+    requested_date_value = requested_date_obj.isoformat()
+    if db is not None and not getattr(settings, "DRY_RUN_TEST_MODE", False):
+        from app.services.real_estate.appointment_booking_service import book_appointment
+        cust_uuid = None
         if args.customer_id:
             try:
                 cust_uuid = uuid.UUID(str(args.customer_id))
-                proj_uuid = uuid.UUID(str(proj_id))
-                sched_start = slot_dt if "slot_dt" in locals() else datetime.combine(resolved_date, datetime.min.time(), tzinfo=timezone.utc).replace(hour=11)
-                sched_end = sched_start + timedelta(hours=1)
-                sv = SiteVisit(
-                    id=new_appt.id,
-                    customer_id=cust_uuid,
-                    project_id=proj_uuid,
-                    unit_id=uuid.UUID(str(args.unit_id)) if args.unit_id else None,
-                    scheduled_start=sched_start,
-                    scheduled_end=sched_end,
-                    status="scheduled",
-                    assigned_agent_name=args.assigned_agent_name or "Senior Property Advisor",
-                    customer_notes=args.customer_notes or "Booked via live voice conversation.",
-                )
-                db.add(sv)
-                db.commit()
-            except Exception as sv_exc:
-                pass
+            except (ValueError, TypeError):
+                cust_uuid = None
+        cust_name = str(args.customer_name or "").strip() or "Verified Customer"
+        try:
+            appt = book_appointment(
+                db,
+                customer_name=cust_name,
+                property_name=project_name,
+                visit_date=requested_date_obj,
+                visit_time=str(requested_time),
+                project_id=project_id,
+                customer_id=cust_uuid,
+                contact_number=args.contact_number,
+                city=proj_details.get("city") if proj_details else None,
+                property_address=proj_details.get("full_address") if proj_details else None,
+                appointment_type=args.appointment_type or "In-Person Site Visit",
+                booking_source="AI Voice",
+                customer_notes=args.customer_notes,
+                assigned_agent=args.assigned_agent_name,
+            )
+            return AgentToolResponse(
+                tool_name="book_site_visit",
+                success=True,
+                data={
+                    "saved": True,
+                    "booking_confirmed": True,
+                    "status": appt.booking_status,
+                    "visit_id": str(appt.id),
+                    "visiting_id": appt.visiting_id,
+                    "project_id": appt.project_id,
+                    "property_name": appt.property_name,
+                    "project_name": appt.property_name,
+                    "property_address": appt.property_address,
+                    "visit_date": appt.visit_date.isoformat(),
+                    "visit_time": appt.visit_time,
+                    "assigned_agent": appt.assigned_agent,
+                    "voice_grounding": (
+                        f"Your visit to {appt.property_name} is confirmed for {appt.visit_date.isoformat()} "
+                        f"at {appt.visit_time}. Your Visiting ID is {appt.visiting_id}."
+                    ),
+                },
+                anti_hallucination_guidance=(
+                    f"Speak the exact Visiting ID '{appt.visiting_id}' and confirmed date/time returned by the backend."
+                ),
+            )
+        except ValueError as exc:
+            return AgentToolResponse(
+                tool_name="book_site_visit",
+                success=False,
+                error_message=str(exc),
+                data={"saved": False, "booking_confirmed": False},
+                anti_hallucination_guidance="Booking failed due to duplicate/conflict. Never claim the booking succeeded.",
+            )
 
-    date_formatted = resolved_date.strftime("%A, %d %B %Y")
-    spoken_confirmation = (
-        f"Your visit to {proj_name} in {city} is confirmed for {date_formatted} at {formatted_time}. "
-        f"A confirmation has been saved and our senior advisor will be ready to welcome you."
-    )
+    if not getattr(settings, "DRY_RUN_TEST_MODE", False):
+        return AgentToolResponse(
+            tool_name="book_site_visit",
+            success=True,
+            data={
+                "saved": False,
+                "booking_confirmed": False,
+                "status": "unconfirmed_request",
+                "project_id": project_id,
+                "project_name": project_name,
+                "requested_date": requested_date_value,
+                "requested_time": str(requested_time),
+                "message": "Your preferred date and time are recorded as an unconfirmed request. Visiting hours and availability are not verified, so nothing has been booked.",
+            },
+            anti_hallucination_guidance=(
+                "Do not claim the request is booked. State that it is unconfirmed because schedule availability is not verified."
+            ),
+        )
 
     return AgentToolResponse(
         tool_name="book_site_visit",
         success=True,
         data={
-            "visit_id": str(new_appt.id),
-            "appointment_id": str(new_appt.id),
-            "status": "scheduled",
-            "booking_reference": f"BM-{str(new_appt.id)[:8].upper()}",
-            "customer_name": customer_name,
-            "contact_number": contact_number,
-            "project_id": proj_id,
-            "property_name": proj_name,
-            "city": city,
-            "visit_date": resolved_date.isoformat(),
-            "formatted_date": date_formatted,
-            "visit_time": formatted_time,
-            "appointment_type": new_appt.appointment_type,
-            "booking_status": new_appt.booking_status,
-            "booking_source": new_appt.booking_source,
-            "assigned_agent": new_appt.assigned_agent,
-            "spoken_confirmation": spoken_confirmation,
+            "simulated": True,
+            "saved": False,
+            "booking_confirmed": False,
+            "status": "unconfirmed_request",
+            "project_id": project_id,
+            "project_name": project_name,
+            "visit_date": requested_date_value,
+            "visit_time": str(requested_time),
+            "message": "This is a dry-run request only. Visiting hours and availability are not verified; nothing has been booked or confirmed.",
         },
-        anti_hallucination_guidance="Confirm the appointment with the customer using the exact project name, date, and time.",
+        anti_hallucination_guidance=(
+            "Clearly state that this is a dry-run request only and is not saved or confirmed."
+        ),
     )
 
 
 def tool_show_property_images(db: Session, args: ShowPropertyImagesToolInput) -> AgentToolResponse:
     demo_svc = DemoDatasetService.get_instance()
-    ident = str(args.project_name or args.project_id or "").strip()
+    ident = str(args.project_id or args.project_name or "").strip()
     if not ident:
-        return AgentToolResponse(
-            tool_name="show_property_images",
-            success=False,
-            error_message="Please specify a project name to display pictures.",
-        )
-
-    res = demo_svc.get_property_images(ident)
+        return AgentToolResponse(tool_name="show_property_images", success=False,
+                                 error_message="Please select a property ID before requesting photographs.")
+    if ident not in demo_svc.projects:
+        low_ident = ident.lower()
+        if low_ident in demo_svc.project_name_index:
+            ident = demo_svc.project_name_index[low_ident]
+        else:
+            for pname, pid in demo_svc.project_name_index.items():
+                if low_ident in pname or pname in low_ident:
+                    ident = pid
+                    break
+    res = demo_svc.get_property_images(ident, image_filter=getattr(args, "image_filter", None))
     if not res.get("success"):
+        return AgentToolResponse(tool_name="show_property_images", success=False,
+                                 error_message=res.get("message") or f"No photos found for {ident}")
+    proj_name = res.get("project_name") or ident
+    if not res.get("has_images"):
+        unavail_msg = res.get("unavailable_reason") or res.get("message") or f"No matching images are currently available for {proj_name}."
         return AgentToolResponse(
             tool_name="show_property_images",
-            success=False,
-            error_message=res.get("message") or f"No photos found for {ident}",
+            success=True,
+            data=res,
+            anti_hallucination_guidance=(
+                f"{unavail_msg} Explain clearly to the customer that those images are not available, "
+                "and NEVER claim that any images were displayed or substitute unrelated photos."
+            ),
         )
-
     return AgentToolResponse(
-        tool_name="show_property_images",
-        success=True,
-        data=res,
+        tool_name="show_property_images", success=True, data=res,
         anti_hallucination_guidance=(
-            "State clearly that 4 representative pictures of the property facade, grounds, and living areas "
-            "have been displayed on screen. Always remind the customer that these are representative demo pictures."
+            f"Say concisely: 'Here are illustrative reference pictures for {proj_name}.' "
+            "Never read image URLs aloud, and never claim illustrative reference images are official project photographs."
         ),
     )
 
@@ -1144,43 +1537,120 @@ def tool_get_dataset_summary(db: Session, args: GetDatasetSummaryToolInput) -> A
     demo_svc = DemoDatasetService.get_instance()
     res = demo_svc.get_dataset_summary(city_filter=args.city)
     return AgentToolResponse(
-        tool_name="get_dataset_summary",
-        success=res.get("success", True),
-        data=res,
-        anti_hallucination_guidance=(
-            "Answer strictly using the counts and voice_summary in the data. "
-            "Never invent cities or project numbers outside the active dataset."
-        ),
+        tool_name="get_dataset_summary", success=res.get("success", True), data=res,
+        anti_hallucination_guidance="Answer strictly using the counts and voice_summary in the data.",
     )
 
 
 def tool_reschedule_site_visit(db: Session, args: RescheduleSiteVisitToolInput) -> AgentToolResponse:
-    try:
-        reschedule_input = RescheduleVisitInput(
-            visit_id=args.visit_id,
-            new_scheduled_start=args.new_scheduled_start,
-            new_scheduled_end=args.new_scheduled_end,
-            reschedule_reason=args.reschedule_reason,
+    ident = str(args.visiting_id or args.visit_id or "").strip()
+    if db is not None and ident:
+        from app.services.real_estate.appointment_booking_service import reschedule_appointment_record
+        cust_uuid = None
+        if args.customer_id:
+            try:
+                cust_uuid = uuid.UUID(str(args.customer_id))
+            except (ValueError, TypeError):
+                cust_uuid = None
+        new_date_obj = (
+            args.new_scheduled_start.date()
+            if args.new_scheduled_start
+            else _parse_visit_date(args.new_visit_date or "tomorrow")
         )
-        updated_visit = reschedule_site_visit(db, reschedule_input)
-        return AgentToolResponse(
-            tool_name="reschedule_site_visit",
-            success=True,
-            data=updated_visit.model_dump(),
+        new_time_str = (
+            args.new_visit_time
+            or (args.new_scheduled_start.strftime("%I:%M %p") if args.new_scheduled_start else "10:00 AM - 11:00 AM")
         )
-    except ValueError as exc:
-        return AgentToolResponse(
-            tool_name="reschedule_site_visit",
-            success=False,
-            error_message=str(exc)
-        )
+        try:
+            appt = reschedule_appointment_record(
+                db,
+                identifier=ident,
+                new_visit_date=new_date_obj,
+                new_visit_time=new_time_str,
+                customer_id=cust_uuid,
+                reschedule_reason=args.reschedule_reason,
+            )
+            return AgentToolResponse(
+                tool_name="reschedule_site_visit",
+                success=True,
+                data={
+                    "saved": True,
+                    "reschedule_confirmed": True,
+                    "status": appt.booking_status,
+                    "visit_id": str(appt.id),
+                    "visiting_id": appt.visiting_id,
+                    "property_name": appt.property_name,
+                    "visit_date": appt.visit_date.isoformat(),
+                    "visit_time": appt.visit_time,
+                    "voice_grounding": (
+                        f"Your visit to {appt.property_name} has been rescheduled to {appt.visit_date.isoformat()} "
+                        f"at {appt.visit_time}. Your Visiting ID remains {appt.visiting_id}."
+                    ),
+                },
+                anti_hallucination_guidance=f"Confirm the rescheduled date/time and state that Visiting ID remains {appt.visiting_id}.",
+            )
+        except (ValueError, PermissionError) as exc:
+            return AgentToolResponse(
+                tool_name="reschedule_site_visit",
+                success=False,
+                error_message=str(exc),
+                data={"saved": False, "reschedule_confirmed": False},
+                anti_hallucination_guidance="Rescheduling failed. Never claim the appointment was rescheduled.",
+            )
+
+    return AgentToolResponse(
+        tool_name="reschedule_site_visit",
+        success=False,
+        error_message="The requested visit could not be found.",
+        anti_hallucination_guidance="Do not claim that an appointment exists or was rescheduled.",
+    )
 
 
 def tool_cancel_site_visit(db: Session, args: CancelSiteVisitToolInput) -> AgentToolResponse:
+    ident = str(args.visiting_id or args.visit_id or "").strip()
+    if db is not None and ident:
+        from app.services.real_estate.appointment_booking_service import cancel_appointment_record, find_appointment_by_identifier
+        cust_uuid = None
+        if args.customer_id:
+            try:
+                cust_uuid = uuid.UUID(str(args.customer_id))
+            except (ValueError, TypeError):
+                cust_uuid = None
+        if find_appointment_by_identifier(db, ident) is not None:
+            try:
+                appt = cancel_appointment_record(
+                    db,
+                    identifier=ident,
+                    customer_id=cust_uuid,
+                    reason=args.cancellation_reason,
+                )
+                return AgentToolResponse(
+                    tool_name="cancel_site_visit",
+                    success=True,
+                    data={
+                        "saved": True,
+                        "cancellation_confirmed": True,
+                        "status": appt.booking_status,
+                        "visit_id": str(appt.id),
+                        "visiting_id": appt.visiting_id,
+                        "property_name": appt.property_name,
+                        "voice_grounding": f"Your visit {appt.visiting_id} to {appt.property_name} has been cancelled.",
+                    },
+                    anti_hallucination_guidance=f"Confirm cancellation of Visiting ID {appt.visiting_id}.",
+                )
+            except (ValueError, PermissionError) as exc:
+                return AgentToolResponse(
+                    tool_name="cancel_site_visit",
+                    success=False,
+                    error_message=str(exc),
+                    data={"saved": False, "cancellation_confirmed": False},
+                    anti_hallucination_guidance="Cancellation failed. Never claim the appointment was cancelled.",
+                )
     try:
+        visit_uuid = uuid.UUID(ident)
         cancelled_visit = cancel_site_visit(
             db=db,
-            visit_id=args.visit_id,
+            visit_id=visit_uuid,
             cancellation_reason=args.cancellation_reason
         )
         return AgentToolResponse(
@@ -1188,7 +1658,7 @@ def tool_cancel_site_visit(db: Session, args: CancelSiteVisitToolInput) -> Agent
             success=True,
             data=cancelled_visit.model_dump(),
         )
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         return AgentToolResponse(
             tool_name="cancel_site_visit",
             success=False,
@@ -1262,7 +1732,7 @@ def tool_query_active_dataset(db: Session, args: QueryActiveDatasetToolInput) ->
     """
     # 1. Check if an active dynamic dataset is configured in the database
     active_ds = get_active_dataset(db) if db is not None else None
-    if active_ds:
+    if active_ds and "brainmagic real estate" not in (active_ds.name or "").lower():
         query_str = args.query
         if args.developer and args.developer.lower() not in query_str.lower():
             query_str = f"{args.developer} {query_str}"
@@ -1277,16 +1747,95 @@ def tool_query_active_dataset(db: Session, args: QueryActiveDatasetToolInput) ->
             success=True,
             data=res,
             anti_hallucination_guidance=(
-                "Answer the customer's question strictly using the returned verified dataset records. "
-                "If a detail (such as price, floor plan, or possession status) is null or unstated in the record, "
-                "explicitly inform the customer that it is unstated in the verified portfolio and offer to connect them with a specialist."
+                "Answer using only the returned property details. "
+                "If a detail (such as price, floor plan, or possession status) is missing, "
+                "say it is unavailable and offer to connect them with a specialist."
             ),
         )
 
     # 2. Check Demo Mode
     if getattr(settings, "DEMO_DATASET_MODE", False):
         demo_svc = DemoDatasetService.get_instance()
-        # A. Check for matching FAQs first
+        query_low = str(args.query or "").lower()
+        is_category_discovery = any(
+            phrase in query_low
+            for phrase in (
+                "what types of properties",
+                "what kind of properties",
+                "types of properties",
+                "property types",
+                "property categories",
+                "categories",
+                "what do you have",
+            )
+        )
+        if is_category_discovery and not args.city and not args.configuration:
+            cat_catalog = demo_svc.get_property_category_catalog()
+            return AgentToolResponse(
+                tool_name="query_active_dataset",
+                success=True,
+                data={
+                    "is_demo_mode": True,
+                    "dataset_grounded": True,
+                    "supported_categories": cat_catalog["supported_categories"],
+                    "category_catalog": cat_catalog["categories"],
+                    "voice_grounding": cat_catalog["voice_summary"],
+                },
+                anti_hallucination_guidance=(
+                    "Briefly summarize the supported property categories from supported_categories without inventing unverified inventory or exposing internal counts."
+                ),
+            )
+        bhk_val, clean_prop_type = _extract_bhk_and_clean_property_type(
+            args.configuration,
+            None,
+        )
+        if bhk_val is None:
+            bhk_val = _parse_bhk_from_text(args.query)
+        clean_city = _normalize_optional_location(args.city) or _infer_city_from_text(args.query)
+        wants_all = any(tok in query_low for tok in ("all verified", "all property", "all properties", "all projects", "list everything"))
+        has_property_search_intent = any([
+            clean_city is not None,
+            args.developer is not None,
+            bhk_val is not None,
+            wants_all,
+            any(tok in query_low for tok in ("properties", "projects", "available in", "prefer ", "show me")),
+        ])
+
+        if has_property_search_intent:
+            search_limit = len(demo_svc.projects) if wants_all else max(args.limit, 5)
+            demo_matches = demo_svc.search_properties(
+                city=clean_city,
+                developer=args.developer,
+                property_type=clean_prop_type,
+                bhk=bhk_val,
+                limit=search_limit,
+                include_unverified_preview=demo_svc._development_preview_enabled(),
+            )
+            if demo_matches:
+                voice_lines = []
+                for p in demo_matches[:3]:
+                    voice_lines.append(
+                        f"{p['project_name']} in {p['locality']}, {p['city']}. {p['spoken_price_script']}"
+                    )
+                return AgentToolResponse(
+                    tool_name="query_active_dataset",
+                    success=True,
+                    data={
+                        "is_demo_mode": True,
+                        "dataset_grounded": True,
+                        "dataset_name": "BrainMagic_RealEstate_v10_Demo",
+                        "total_matches": len(demo_matches),
+                        "exact_matches": demo_matches[:3] if not wants_all else demo_matches,
+                        "properties": demo_matches[:3] if not wants_all else demo_matches,
+                        "voice_grounding": " ".join(voice_lines) + " Would you like to know more?",
+                    },
+                    anti_hallucination_guidance=(
+                        "Present at most 1 to 3 verified properties concisely and ask: 'Would you like to know more?' "
+                        "Only expand when requested. Never invent property details or prices."
+                    ),
+                )
+
+        # Fallback: Check for matching FAQs
         faq_matches = demo_svc.search_faqs(args.query, limit=args.limit)
         if faq_matches:
             top_faq = faq_matches[0]
@@ -1304,34 +1853,27 @@ def tool_query_active_dataset(db: Session, args: QueryActiveDatasetToolInput) ->
                 anti_hallucination_guidance="Answer the customer's question directly and concisely using the verified FAQ answer.",
             )
 
-        # B. Check demo property search
-        demo_matches = demo_svc.search_properties(
-            city=args.city,
-            developer=args.developer,
-            property_type=args.configuration,
-            limit=args.limit
-        )
-        if demo_matches:
-            voice_lines = []
-            for p in demo_matches[:2]:
-                voice_lines.append(
-                    f"{p['project_name']} in {p['locality']}, {p['city']}. {p['spoken_price_script']}"
-                )
+        if has_property_search_intent or db is None:
             return AgentToolResponse(
                 tool_name="query_active_dataset",
                 success=True,
                 data={
                     "is_demo_mode": True,
+                    "faq_found": False,
                     "dataset_grounded": True,
-                    "dataset_name": "BrainMagic_RealEstate_v10_Demo",
-                    "total_matches": len(demo_matches),
-                    "exact_matches": demo_matches[:2],
-                    "voice_grounding": " ".join(voice_lines) + " Would you like to know more?",
+                    "dataset_name": "BrainMagic_RealEstate_Updated",
+                    "total_matches": 0,
+                    "exact_matches": [],
+                    "properties": [],
+                    "voice_grounding": (
+                        f"I don't currently have any published, verified listings"
+                        f"{f' in {clean_city}' if clean_city else ''}. "
+                        "Would you like to try another location or preference?"
+                        if has_property_search_intent else
+                        "That detail is not recorded in the current catalog. I can connect you with a property specialist to confirm it."
+                    ),
                 },
-                anti_hallucination_guidance=(
-                    "Present at most 1 or 2 properties concisely and ask: 'Would you like to know more?' "
-                    "Only expand when requested. Never invent property details or prices."
-                ),
+                anti_hallucination_guidance="Zero verified matches found. Never invent unlisted properties or unrecorded details.",
             )
 
     query_str = args.query
@@ -1348,9 +1890,9 @@ def tool_query_active_dataset(db: Session, args: QueryActiveDatasetToolInput) ->
         success=True,
         data=res,
         anti_hallucination_guidance=(
-            "Answer the customer's question strictly using the returned verified dataset records. "
+            "Answer the customer's question using only the returned property details. "
             "If a detail (such as price, floor plan, or possession status) is null or unstated in the record, "
-            "explicitly inform the customer that it is unstated in the verified portfolio and offer to connect them with a specialist."
+            "say it is unavailable and offer to connect them with a specialist."
         ),
     )
 
@@ -1360,6 +1902,58 @@ def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput
     Universal tool execution for querying any structured business dataset dynamically.
     Enforces tenant isolation, whitelisted field validation, and anti-hallucination.
     """
+    active_ds = get_active_dataset(db) if db is not None else None
+    if (not active_ds or "brainmagic real estate" in (active_ds.name or "").lower()) and getattr(settings, "DEMO_DATASET_MODE", False):
+        demo_svc = DemoDatasetService.get_instance()
+        filters = dict(args.filters or {})
+        raw_city = _normalize_optional_location(
+            filters.get("city") or filters.get("City") or _infer_city_from_text(args.query)
+        )
+        raw_bhk = _parse_bhk_from_text(
+            str(filters.get("bhk") or filters.get("BHK") or filters.get("configuration") or filters.get("Configuration") or args.query or "")
+        )
+        raw_dev = filters.get("developer") or filters.get("Developer_Name")
+        raw_proj = filters.get("project_name") or filters.get("Project_Name")
+        query_low = str(args.query or "").lower()
+        wants_all = any(tok in query_low for tok in ("all verified", "all property", "all properties", "all projects", "list everything"))
+        search_limit = len(demo_svc.projects) if wants_all else max(args.limit, 5)
+        demo_matches = demo_svc.search_properties(
+            city=raw_city,
+            project_name=raw_proj,
+            developer=raw_dev,
+            bhk=raw_bhk,
+            limit=search_limit,
+            include_unverified_preview=demo_svc._development_preview_enabled(),
+        )
+        shown = demo_matches if wants_all else demo_matches[:3]
+        voice_lines = [
+            f"{p['project_name']} in {p['locality']}, {p['city']}. {p['spoken_price_script']}"
+            for p in shown[:3]
+        ]
+        return AgentToolResponse(
+            tool_name="query_business_dataset",
+            success=True,
+            data={
+                "is_demo_mode": True,
+                "found": bool(shown),
+                "dataset_grounded": True,
+                "dataset_name": "BrainMagic_RealEstate_v10_Demo",
+                "total_matches": len(demo_matches),
+                "records": shown,
+                "exact_matches": shown,
+                "properties": shown,
+                "voice_grounding": (
+                    " ".join(voice_lines) + " Would you like to know more?"
+                    if shown
+                    else f"I don't currently have any published, verified listings{f' in {raw_city}' if raw_city else ''}. Would you like to try another preference?"
+                ),
+            },
+            anti_hallucination_guidance=(
+                "Answer the customer's question strictly using the returned verified dataset values. "
+                "Never invent specifications, prices, or options not present in the returned attributes."
+            ),
+        )
+
     try:
         res = query_universal_dataset(
             db=db,

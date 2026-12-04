@@ -1,25 +1,29 @@
 """Real Estate AI authentication endpoints.
 
 Customer OTP endpoints require an unverified customer bearer token obtained
-from /customer-session. No OTP is returned to a caller.
+from /customer-session. OTPs are returned only by the gated Development mock
+inbox endpoint; the normal request and verification endpoints never expose them.
 """
 
 import hashlib
 import hmac
 import os
+import re
 import secrets
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.audit import record_audit_log_sync
 from app.core.config import settings
+from app.core.development_auth import local_development_auto_login_allowed
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -46,10 +50,20 @@ from app.schemas.auth import (
     UserRegisterRequest,
     UserResponse,
 )
-from app.services.otp_delivery import OTPDeliveryError, send_otp
+from app.services.otp_delivery import (
+    OTPDeliveryError,
+    load_otp_environment,
+    read_development_otp,
+    send_otp,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 customer_bearer = HTTPBearer(auto_error=False)
+
+_DEV_TEST_CUSTOMER_NAME = "Local Development Voice Tester"
+_DEV_TEST_CUSTOMER_EMAIL = "local-voice-tester@invalid.test"
+_DEV_TEST_CUSTOMER_PHONE = "+19995550123"
+_DEV_TEST_CUSTOMER_LOCK = threading.Lock()
 
 OTP_TTL_MINUTES = 10
 OTP_RESEND_SECONDS = 60
@@ -58,16 +72,14 @@ OTP_LOCK_MINUTES = 15
 OTP_GENERIC_FAILURE = "Invalid or expired OTP."
 
 
+def _phone_identity(value: str | None) -> str:
+    """Compare phone identity independent of display punctuation."""
+    return re.sub(r"\D", "", value or "")
+
+
 def _load_otp_settings() -> None:
-    """Expose provider credentials from backend/.env to otp_delivery.py.
-
-    app.core.config's .env parsing does not necessarily export os.environ.
-    Loading here, after settings was initialized, prevents that discrepancy.
-    """
-    from dotenv import load_dotenv
-
-    env_path = Path(__file__).resolve().parents[3] / ".env"
-    load_dotenv(dotenv_path=env_path, override=False)
+    """Expose only OTP settings without loading unrelated environment values."""
+    load_otp_environment()
 
 
 def _otp_secret() -> bytes:
@@ -185,12 +197,14 @@ def onboard_customer(
     by_phone = db.execute(
         select(Customer).where(Customer.phone == clean_phone)
     ).scalars().first()
-    by_email = db.execute(
-        select(Customer).where(Customer.email == clean_email)
-    ).scalars().first()
+    by_email_matches = db.execute(
+        select(Customer).where(func.lower(func.trim(Customer.email)) == clean_email)
+    ).scalars().all()
+    by_email = by_email_matches[0] if len(by_email_matches) == 1 else None
 
-    if ((by_phone and by_phone.email.lower() != clean_email)
-            or (by_email and by_email.phone != clean_phone)
+    if (len(by_email_matches) > 1
+            or (by_phone and (by_phone.email or "").strip().lower() != clean_email)
+            or (by_email and _phone_identity(by_email.phone) != _phone_identity(clean_phone))
             or (by_phone and by_email and by_phone.id != by_email.id)):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -236,6 +250,76 @@ def onboard_customer(
     )
 
 
+@router.post("/development-session", status_code=status.HTTP_200_OK)
+def create_development_customer_session(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Issue a short-lived test-customer token only in isolated local Development."""
+    if not local_development_auto_login_allowed(request.scope):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+
+    with _DEV_TEST_CUSTOMER_LOCK:
+        email_matches = db.execute(
+            select(Customer).where(
+                func.lower(func.trim(Customer.email)) == _DEV_TEST_CUSTOMER_EMAIL
+            )
+        ).scalars().all()
+        phone_matches = db.execute(
+            select(Customer).where(Customer.phone == _DEV_TEST_CUSTOMER_PHONE)
+        ).scalars().all()
+        if len(email_matches) > 1 or len(phone_matches) > 1:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+
+        by_email = email_matches[0] if email_matches else None
+        by_phone = phone_matches[0] if phone_matches else None
+        if (by_email and by_phone and by_email.id != by_phone.id) or bool(by_email) != bool(by_phone):
+            # Fail closed rather than binding a test session to an unrelated account.
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+
+        customer = by_email or by_phone
+        if customer is None:
+            customer = Customer(
+                full_name=_DEV_TEST_CUSTOMER_NAME,
+                email=_DEV_TEST_CUSTOMER_EMAIL,
+                phone=_DEV_TEST_CUSTOMER_PHONE,
+                is_verified=True,
+            )
+            db.add(customer)
+            db.commit()
+            db.refresh(customer)
+        elif (
+            customer.full_name != _DEV_TEST_CUSTOMER_NAME
+            or (customer.email or "").strip().lower() != _DEV_TEST_CUSTOMER_EMAIL
+            or _phone_identity(customer.phone) != _phone_identity(_DEV_TEST_CUSTOMER_PHONE)
+            or customer.is_verified is not True
+        ):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+
+    token = create_access_token(
+        data={
+            "sub": str(customer.id),
+            "customer_id": str(customer.id),
+            "role": "customer",
+            "is_verified": True,
+            "development_only": True,
+        },
+        expires_delta=timedelta(minutes=15),
+    )
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": 900,
+        "user_id": str(customer.id),
+        "customer_id": str(customer.id),
+        "email": _DEV_TEST_CUSTOMER_EMAIL,
+        "full_name": _DEV_TEST_CUSTOMER_NAME,
+        "role": "customer",
+        "is_verified": True,
+        "development_only": True,
+    }
+
+
 # ============================================================
 # 2. REQUEST EMAIL/SMS OTP
 # ============================================================
@@ -256,7 +340,7 @@ def request_customer_otp(
     customer = db.execute(
         select(Customer).where(Customer.id == customer_id).with_for_update()
     ).scalar_one_or_none()
-    if customer is None or customer.phone != request.phone:
+    if customer is None or _phone_identity(customer.phone) != _phone_identity(request.phone):
         raise HTTPException(status_code=400, detail="Invalid customer session.")
 
     now = datetime.now(UTC)
@@ -299,7 +383,7 @@ def request_customer_otp(
     try:
         db.flush()
         _load_otp_settings()
-        send_otp(channel, destination, code)
+        delivery_mode = send_otp(channel, destination, code)
         db.commit()
     except OTPDeliveryError as exc:
         db.rollback()
@@ -311,7 +395,62 @@ def request_customer_otp(
         db.rollback()
         raise
 
-    return {"message": "If delivery is available, the OTP has been sent."}
+    if delivery_mode == "development_test_inbox":
+        message = (
+            "Development test mode: no email or SMS was sent. "
+            "Load the code from the Development OTP test inbox."
+        )
+    elif delivery_mode == "email":
+        message = (
+            "The email provider accepted the verification request. "
+            "Check your inbox and spam folder; delivery may take time."
+        )
+    else:
+        message = (
+            "The SMS provider accepted the verification request. "
+            "Delivery may take time."
+        )
+    return {"delivery_mode": delivery_mode, "message": message}
+
+
+@router.post("/customer-otp-development-inbox", status_code=status.HTTP_200_OK)
+def read_customer_development_otp(
+    response: Response,
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials | None = Depends(customer_bearer),
+):
+    """Expose mocked OTPs only to the matching unverified Development session."""
+    _load_otp_settings()
+    if (
+        settings.ENVIRONMENT.strip().lower() not in ("dev", "development", "local")
+        or os.getenv("MOCK_OTP_DELIVERY", "").strip().lower()
+        not in ("true", "1", "yes")
+    ):
+        raise HTTPException(status_code=404, detail="Development OTP inbox unavailable.")
+
+    _, customer_id = _customer_session_claims(credentials)
+    customer = db.get(Customer, customer_id)
+    expiry = _utc(customer.otp_expires_at) if customer else None
+    if (
+        customer is None
+        or customer.otp_channel != "email"
+        or not customer.otp_hash
+        or not expiry
+        or expiry <= datetime.now(UTC)
+    ):
+        raise HTTPException(status_code=404, detail="Development OTP inbox unavailable.")
+
+    try:
+        code = read_development_otp(customer.email or "")
+    except OTPDeliveryError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail="No current code is available in the Development OTP test inbox.",
+        ) from exc
+
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return {"otp_code": code}
 
 
 # ============================================================
@@ -336,7 +475,7 @@ def verify_customer_otp(
     customer = db.execute(
         select(Customer).where(Customer.id == customer_id).with_for_update()
     ).scalar_one_or_none()
-    if customer is None or customer.phone != request.phone:
+    if customer is None or _phone_identity(customer.phone) != _phone_identity(request.phone):
         raise HTTPException(status_code=400, detail=OTP_GENERIC_FAILURE)
 
     now = datetime.now(UTC)

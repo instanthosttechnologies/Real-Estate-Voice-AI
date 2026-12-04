@@ -15,6 +15,7 @@ interface VoiceOrbProps {
 const VOICE_TO_ROBOT_STATE: Record<VoiceState, RobotState> = {
   idle: "IDLE",
   connecting: "CONNECTING",
+  offline_preview: "IDLE",
   listening: "LISTENING",
   thinking: "THINKING",
   speaking: "SPEAKING",

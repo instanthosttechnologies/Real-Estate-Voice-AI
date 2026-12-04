@@ -31,6 +31,8 @@ class SessionState(BaseModel):
     compared_properties: List[uuid.UUID] = Field(default_factory=list)
     last_search_criteria: Optional[Dict[str, Any]] = None
     recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
+    displayed_property_ids: List[str] = Field(default_factory=list)
+    rejected_property_ids: List[str] = Field(default_factory=list)
     selected_property: Optional[Dict[str, Any]] = None  # Active property context for follow-up questions
     booked_visit_id: Optional[uuid.UUID] = None
     clarification_questions_count: int = 0

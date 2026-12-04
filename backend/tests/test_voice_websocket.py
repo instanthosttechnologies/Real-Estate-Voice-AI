@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.core.security import create_access_token, decrypt_transcript
+from app.core.config import settings
 from app.db.base import Base
 from app.main import app
 from app.models import (
@@ -24,6 +25,18 @@ from app.models import (
     PropertyUnit,
     User,
 )
+
+
+def _receive_with_timeout(ws, timeout_seconds: float = 5.0):
+    """Bound synchronous TestClient receives so a missing stream event cannot hang pytest."""
+    try:
+        return ws.portal.call(
+            asyncio.wait_for,
+            ws._send_rx.receive(),
+            timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        pytest.fail(f"WebSocket receive timed out after {timeout_seconds} seconds")
 
 
 @pytest.fixture
@@ -136,6 +149,9 @@ def test_voice_ws_customer_streaming_lifecycle(auth_tokens):
     session_id = f"voice_sess_{uuid.uuid4().hex[:8]}"
 
     with client.websocket_connect(f"/ws/voice/{session_id}") as ws:
+        # Starlette's sync TestClient has no receive timeout; bound each frame wait.
+        ws.receive = _receive_with_timeout.__get__(ws, type(ws))
+
         # Mandatory initial auth handshake
         ws.send_text(json.dumps({"type": "auth", "token": cust_token}))
 
@@ -146,9 +162,11 @@ def test_voice_ws_customer_streaming_lifecycle(auth_tokens):
         assert start_data["session_id"] == session_id
         assert start_data["model"] == "amazon.nova-2-5-sonic"
 
-        # 2. Expect assistant greeting transcript
-        greet_raw = ws.receive_text()
-        greet_data = json.loads(greet_raw)
+        # 2. Expect assistant greeting transcript (skipping optional en-US language_changed frame)
+        greet_data = json.loads(ws.receive_text())
+        if greet_data.get("type") == "language_changed":
+            assert greet_data.get("language") == "en-US"
+            greet_data = json.loads(ws.receive_text())
         assert greet_data["type"] == "transcript"
         assert greet_data["role"] == "assistant"
         assert "property assistant" in greet_data["delta"].lower()
@@ -165,21 +183,61 @@ def test_voice_ws_customer_streaming_lifecycle(auth_tokens):
 
         # 5. Send conversational text
         ws.send_text(json.dumps({"type": "text", "content": "Hello, I am interested in buying a property."}))
-        user_echo_raw = ws.receive_text()
-        user_echo = json.loads(user_echo_raw)
+        events = []
+        reply_audio = None
+        for _ in range(10):
+            frame = ws.receive()
+            if "bytes" in frame and frame["bytes"]:
+                reply_audio = frame["bytes"]
+                break
+            if "text" in frame:
+                events.append(json.loads(frame["text"]))
+        user_echo = next(e for e in events if e.get("type") == "transcript" and e.get("role") == "user")
+        assistant_reply = next(e for e in events if e.get("type") == "transcript" and e.get("role") == "assistant")
         assert user_echo["type"] == "transcript"
-        assert user_echo["role"] == "user"
-
-        assistant_reply_raw = ws.receive_text()
-        assistant_reply = json.loads(assistant_reply_raw)
         assert assistant_reply["type"] == "transcript"
-        assert assistant_reply["role"] == "assistant"
-
-        # Expect audio chunk for assistant reply
-        reply_audio = ws.receive_bytes()
-        assert len(reply_audio) > 0
+        assert reply_audio is not None and len(reply_audio) > 0
 
         # 6. Graceful stop
+        ws.send_text(json.dumps({"type": "stop"}))
+
+
+def test_voice_ws_text_language_switch_notifies_customer_client(auth_tokens):
+    client = TestClient(app)
+    session_id = f"voice_language_{uuid.uuid4().hex[:8]}"
+
+    with client.websocket_connect(f"/ws/voice/{session_id}") as ws:
+        ws.receive = _receive_with_timeout.__get__(ws, type(ws))
+        ws.send_text(json.dumps({"type": "auth", "token": auth_tokens["customer"]}))
+        ws.receive_text()  # session_started
+        first = json.loads(ws.receive_text())
+        if first.get("type") == "language_changed":
+            ws.receive_text()  # assistant greeting
+        ws.receive_bytes()  # greeting audio
+
+        utterance = "Show me 3BHK apartments in Bengaluru."
+        ws.send_text(json.dumps({"type": "text", "content": utterance}, ensure_ascii=False))
+
+        received = []
+        for _ in range(5):
+            frame = ws.receive()
+            if "text" not in frame:
+                continue
+            event = json.loads(frame["text"])
+            received.append(event)
+            has_customer_transcript = any(
+                item.get("type") == "transcript" and item.get("role") == "user" and item.get("delta") == utterance
+                for item in received
+            )
+            if has_customer_transcript:
+                break
+
+        language_events = [item for item in received if item.get("type") == "language_changed"]
+        assert all(item.get("language") == "en-US" for item in language_events)
+        assert any(
+            item.get("type") == "transcript" and item.get("role") == "user" and item.get("delta") == utterance
+            for item in received
+        )
         ws.send_text(json.dumps({"type": "stop"}))
 
 
@@ -194,37 +252,35 @@ def test_voice_ws_agent_tool_execution(auth_tokens):
 
         # Drain initial greeting messages
         ws.receive_text()  # session_started
-        ws.receive_text()  # transcript
+        if json.loads(ws.receive_text()).get("type") == "language_changed":
+            ws.receive_text()  # transcript
         ws.receive_bytes()  # audio
 
         # Send property search request utterance
         ws.send_text(json.dumps({"type": "text", "content": "I want to search for 2BHK apartments in Seattle under 800k"}))
 
-        # Receive echoed user transcript
-        user_msg = json.loads(ws.receive_text())
-        assert user_msg["type"] == "transcript"
-        assert user_msg["role"] == "user"
+        events = []
+        audio_out = None
+        for _ in range(12):
+            frame = ws.receive()
+            if "bytes" in frame and frame["bytes"]:
+                audio_out = frame["bytes"]
+                break
+            if "text" in frame:
+                events.append(json.loads(frame["text"]))
 
-        # Receive tool call start notification
-        tool_start = json.loads(ws.receive_text())
-        assert tool_start["type"] == "tool_call_start"
+        user_msg = next(e for e in events if e.get("type") == "transcript" and e.get("role") == "user")
+        tool_start = next(e for e in events if e.get("type") == "tool_call_start")
+        tool_complete = next(e for e in events if e.get("type") == "tool_call_complete")
+        assistant_msg = next(e for e in events if e.get("type") == "transcript" and e.get("role") == "assistant")
+
+        assert user_msg["type"] == "transcript"
         assert tool_start["tool_name"] == "search_properties"
         assert "tool_use_id" in tool_start
-
-        # Receive tool call complete notification
-        tool_complete = json.loads(ws.receive_text())
-        assert tool_complete["type"] == "tool_call_complete"
         assert tool_complete["tool_name"] == "search_properties"
         assert tool_complete["success"] is True
-
-        # Receive grounded assistant response
-        assistant_msg = json.loads(ws.receive_text())
         assert assistant_msg["type"] == "transcript"
-        assert assistant_msg["role"] == "assistant"
-
-        # Receive audio output
-        audio_out = ws.receive_bytes()
-        assert len(audio_out) > 0
+        assert audio_out is not None and len(audio_out) > 0
 
         # Graceful stop
         ws.send_text(json.dumps({"type": "stop"}))
@@ -241,7 +297,8 @@ def test_voice_ws_interruption_handling(auth_tokens):
 
         # Drain greeting
         ws.receive_text()
-        ws.receive_text()
+        if json.loads(ws.receive_text()).get("type") == "language_changed":
+            ws.receive_text()
         ws.receive_bytes()
 
         # Send interruption
@@ -263,7 +320,8 @@ def test_voice_ws_audio_chunk_and_size_validation(auth_tokens):
 
         # Drain greeting
         ws.receive_text()
-        ws.receive_text()
+        if json.loads(ws.receive_text()).get("type") == "language_changed":
+            ws.receive_text()
         ws.receive_bytes()
 
         # 1. Valid binary PCM chunk (1024 bytes)
@@ -280,7 +338,9 @@ def test_voice_ws_audio_chunk_and_size_validation(auth_tokens):
         assert "exceeds maximum chunk limit" in err_msg["message"]
 
 
-def test_voice_ws_transcript_encryption_and_audit(auth_tokens, test_db: Session):
+def test_voice_ws_transcript_encryption_and_audit(auth_tokens, test_db: Session, monkeypatch):
+    # Persistence is enabled only against the fixture's isolated in-memory SQLite engine.
+    monkeypatch.setattr(settings, "DRY_RUN_TEST_MODE", False)
     client = TestClient(app)
     cust_token = auth_tokens["customer"]
     session_id = f"voice_enc_sess_{uuid.uuid4().hex[:8]}"
@@ -291,16 +351,16 @@ def test_voice_ws_transcript_encryption_and_audit(auth_tokens, test_db: Session)
 
         # Drain greeting
         ws.receive_text()
-        ws.receive_text()
+        if json.loads(ws.receive_text()).get("type") == "language_changed":
+            ws.receive_text()
         ws.receive_bytes()
 
         # Conversational interaction
         ws.send_text(json.dumps({"type": "text", "content": "Can I speak to a human broker?"}))
-        ws.receive_text()  # echo
-        ws.receive_text()  # tool start (transfer_to_human)
-        ws.receive_text()  # tool complete
-        ws.receive_text()  # assistant transcript
-        ws.receive_bytes()  # audio
+        for _ in range(12):
+            frame = ws.receive()
+            if "bytes" in frame and frame["bytes"]:
+                break
 
         ws.send_text(json.dumps({"type": "stop"}))
 
@@ -334,7 +394,7 @@ def test_voice_ws_transcript_encryption_and_audit(auth_tokens, test_db: Session)
 # PERMANENT VOICE AUTHENTICATION & TOKEN LIFECYCLE TESTS
 # =============================================================================
 
-def test_voice_ws_fresh_verified_customer_token(test_db: Session):
+def test_voice_ws_fresh_verified_customer_token(test_db: Session, monkeypatch):
     """
     Requirement 9: Fresh OTP-verified customer session connects, authenticates,
     starts the voice session, and logs audit events cleanly with user_id=None
@@ -342,6 +402,8 @@ def test_voice_ws_fresh_verified_customer_token(test_db: Session):
     """
     from app.api.v1.auth import _customer_token
     from datetime import datetime, timezone
+    # Persistence is enabled only against the fixture's isolated in-memory SQLite engine.
+    monkeypatch.setattr(settings, "DRY_RUN_TEST_MODE", False)
 
     client = TestClient(app)
     cust_id = uuid.uuid4()
@@ -368,9 +430,11 @@ def test_voice_ws_fresh_verified_customer_token(test_db: Session):
         assert start_data["type"] == "session_started"
         assert start_data["session_id"] == session_id
 
-        # 2. Expect greeting
-        greet_raw = ws.receive_text()
-        greet_data = json.loads(greet_raw)
+        # 2. Expect greeting (after optional language_changed en-US frame)
+        greet_data = json.loads(ws.receive_text())
+        if greet_data.get("type") == "language_changed":
+            assert greet_data.get("language") == "en-US"
+            greet_data = json.loads(ws.receive_text())
         assert greet_data["type"] == "transcript"
 
         ws.send_text(json.dumps({"type": "stop"}))
