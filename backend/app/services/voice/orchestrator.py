@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 import logging
 import re
@@ -16,6 +17,9 @@ from app.models.customer import Customer
 from app.models.lead import Lead
 from app.models.site_visit import SiteVisit
 from app.services.agent.dispatcher import dispatch_agent_tool
+from app.services.voice.booking_confirmation import BookingConfirmationGate
+from app.services.real_estate.booking_date import resolve_booking_date
+from app.schemas.agent_tools import AgentToolResponse
 from app.services.voice.base import (
     AudioFormat,
     VoiceDriver,
@@ -82,6 +86,7 @@ class VoiceSessionOrchestrator:
         company_id: Optional[uuid.UUID] = None,
         language: str = "en-US",
         voice_id: Optional[str] = None,
+        english_only: bool = False,
     ):
         self.session_id = session_id
         self.driver = driver
@@ -90,9 +95,11 @@ class VoiceSessionOrchestrator:
         self.user_id = user_id
         self.is_verified = is_verified
         self.company_id = company_id
-        self.language = language or "en-US"
-
-        if voice_id:
+        self.english_only = english_only
+        self.language = "en-US" if english_only else (language or "en-US")
+        if english_only:
+            self.voice_id = getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew")
+        elif voice_id:
             self.voice_id = voice_id
         elif self.language.lower().startswith("hi"):
             self.voice_id = "kiara"
@@ -111,6 +118,15 @@ class VoiceSessionOrchestrator:
         self.conversation_priority: str = "medium"
 
         self.transcript_entries: List[str] = []
+        self.booking_confirmation = BookingConfirmationGate()
+        self._booking_execution_lock = asyncio.Lock()
+        self._approved_booking_turn_id: Optional[str] = None
+        self._approved_booking_args: Optional[Dict[str, Any]] = None
+        self._approved_booking_response: Optional[AgentToolResponse] = None
+        self._approved_mutation_turn_id: Optional[str] = None
+        self._approved_mutation_args: Optional[Dict[str, Any]] = None
+        self._approved_mutation_response: Optional[AgentToolResponse] = None
+        self._seen_provider_transcript_finals: set[tuple[str, str]] = set()
         self._turn_counter = 0
         self._active_turn_id = f"{self.session_id}:opening"
         self._pending_user_turn_id: Optional[str] = None
@@ -128,6 +144,288 @@ class VoiceSessionOrchestrator:
             language=self.language,
             voice_id=self.voice_id,
         )
+
+    def _validate_booking_proposal(self, arguments):
+        from app.models.appointment import Appointment
+        from app.services.real_estate.demo_dataset import DemoDatasetService
+        from app.services.real_estate.appointment_booking_service import (
+            normalize_visit_time_slot,
+            get_calendar_availability,
+        )
+
+        def rejection(status, message, **extra):
+            return AgentToolResponse(
+                tool_name="book_site_visit",
+                success=False,
+                data={
+                    "saved": False,
+                    "booking_confirmed": False,
+                    "status": status,
+                    "message": message,
+                    "voice_summary": message,
+                    **extra,
+                },
+            )
+
+        project_id = str(arguments.get("project_id") or "").strip()
+
+        details = DemoDatasetService.get_instance().get_property_details(
+            project_id
+        )
+
+        if (
+            not details
+            or str(details.get("project_id")) != project_id
+            or str(details.get("verification_status") or "").lower()
+                != "verified"
+            or details.get("publish_to_ai") is not True
+        ):
+            return rejection(
+                "property_not_available",
+                "Please select an available published property "
+                "before requesting a site visit.",
+            )
+
+        arguments["property_name"] = details["project_name"]
+        arguments["project_identifier"] = project_id
+
+        try:
+            requested_date = datetime.strptime(
+                str(arguments["visit_date"]),
+                "%Y-%m-%d",
+            ).date()
+
+            arguments["visit_time"] = normalize_visit_time_slot(
+                arguments["visit_time"]
+            )
+
+        except (ValueError, TypeError, KeyError):
+            return rejection(
+                "invalid_appointment_time",
+                "Please provide a valid appointment date and time. "
+                "Visiting hours are 9 AM to 6 PM, "
+                "with a one-hour appointment duration.",
+            )
+
+        existing = self.db.scalars(
+            select(Appointment).where(
+                Appointment.customer_id == self.customer_id,
+                Appointment.project_id == project_id,
+                Appointment.booking_status.in_(
+                    ["confirmed", "rescheduled"]
+                ),
+            ).order_by(Appointment.visit_date.asc())
+        ).first()
+
+        if existing:
+            same_slot = (
+                existing.visit_date == requested_date
+                and normalize_visit_time_slot(existing.visit_time)
+                    == arguments["visit_time"]
+            )
+
+            existing_summary = (
+                f"You already have an appointment for "
+                f"{existing.property_name} on "
+                f"{existing.visit_date.isoformat()} "
+                f"at {existing.visit_time}. "
+                f"Your Visiting ID is {existing.visiting_id}. "
+            )
+
+            if same_slot:
+                return rejection(
+                    "duplicate_appointment",
+                    existing_summary
+                    + "A duplicate appointment cannot be created.",
+                    visiting_id=existing.visiting_id,
+                    project_id=project_id,
+                )
+
+            return rejection(
+                "reschedule_required",
+                existing_summary
+                + "Would you like to reschedule your existing visit?",
+                visiting_id=existing.visiting_id,
+                project_id=project_id,
+                requested_date=requested_date.isoformat(),
+                requested_time=arguments["visit_time"],
+            )
+
+        calendar = get_calendar_availability(
+            self.db,
+            project_id,
+            requested_date,
+            requested_time=arguments["visit_time"],
+        )
+
+        if calendar["requested_slot_available"] is not True:
+            return rejection(
+                "requested_slot_unavailable",
+                "Your requested appointment time is unavailable. "
+                "Please choose another available time.",
+                requested_slot=calendar["requested_slot"],
+                available_slots=calendar["available_slots"],
+                project_id=project_id,
+            )
+
+        return None
+
+
+    def _verified_booking_customer(self):
+        if (
+            self.db is None
+            or not self.customer_id
+            or not self.is_verified
+            or self.user_role != "customer"
+        ):
+            return None
+
+        customer = self.db.get(Customer, self.customer_id)
+
+        if customer is None or not customer.is_verified:
+            return None
+
+        if customer.user_id is not None:
+            if customer.user_id != self.user_id:
+                return None
+
+        return customer
+
+    async def _execute_approved_booking(self, turn_id: str, arguments: Dict[str, Any], send_text) -> None:
+        """Persist one already-approved frozen proposal before the model responds."""
+        async with self._booking_execution_lock:
+            if self._approved_booking_turn_id == turn_id and self._approved_booking_response is not None:
+                return
+
+            self._approved_booking_args = copy.deepcopy(arguments)
+            customer = self._verified_booking_customer()
+            if customer is None:
+                response = AgentToolResponse(
+                    tool_name="book_site_visit",
+                    success=False,
+                    error_message="A verified customer account is required. The appointment was not saved.",
+                    data={"saved": False, "booking_confirmed": False},
+                )
+            else:
+                approved = copy.deepcopy(arguments)
+                approved["customer_id"] = str(customer.id)
+                approved["customer_name"] = customer.full_name
+                approved["contact_number"] = customer.phone
+                approved["customer_email"] = customer.email
+                approved["conversation_id"] = self.session_id
+                approved["idempotency_key"] = str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"brainmagic:{self.session_id}:{turn_id}")
+                )
+
+                # Availability is checked both here and again in the booking
+                # service immediately before its transaction commits.
+                proposal_error = self._validate_booking_proposal(approved)
+                if proposal_error is not None:
+                    response = proposal_error
+                else:
+                    try:
+                        response = dispatch_agent_tool(
+                            db=self.db,
+                            tool_name="book_site_visit",
+                            raw_arguments=approved,
+                        )
+                    except Exception as exc:
+                        logger.error(
+                            "Approved booking execution failed (%s)",
+                            type(exc).__name__,
+                        )
+                        response = AgentToolResponse(
+                            tool_name="book_site_visit",
+                            success=False,
+                            error_message="The appointment was not saved due to a technical error. Please try again.",
+                            data={"saved": False, "booking_confirmed": False},
+                        )
+
+                if not response.success and self.db is not None:
+                    try:
+                        self.db.rollback()
+                    except Exception:
+                        logger.warning("Could not reset database transaction after booking failure")
+
+                self._approved_booking_args = approved
+
+            self._approved_booking_turn_id = turn_id
+            self._approved_booking_response = response
+            self.transcript_entries.append(
+                "[Server booking approval result] "
+                f"success={response.success}, saved={bool((response.data or {}).get('saved'))}"
+            )
+
+            safe_result = self._customer_safe_tool_result(response.model_dump(mode="json"))
+            synthetic_tool_id = f"server_approval_{uuid.uuid4().hex}"
+            await send_text(json.dumps({
+                "type": "tool_call_start",
+                "tool_name": "book_site_visit",
+                "tool_use_id": synthetic_tool_id,
+            }))
+            await send_text(json.dumps({
+                "type": "tool_call_complete",
+                "tool_name": "book_site_visit",
+                "tool_use_id": synthetic_tool_id,
+                "success": response.success,
+                "data": safe_result.get("data", response.data),
+                "error_message": safe_result.get("error_message", response.error_message),
+                "anti_hallucination_guidance": safe_result.get("anti_hallucination_guidance"),
+            }, default=str))
+
+    async def _execute_approved_mutation(self, turn_id: str, arguments: Dict[str, Any], send_text) -> None:
+        """Execute a frozen reschedule/cancellation once after explicit readback approval."""
+        async with self._booking_execution_lock:
+            if self._approved_mutation_turn_id == turn_id and self._approved_mutation_response:
+                return
+            tool_name = str(arguments.get("tool_name") or "")
+            customer = self._verified_booking_customer()
+            if tool_name not in {"reschedule_site_visit", "cancel_site_visit"} or customer is None:
+                response = AgentToolResponse(
+                    tool_name=tool_name or "appointment_mutation",
+                    success=False,
+                    error_message="A verified customer account is required. The appointment was not changed.",
+                    data={"saved": False},
+                )
+            else:
+                frozen = copy.deepcopy(arguments.get("tool_arguments") or {})
+                frozen["customer_id"] = str(customer.id)
+                try:
+                    response = dispatch_agent_tool(
+                        db=self.db,
+                        tool_name=tool_name,
+                        raw_arguments=frozen,
+                    )
+                except Exception as exc:
+                    logger.error("Approved appointment mutation failed (%s)", type(exc).__name__)
+                    response = AgentToolResponse(
+                        tool_name=tool_name,
+                        success=False,
+                        error_message="The appointment was not changed due to a technical error. Please try again.",
+                        data={"saved": False},
+                    )
+                if not response.success and self.db is not None:
+                    try:
+                        self.db.rollback()
+                    except Exception:
+                        logger.warning("Could not reset database transaction after appointment mutation failure")
+
+            self._approved_mutation_turn_id = turn_id
+            self._approved_mutation_args = copy.deepcopy(arguments)
+            self._approved_mutation_response = response
+            safe_result = self._customer_safe_tool_result(response.model_dump(mode="json"))
+            synthetic_tool_id = f"server_approval_{uuid.uuid4().hex}"
+            await send_text(json.dumps({
+                "type": "tool_call_start", "tool_name": tool_name,
+                "tool_use_id": synthetic_tool_id,
+            }))
+            await send_text(json.dumps({
+                "type": "tool_call_complete", "tool_name": tool_name,
+                "tool_use_id": synthetic_tool_id, "success": response.success,
+                "data": safe_result.get("data", response.data),
+                "error_message": safe_result.get("error_message", response.error_message),
+                "anti_hallucination_guidance": safe_result.get("anti_hallucination_guidance"),
+            }, default=str))
 
     @staticmethod
     def _extract_first_name(raw_name: Optional[str]) -> Optional[str]:
@@ -297,7 +595,7 @@ class VoiceSessionOrchestrator:
                 "     * If a confirmed offer exists, state the verified offer title and benefits in one clear, concise sentence.\n"
                 "   - Maintain the selected Project_ID across turns for subsequent inquiries, pricing, photos, and site visit booking.\n"
                 "4. Progressive Information Disclosure:\n"
-                "   - Immediately after giving a concise property summary, naturally ask: 'Would you like to know more?'\n"
+                "   - After a property overview, only when a follow-up is useful, ask: 'Would you like to know more?'\n"
                 "   - Only expand when requested. If the customer asks for plans, pricing, specifications, or nearby facilities, provide the requested information from property details.\n"
                 "   - Do not proactively overwhelm customers with unrequested technical details.\n"
                 "5. Respect Customer Timing & Privacy:\n"
@@ -308,7 +606,7 @@ class VoiceSessionOrchestrator:
                 "6. Conversational Efficiency & Target Duration:\n"
                 "   - Target an efficient 3 to 4 minute property discovery flow.\n"
                 "   - This is an efficiency goal, NOT a hard session timeout: never disconnect if a customer needs longer, asks follow-up questions, or is completing a booking.\n"
-                "   - Keep responses concise (1 to 2 sentences per turn) without compromising attentive listening.\n"
+                "   - Keep responses concise, usually 1 to 2 sentences. Speak one complete answer only. Do not repeat a sentence, property name list, price summary, or confirmation question within the same response.\n"
                 "7. Natural Listening & Continuous Ingestion:\n"
                 "   - Preserve uninterrupted customer listening without fixed 15-, 20-, or 30-second speech cutoffs.\n"
                 "   - Support long answers, natural pauses, and customer follow-up speech.\n"
@@ -316,7 +614,7 @@ class VoiceSessionOrchestrator:
                 "8. Conversational Control & Tone:\n"
                 "   - Do not repeat answered questions.\n"
                 "   - Ask strictly ONE question at a time.\n"
-                "   - Avoid unnecessary or circular clarification.\n"
+                "   - Avoid unnecessary or circular clarification. Do not apologize routinely. If information or images are unavailable, state the limitation directly in one short sentence. Never repeat an apology or explain the same limitation twice.\n"
                 "   - Do NOT repeat the initial greeting or re-introduce yourself when continuing or renewing a conversation.\n"
                 "   - Give direct, crisp answers when the request is specific.\n"
                 "   - Maintain a natural, warm, friendly Indian English sales-assistant tone.\n"
@@ -361,6 +659,21 @@ class VoiceSessionOrchestrator:
                 "\n\nLOCAL VOICE TEST MODE:\n"
                 "- Operating in zero-customer direct testing sandbox.\n"
                 "- Answer questions using the property information returned for the current request."
+            )
+
+        if self.customer_id and self.is_verified and self.user_role == "customer":
+            preamble += (
+                "\n\nREGISTERED CUSTOMER APPOINTMENT RULES:\n"
+                "- The customer already has a verified registered account.\n"
+                "- Use the registered name and contact details automatically.\n"
+                "- Never ask again for the registered mobile number or email.\n"
+                "- Collect only property, preferred date and preferred time.\n"
+                "- Check actual appointment availability.\n"
+                "- Ask for explicit customer confirmation.\n"
+                "- After approval, save the appointment immediately.\n"
+                "- Never claim a booking was saved before tool confirmation.\n"
+                "- Do not describe booking as external verification.\n"
+                "- Do not promise a later notification instead of booking."
             )
 
         enable_auto_greeting = getattr(settings, "ENABLE_AUTOMATIC_GREETING", True)
@@ -420,10 +733,12 @@ class VoiceSessionOrchestrator:
                 "If no usable configured price exists, say price information is unavailable.\n"
                 "- Site Visit Requests: Never invent visiting hours, dates, availability, or confirmation. Ask for the customer's preferred date and time; state that the request is unconfirmed unless a verified schedule and saved booking are explicitly returned. "
                 "A simulated or unsaved booking must be clearly described as not saved and not confirmed.\n"
-                "- Language Continuity: Reply naturally in the language the customer is using (English, Hindi, or Hinglish). "
-                "Honor an explicit language switch from the next response onward and keep using that language until requested otherwise. "
-                "Do not repeat the welcome greeting after a language switch.\n"
-                "- Spoken Brevity: Speak naturally in 1-2 concise, conversational sentences."
+                + (
+                    "- English-only mode: Speak and transcribe in English. Do not switch languages automatically.\n"
+                    if self.english_only
+                    else "- Language Continuity: Reply in the customer's current language (English, Hindi, or Hinglish) and honor explicit language requests.\n"
+                )
+                + "- Spoken Brevity: Speak naturally in 1-2 concise, conversational sentences."
             )
 
         if returning_context:
@@ -503,7 +818,13 @@ class VoiceSessionOrchestrator:
             return value
 
         safe_result = clean(result)
-        if result.get("tool_name") != "search_properties":
+        if result.get("tool_name") not in {
+            "search_properties",
+            "book_site_visit",
+            "check_visit_slots",
+            "reschedule_site_visit",
+            "cancel_site_visit",
+        }:
             safe_data = safe_result.get("data") if isinstance(safe_result, dict) else None
             if isinstance(safe_data, dict):
                 safe_data.pop("voice_summary", None)
@@ -516,6 +837,123 @@ class VoiceSessionOrchestrator:
                 + ("For a property search, speak voice_summary exactly once and do not add a separate property-name list."
                    if result.get("tool_name") == "search_properties" else "")
             )
+        if isinstance(safe_result, dict):
+            booking_data = safe_result.get("data") or {}
+
+            if (
+                result.get("tool_name") == "book_site_visit"
+                and booking_data.get("status") == "awaiting_confirmation"
+            ):
+                safe_result["anti_hallucination_guidance"] = (
+                    "Speak the returned voice_summary exactly once. "
+                    "It already contains the property, date, time and confirmation question. "
+                    "Do not append or repeat any of these details. "
+                    "Wait for a separate customer reply. "
+                    "After approval call book_site_visit immediately. "
+                    "Do not describe external verification, "
+                    "pending submission or later notification. "
+                    "No booking has been saved yet."
+                )
+
+            elif (
+                result.get("tool_name") == "book_site_visit"
+                and booking_data.get("saved") is True
+                and booking_data.get("booking_confirmed") is True
+            ):
+                safe_result["anti_hallucination_guidance"] = (
+                    "The appointment is saved and confirmed. "
+                    "Announce confirmation once. "
+                    "Use the actual property, date, time and Visiting ID. "
+                    "Inform the customer that their digital Visitor Pass "
+                    "is available. Do not invent any appointment details."
+                )
+
+        if (
+            isinstance(safe_result, dict)
+            and result.get("tool_name") == "book_site_visit"
+            and result.get("success") is False
+        ):
+            original_error = str(
+                result.get("error_message") or ""
+            )
+
+            if (
+                original_error.startswith(
+                    "You already have a confirmed visit for "
+                )
+                and original_error.endswith(
+                    "A duplicate appointment cannot be created."
+                )
+            ):
+                safe_result["error_message"] = original_error
+
+                safe_result["anti_hallucination_guidance"] = (
+                    "Explain that the customer already has "
+                    "this appointment. "
+                    "Do not create a duplicate or claim "
+                    "a new booking was saved. "
+                    "The existing Visiting ID remains valid."
+                )
+
+            elif (
+                original_error.startswith(
+                    "You already have a visit for "
+                )
+                and original_error.endswith(
+                    "Would you like to reschedule your existing visit?"
+                )
+            ):
+                safe_result["error_message"] = original_error
+
+                safe_result["anti_hallucination_guidance"] = (
+                    "Explain the customer's existing appointment. "
+                    "Ask whether they want to reschedule. "
+                    "Do not reschedule without their approval."
+                )
+
+            elif (
+                original_error.startswith(
+                    "The requested time "
+                )
+                and original_error.endswith(
+                    "Please choose another available time."
+                )
+            ):
+                safe_result["error_message"] = original_error
+
+                safe_result["anti_hallucination_guidance"] = (
+                    "Explain that the requested time is occupied. "
+                    "Call check_visit_slots to obtain available times. "
+                    "Do not automatically choose a different time. "
+                    "Wait for the customer's preferred alternative."
+                )
+
+        if (
+            isinstance(safe_result, dict)
+            and result.get("tool_name") == "book_site_visit"
+        ):
+            data = safe_result.get("data") or {}
+            status = data.get("status")
+
+            controlled_statuses = {
+                "duplicate_appointment",
+                "reschedule_required",
+                "requested_slot_unavailable",
+                "invalid_appointment_time",
+                "property_not_available",
+            }
+
+            if status in controlled_statuses:
+                safe_result["anti_hallucination_guidance"] = (
+                    "Speak the returned message once. "
+                    "No new appointment has been saved. "
+                    "Never claim successful confirmation. "
+                    "Never automatically choose a different time. "
+                    "For duplicate appointments retain the existing visit. "
+                    "For rescheduling obtain explicit customer approval. "
+                    "For unavailable slots offer only returned available_slots."
+                )
+
         return safe_result
 
     def _build_renewal_preamble(self) -> str:
@@ -569,7 +1007,7 @@ class VoiceSessionOrchestrator:
             "4. Recent conversation turns:\n"
             f"{dialogue_section}\n"
             "5. Continue responding directly, naturally, and concisely to the customer's next spoken request.\n"
-            "6. Present at most 1-2 properties concisely, always ask 'Would you like to know more?', and only disclose further technical/pricing/plan details when requested.\n"
+            "6. Preserve the existing recommendation limit, and only when useful ask 'Would you like to know more?', and only disclose further technical/pricing/plan details when requested.\n"
             "==========================================================="
         )
         return renewal_prompt
@@ -718,23 +1156,24 @@ class VoiceSessionOrchestrator:
         await self.driver.send_audio_chunk(self.session_id, audio_bytes)
 
     async def set_language(self, language: str, voice_id: Optional[str] = None) -> None:
-        """
-        Dynamically updates the conversation language and voice identity (e.g. 'hi-IN' or 'en-US')
-        without resetting customer preferences, search memory, or booking context.
-        """
-        self.language = language or "en-US"
-        if voice_id:
-            self.voice_id = voice_id
-        elif self.language.lower().startswith("hi"):
-            self.voice_id = "kiara"
-        else:
+        """Updates language for non-demo sessions; the customer demo remains English-only."""
+        if self.english_only:
+            self.language = "en-US"
             self.voice_id = getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew")
+        else:
+            self.language = language or "en-US"
+            if voice_id:
+                self.voice_id = voice_id
+            elif self.language.lower().startswith("hi"):
+                self.voice_id = "kiara"
+            else:
+                self.voice_id = getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew")
 
         self.session_state.set_language(self.language, self.voice_id)
         driver_set_language = getattr(self.driver, "set_language", None)
         if driver_set_language:
             await driver_set_language(self.session_id, self.language, self.voice_id)
-        logger.info(f"[Orchestrator] Session {self.session_id} switched language to {self.language} (voice: {self.voice_id})")
+        logger.info("[Orchestrator] Session %s set voice language to %s", self.session_id, self.language)
 
         self._record_audit_log(
             action="VOICE_SESSION_LANGUAGE_CHANGED",
@@ -748,19 +1187,26 @@ class VoiceSessionOrchestrator:
         )
 
     async def handle_incoming_text(self, text: str) -> None:
-        """Handles textual user messages and detects explicit language switch requests."""
+        """Handles textual input while respecting the session's language policy."""
         if not self.is_active:
             raise RuntimeError("Cannot process text in an inactive voice session.")
 
-        requested_language = detect_explicit_language_switch(text)
-        if requested_language and requested_language != self.language:
-            await self.set_language(requested_language)
+        if not self.english_only:
+            requested_language = detect_explicit_language_switch(text)
+            if requested_language and requested_language != self.language:
+                await self.set_language(requested_language)
 
+        self.booking_confirmation.clear()
         self.transcript_entries.append(f"[Customer]: {text.strip()}")
         await self.driver.send_text_input(self.session_id, text)
 
     async def handle_select_property(self, project_id: str) -> Optional[Dict[str, Any]]:
         """Updates the active focused property from client interaction (e.g. checkbox click)."""
+        pending = self.booking_confirmation.pending
+
+        if pending and str(pending.get("project_id", "")) != str(project_id):
+            self.booking_confirmation.clear()
+
         prop = self.session_state.select_property_by_id(project_id)
         if not prop and str(project_id).strip() in ["1", "2", "3"]:
             prop = self.session_state.select_property_by_ordinal(int(project_id))
@@ -812,6 +1258,14 @@ class VoiceSessionOrchestrator:
                 elif evt.event_type == VoiceEventType.TRANSCRIPT_DELTA and evt.transcript_payload:
                     payload = evt.transcript_payload
                     role_label = "Assistant" if payload.role == "assistant" else "Customer"
+                    if payload.is_final and payload.turn_id:
+                        event_key = (payload.role, str(payload.turn_id))
+                        if event_key in self._seen_provider_transcript_finals:
+                            logger.info("Ignoring duplicate final transcript event for role=%s", payload.role)
+                            continue
+                        self._seen_provider_transcript_finals.add(event_key)
+                        if len(self._seen_provider_transcript_finals) > 512:
+                            self._seen_provider_transcript_finals.clear()
                     if payload.role in {"user", "customer"} and payload.delta.strip():
                         if self._pending_user_turn_id is None:
                             self._turn_counter += 1
@@ -822,15 +1276,23 @@ class VoiceSessionOrchestrator:
                     if payload.is_final and payload.role in {"user", "customer"}:
                         self._active_turn_id = self._pending_user_turn_id or self._active_turn_id
                         self._pending_user_turn_id = None
-                        requested_language = detect_explicit_language_switch(payload.delta)
-                        if requested_language and requested_language != self.language:
-                            await self.set_language(requested_language)
-                    await send_text(json.dumps({
-                                "type": "language_changed",
-                                "language": self.language,
-                                "voice_id": self.voice_id,
-                            }))
+                        if not self.english_only:
+                            requested_language = detect_explicit_language_switch(payload.delta)
+                            if requested_language and requested_language != self.language:
+                                await self.set_language(requested_language)
+                    approved_action = None
                     if payload.is_final and payload.delta.strip():
+                        if payload.role in {"user", "customer"}:
+                            approved_turn = self.booking_confirmation.observe_customer(
+                                payload.delta, turn_id
+                            )
+                            if approved_turn:
+                                approved_action = self.booking_confirmation.consume(turn_id)
+                        elif payload.role == "assistant":
+                            self.booking_confirmation.observe_assistant(
+                                payload.delta, turn_id
+                            )
+
                         self.transcript_entries.append(f"[{role_label}]: {payload.delta.strip()}")
 
                     logger.warning(
@@ -850,6 +1312,17 @@ class VoiceSessionOrchestrator:
                             ),
                         })
                     )
+                    if approved_action is not None:
+                        if approved_action.get("tool_name") in {
+                            "reschedule_site_visit", "cancel_site_visit"
+                        }:
+                            await self._execute_approved_mutation(
+                                turn_id, approved_action, send_text
+                            )
+                        else:
+                            await self._execute_approved_booking(
+                                turn_id, approved_action, send_text
+                            )
 
                 elif evt.event_type == VoiceEventType.TOOL_USE_REQUEST and evt.tool_request_payload:
                     tool_req = evt.tool_request_payload
@@ -878,7 +1351,7 @@ class VoiceSessionOrchestrator:
                     elif tool_req.tool_name == "search_properties":
                         active_req = self.session_state.requirements
                         last_user = next(
-                            (t.lower() for t in reversed(self.transcript_entries) if t.startswith("User:") or t.startswith("Customer:")),
+                            (t.lower() for t in reversed(self.transcript_entries) if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))),
                             "",
                         )
                         raw_city = str(tool_req.arguments.get("city") or "").strip()
@@ -943,7 +1416,7 @@ class VoiceSessionOrchestrator:
                             )
                         if not tool_req.arguments.get("image_filter") and self.transcript_entries:
                             last_user = next(
-                                (t.lower() for t in reversed(self.transcript_entries) if t.startswith("User:") or t.startswith("Customer:")),
+                                (t.lower() for t in reversed(self.transcript_entries) if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))),
                                 "",
                             )
                             for kw in (
@@ -957,6 +1430,69 @@ class VoiceSessionOrchestrator:
                                 if kw in last_user:
                                     tool_req.arguments["image_filter"] = kw
                                     break
+                        latest_image_request = next(
+                            (
+                                t.lower()
+                                for t in reversed(self.transcript_entries)
+                                if t.startswith((
+                                    "User:", "Customer:",
+                                    "[User]:", "[Customer]:"
+                                ))
+                            ),
+                            "",
+                        )
+
+                        wants_exterior = bool(
+                            re.search(
+                                r"\b(exteriors?|outside)\b",
+                                latest_image_request,
+                            )
+                        )
+
+                        wants_interior = bool(
+                            re.search(
+                                r"\b(interiors?|inside)\b",
+                                latest_image_request,
+                            )
+                        )
+
+                        if wants_exterior and wants_interior:
+                            tool_req.arguments["image_filter"] = (
+                                "EXTERIOR_AND_INTERIOR"
+                            )
+
+                        elif latest_image_request:
+                            amenity_patterns = {
+                                "clubhouse": r"\bclub\s*house\b",
+                                "jogging-track": r"\bjogging\s+tracks?\b",
+                                "yoga-studio": r"\byoga(?:\s+studio)?\b",
+                                "cctv-security": r"\bcctv(?:\s+security)?\b",
+                                "covered-parking": r"\bcovered\s+parking\b",
+                                "truck-parking": r"\btruck\s+parking\b",
+                                "loading-dock": r"\bloading\s+docks?\b",
+                                "power-backup": r"\bpower\s+backup\b",
+                                "co-working-lounge": r"\bco[\s-]?working\s+lounge\b",
+                                "conference-hall": r"\bconference\s+hall\b",
+                                "swimming-pool": r"\bswimming\s+pools?\b",
+                            }
+
+                            requested_amenities = [
+                                category
+                                for category, pattern
+                                in amenity_patterns.items()
+                                if re.search(
+                                    pattern,
+                                    latest_image_request,
+                                    re.IGNORECASE,
+                                )
+                            ]
+
+                            if len(requested_amenities) > 1:
+                                tool_req.arguments["image_filter"] = (
+                                    "multi_amenity:"
+                                    + ",".join(requested_amenities)
+                                )
+
                     elif tool_req.tool_name in ["get_property_details", "get_property_price", "check_property_availability"]:
                         raw_uid = tool_req.arguments.get("unit_id") or tool_req.arguments.get("project_name")
                         resolved = _resolve_target_property(raw_uid)
@@ -991,12 +1527,12 @@ class VoiceSessionOrchestrator:
                             tool_req.arguments["property_name"] = resolved.get("project_name") or raw_target
                             tool_req.arguments["project_id"] = resolved.get("project_id")
                             self.session_state.set_selected_property(resolved)
-                        if self.customer_id and not tool_req.arguments.get("customer_id"):
+                        if self.customer_id:
                             tool_req.arguments["customer_id"] = str(self.customer_id)
                         if self.customer_name and not tool_req.arguments.get("customer_name"):
                             tool_req.arguments["customer_name"] = self.customer_name
                     elif tool_req.tool_name in ("reschedule_site_visit", "cancel_site_visit"):
-                        if self.customer_id and not tool_req.arguments.get("customer_id"):
+                        if self.customer_id:
                             tool_req.arguments["customer_id"] = str(self.customer_id)
 
                     # Notify client of tool execution
@@ -1016,11 +1552,357 @@ class VoiceSessionOrchestrator:
                     if self.company_id and "company_id" not in call_args:
                         call_args["company_id"] = str(self.company_id)
 
-                    tool_resp = dispatch_agent_tool(
-                        db=self.db,
-                        tool_name=tool_req.tool_name,
-                        raw_arguments=call_args,
-                    )
+                    if (
+                        tool_req.tool_name in ("reschedule_site_visit", "cancel_site_visit")
+                        and (
+                            not getattr(settings, "DRY_RUN_TEST_MODE", False)
+                            or self.user_role == "local_tester"
+                        )
+                    ):
+                        gate = self.booking_confirmation
+                        registered_customer = self._verified_booking_customer()
+                        cached_mutation = (
+                            self._approved_mutation_response
+                            if self._approved_mutation_turn_id == self._active_turn_id
+                            else None
+                        )
+                        if cached_mutation is not None:
+                            call_args = copy.deepcopy(self._approved_mutation_args or call_args)
+                            tool_resp = cached_mutation
+                        elif registered_customer is None or self.db is None:
+                            gate.clear()
+                            tool_resp = AgentToolResponse(
+                                tool_name=tool_req.tool_name,
+                                success=False,
+                                error_message="A verified customer account is required. The appointment was not changed.",
+                                data={"saved": False},
+                            )
+                        else:
+                            from app.services.real_estate.appointment_booking_service import (
+                                find_appointment_by_identifier,
+                                find_overlapping_appointment,
+                                normalize_visit_time_slot,
+                                parse_visit_slot_start,
+                            )
+                            raw_identifier = str(
+                                call_args.get("visiting_id") or call_args.get("visit_id") or ""
+                            ).strip()
+                            appointment = find_appointment_by_identifier(self.db, raw_identifier)
+                            if (
+                                appointment is None
+                                or appointment.customer_id != registered_customer.id
+                                or appointment.booking_status not in {"confirmed", "rescheduled"}
+                            ):
+                                gate.clear()
+                                tool_resp = AgentToolResponse(
+                                    tool_name=tool_req.tool_name,
+                                    success=False,
+                                    error_message="That active appointment could not be verified for this account. No changes were made.",
+                                    data={"saved": False},
+                                )
+                            else:
+                                action = "reschedule" if tool_req.tool_name == "reschedule_site_visit" else "cancel"
+                                frozen_tool_args = copy.deepcopy(call_args)
+                                frozen_tool_args["customer_id"] = str(registered_customer.id)
+                                frozen_tool_args["visiting_id"] = appointment.visiting_id or str(appointment.id)
+                                frozen_tool_args["visit_id"] = str(appointment.id)
+                                if action == "reschedule":
+                                    raw_new_date = call_args.get("new_visit_date")
+                                    if not raw_new_date and call_args.get("new_scheduled_start"):
+                                        raw_new_date = str(call_args["new_scheduled_start"])[:10]
+                                    raw_new_time = call_args.get("new_visit_time")
+                                    if not raw_new_time and call_args.get("new_scheduled_start"):
+                                        try:
+                                            raw_new_time = datetime.fromisoformat(
+                                                str(call_args["new_scheduled_start"])
+                                            ).strftime("%I:%M %p")
+                                        except ValueError:
+                                            raw_new_time = None
+                                    try:
+                                        new_date = datetime.strptime(str(raw_new_date), "%Y-%m-%d").date()
+                                        new_time = normalize_visit_time_slot(str(raw_new_time or ""))
+                                        if parse_visit_slot_start(new_date, new_time) <= datetime.now(timezone.utc):
+                                            raise ValueError("Choose a future appointment time.")
+                                        conflict = find_overlapping_appointment(
+                                            self.db, appointment.project_id, new_date,
+                                            new_time, exclude_id=appointment.id,
+                                        )
+                                        if conflict:
+                                            raise ValueError("The requested time is unavailable for this property.")
+                                    except (TypeError, ValueError) as exc:
+                                        gate.clear()
+                                        tool_resp = AgentToolResponse(
+                                            tool_name=tool_req.tool_name,
+                                            success=False,
+                                            error_message=str(exc) or "A valid future date and available time are required.",
+                                            data={"saved": False},
+                                        )
+                                        new_date = None
+                                        new_time = None
+                                    if new_date is not None and new_time is not None:
+                                        frozen_tool_args["new_visit_date"] = new_date.isoformat()
+                                        frozen_tool_args["new_visit_time"] = new_time
+                                        proposal = {
+                                            "property_name": appointment.property_name,
+                                            "visit_date": new_date.isoformat(),
+                                            "visit_time": new_time,
+                                        }
+                                        question = "Shall I confirm your appointment?"
+                                        summary = (
+                                            f"Your current visit to {appointment.property_name} is on "
+                                            f"{appointment.visit_date.isoformat()} at {appointment.visit_time}. "
+                                            f"I propose moving it to {appointment.property_name} on "
+                                            f"{new_date.isoformat()} at {new_time}. Your Visiting ID will remain "
+                                            f"{appointment.visiting_id}. {question}"
+                                        )
+                                        proposal["original_appointment"] = {
+                                            "property_name": appointment.property_name,
+                                            "visit_date": appointment.visit_date.isoformat(),
+                                            "visit_time": appointment.visit_time,
+                                        }
+                                else:
+                                    proposal = {
+                                        "property_name": appointment.property_name,
+                                        "visit_date": appointment.visit_date.isoformat(),
+                                        "visit_time": appointment.visit_time,
+                                    }
+                                    question = "Shall I cancel this appointment?"
+                                    summary = (
+                                        f"You asked to cancel your visit to {appointment.property_name} on "
+                                        f"{appointment.visit_date.isoformat()} at {appointment.visit_time}. "
+                                        f"Visiting ID {appointment.visiting_id}. {question}"
+                                    )
+                                if action == "cancel" or (action == "reschedule" and new_date is not None and new_time is not None):
+                                    proposal.update({
+                                        "action": action,
+                                        "tool_name": tool_req.tool_name,
+                                        "tool_arguments": frozen_tool_args,
+                                        "confirmation_question": question,
+                                    })
+                                    self._approved_mutation_turn_id = None
+                                    self._approved_mutation_args = None
+                                    self._approved_mutation_response = None
+                                    gate.prepare(proposal, self._active_turn_id)
+                                    tool_resp = AgentToolResponse(
+                                        tool_name=tool_req.tool_name,
+                                        success=True,
+                                        data={
+                                            "saved": False,
+                                            "status": "awaiting_confirmation",
+                                            "message": summary,
+                                            "voice_summary": summary,
+                                            "confirmation_required": True,
+                                            "confirmation_question": question,
+                                            "visiting_id": appointment.visiting_id,
+                                        },
+                                        anti_hallucination_guidance=(
+                                            "Read the full original and proposed appointment details exactly once. "
+                                            "Ask the specified confirmation question and wait for a separate explicit "
+                                            "customer approval. Do not make changes or claim success before approval."
+                                        ),
+                                    )
+
+                    elif (
+                        tool_req.tool_name == "book_site_visit"
+                        and (
+                            not getattr(settings, "DRY_RUN_TEST_MODE", False)
+                            or self.user_role == "local_tester"
+                        )
+                    ):
+                        gate = self.booking_confirmation
+                        registered_customer = self._verified_booking_customer()
+
+                        if (
+                            not self.customer_id
+                            or not self.is_verified
+                            or self.user_role != "customer"
+                            or self.db is None
+                            or registered_customer is None
+                        ):
+                            gate.clear()
+
+                            tool_resp = AgentToolResponse(
+                                tool_name="book_site_visit",
+                                success=False,
+                                error_message="A verified customer account is required.",
+                                data={
+                                    "saved": False,
+                                    "booking_confirmed": False,
+                                },
+                            )
+                        else:
+                            call_args["customer_id"] = str(registered_customer.id)
+                            call_args["customer_name"] = registered_customer.full_name
+                            call_args["contact_number"] = registered_customer.phone
+                            call_args["customer_email"] = registered_customer.email
+
+                            cached_result = (
+                                self._approved_booking_response
+                                if self._approved_booking_turn_id == self._active_turn_id
+                                else None
+                            )
+                            if cached_result is not None:
+                                # The final approval already caused the server
+                                # to persist this proposal. A model tool call
+                                # only receives the cached outcome.
+                                call_args = copy.deepcopy(
+                                    self._approved_booking_args or call_args
+                                )
+                                tool_resp = cached_result
+                            else:
+                                approved_args = gate.consume(
+                                    self._active_turn_id
+                                )
+
+                            if cached_result is not None:
+                                pass
+                            elif approved_args is not None:
+                                # Never substitute model-generated details
+                                # for the already approved request.
+                                approved_args["customer_id"] = str(
+                                    self.customer_id
+                                )
+
+                                approved_args["customer_name"] = registered_customer.full_name
+                                approved_args["contact_number"] = registered_customer.phone
+
+                                call_args = approved_args
+
+                                tool_resp = dispatch_agent_tool(
+                                    db=self.db,
+                                    tool_name=tool_req.tool_name,
+                                    raw_arguments=approved_args,
+                                )
+                            else:
+                                call_args["customer_id"] = str(
+                                    self.customer_id
+                                )
+
+                                required = (
+                                    "project_id",
+                                    "property_name",
+                                    "visit_date",
+                                    "visit_time",
+                                    "customer_name",
+                                    "contact_number",
+                                )
+
+                                missing = [
+                                    key for key in required
+                                    if not str(
+                                        call_args.get(key) or ""
+                                    ).strip()
+                                ]
+
+                                # Resolve relative dates in India time
+                                # before freezing the booking proposal.
+                                if not missing:
+                                    try:
+                                        call_args["visit_date"] = (
+                                            resolve_booking_date(
+                                                call_args["visit_date"]
+                                            ).isoformat()
+                                        )
+                                    except (ValueError, TypeError):
+                                        missing.append(
+                                            "visit_date (valid calendar date)"
+                                        )
+
+                                proposal_error = None
+
+                                if not missing:
+                                    proposal_error = (
+                                        self._validate_booking_proposal(
+                                            call_args
+                                        )
+                                    )
+
+                                if missing:
+                                    gate.clear()
+
+                                    tool_resp = AgentToolResponse(
+                                        tool_name="book_site_visit",
+                                        success=True,
+                                        data={
+                                            "saved": False,
+                                            "booking_confirmed": False,
+                                            "status": "details_required",
+                                            "missing_fields": missing,
+                                        },
+                                        anti_hallucination_guidance=(
+                                            "Collect missing appointment details. "
+                                            "Resolve relative dates to YYYY-MM-DD. "
+                                            "Do not claim any appointment is saved."
+                                        ),
+                                    )
+                                elif proposal_error is not None:
+                                    gate.clear()
+                                    tool_resp = proposal_error
+
+                                else:
+                                    self._approved_booking_turn_id = None
+                                    self._approved_booking_args = None
+                                    self._approved_booking_response = None
+                                    call_args["idempotency_key"] = str(
+                                        uuid.uuid5(
+                                            uuid.NAMESPACE_URL,
+                                            f"brainmagic:{self.session_id}:{self._active_turn_id}",
+                                        )
+                                    )
+                                    call_args["conversation_id"] = self.session_id
+                                    gate.prepare(
+                                        call_args,
+                                        self._active_turn_id,
+                                    )
+
+                                    summary = (
+                                        f"Your requested visit is to "
+                                        f"{call_args['property_name']} "
+                                        f"on {call_args['visit_date']} "
+                                        f"at {call_args['visit_time']}. "
+                                        "Shall I confirm your appointment?"
+                                    )
+
+                                    tool_resp = AgentToolResponse(
+                                        tool_name="book_site_visit",
+                                        success=True,
+                                        data={
+                                            "saved": False,
+                                            "booking_confirmed": False,
+                                            "status": "awaiting_confirmation",
+                                            "property_name": call_args["property_name"],
+                                            "visit_date": call_args["visit_date"],
+                                            "visit_time": call_args["visit_time"],
+                                            "message": summary,
+                                            "voice_grounding": summary,
+                                            "voice_summary": summary,
+                                            "confirmation_required": True,
+                                            "next_action": "ask_customer_confirmation",
+                                            "confirmation_question": "Shall I confirm your appointment?",
+                                        },
+                                        anti_hallucination_guidance=(
+                                            "IMPORTANT: This is an interactive "
+                                            "customer approval step, not an "
+                                            "external verification process. "
+                                            "Speak voice_summary exactly once, including its confirmation question. "
+                                            "Do not repeat the summary or append another question. "
+                                            "Wait for the customer's answer. "
+                                            "Never say that a request was submitted "
+                                            "for later verification. "
+                                            "Never promise a later notification. "
+                                            "Do not change the appointment details. "
+                                            "After explicit customer approval, call "
+                                            "book_site_visit again immediately. "
+                                            "Only announce confirmation after "
+                                            "saved=True and booking_confirmed=True."
+                                        ),
+                                    )
+                    else:
+                        tool_resp = dispatch_agent_tool(
+                            db=self.db,
+                            tool_name=tool_req.tool_name,
+                            raw_arguments=call_args,
+                        )
 
                     if tool_req.tool_name == "search_properties" and tool_resp.success:
                         raw_recommendations = (
@@ -1147,6 +2029,7 @@ class VoiceSessionOrchestrator:
                     )
 
                 elif evt.event_type == VoiceEventType.INTERRUPTED:
+                    self.booking_confirmation.clear()
                     await send_text(json.dumps({"type": "interrupted"}))
 
                 elif evt.event_type == VoiceEventType.SESSION_WARNING:
@@ -1262,6 +2145,7 @@ class VoiceSessionOrchestrator:
                     self.db.rollback()
                 except Exception as rb_err:
                     logger.warning(f"Rollback error in dry-run mode: {rb_err}")
+            self.booking_confirmation.clear()
             self.session_state.reset()
             return
 
@@ -1296,6 +2180,7 @@ class VoiceSessionOrchestrator:
         )
 
         # 5. Clean up session state memory safely
+        self.booking_confirmation.clear()
         self.session_state.reset()
 
     def _record_audit_log(

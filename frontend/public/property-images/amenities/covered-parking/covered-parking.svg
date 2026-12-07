@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative Covered Parking amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#60a5fa" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M100 230h760v300H100z" fill="#dbeafe"/><path d="M70 235 185 100h590l115 135" fill="#2563eb"/><path d="M145 270v260m670-260v260" stroke="#1e3a8a" stroke-width="24"/><path d="M240 380h220v100H240zm270 0h220v100H510z" fill="#475569"/><path d="m300 380 35-55h80l35 55m60 0 35-55h80l35 55" fill="#94a3b8"/><circle cx="290" cy="480" r="20" fill="#0f172a"/><circle cx="410" cy="480" r="20" fill="#0f172a"/><circle cx="560" cy="480" r="20" fill="#0f172a"/><circle cx="680" cy="480" r="20" fill="#0f172a"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#60a5fa" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · COVERED PARKING</text></svg>

@@ -156,12 +156,79 @@ export function getPropertyImageUrl(property: CatalogueProperty): string | null 
 }
 
 export function getPropertyImageUrls(property: CatalogueProperty): string[] {
-  if (!isVerifiedOfficialImageSet(property)) return [];
+  if (property.is_updated_catalog === true) {
+    const images = Array.isArray(property.images) ? property.images : [];
+
+    const frontImages = images.filter((image: any) =>
+      image.project_id === property.project_id &&
+      String(image.category || "").toLowerCase() === "front_elevation" &&
+      image.url === property.front_elevation_url &&
+      isApprovedIllustrativePropertyImage({
+        ...image,
+        is_illustrative: true,
+      })
+    );
+
+    return Array.from(new Set<string>(
+      frontImages.map((image: any) => String(image.url))
+    ));
+  }
+
+  if (!isVerifiedOfficialPropertyPhoto(property)) return [];
   const images = Array.isArray(property.images) ? property.images : [];
   return Array.from(new Set(images
-    .filter((image: any) => isVerifiedOfficialImageSet(image))
+    .filter((image: any) => isVerifiedOfficialPropertyPhoto(image))
     .map((image: any) => image.url)
     .filter((url: unknown): url is string => typeof url === "string" && /^https?:\/\//i.test(url))));
+}
+
+export function isVerifiedOfficialPropertyPhoto(data: any): boolean {
+  const mode = String(data?.image_mode ?? data?.Image_Mode ?? "").trim().toUpperCase();
+  const status = String(data?.image_verification_status ?? data?.Image_Verification_Status ?? "").trim().toUpperCase();
+  return ["OFFICIAL", "OFFICIAL_VERIFIED", "VERIFIED_OFFICIAL"].includes(mode) &&
+    ["VERIFIED", "APPROVED", "VERIFIED_OFFICIAL"].includes(status);
+}
+
+
+export function isApprovedIllustrativePropertyImage(data: any): boolean {
+  const mode = String(
+    data?.image_mode ?? data?.Image_Mode ?? ""
+  ).trim().toUpperCase();
+
+  const status = String(
+    data?.image_verification_status ??
+    data?.Image_Verification_Status ?? ""
+  ).trim().toUpperCase();
+
+  const category = String(
+    data?.category ?? data?.Image_Category ?? ""
+  ).trim().toLowerCase();
+
+  const url = String(
+    data?.url ?? data?.Image_URL ?? ""
+  ).trim();
+
+  if (
+    !["CATALOG_ILLUSTRATIVE", "ILLUSTRATIVE_DEMO"].includes(mode) ||
+    status !== "APPROVED_ILLUSTRATIVE" ||
+    data?.is_illustrative !== true ||
+    !["front_elevation", "exterior", "interior", "amenity"].includes(category)
+  ) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(url);
+
+    return parsed.protocol === "https:" &&
+      parsed.hostname === "images.unsplash.com" &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port;
+
+  } catch {
+    return false;
+  }
 }
 
 export function isVerifiedOfficialImageSet(data: any): boolean {
@@ -169,11 +236,25 @@ export function isVerifiedOfficialImageSet(data: any): boolean {
   const status = String(
     data?.image_verification_status ?? data?.Image_Verification_Status ?? "",
   ).trim().toUpperCase();
-  if (mode === "CATALOG_ILLUSTRATIVE" && status === "APPROVED_ILLUSTRATIVE") {
+  if (["CATALOG_ILLUSTRATIVE", "ILLUSTRATIVE_DEMO"].includes(mode) &&
+      (status === "APPROVED_ILLUSTRATIVE" || (status === "APPROVED_ILLUSTRATIVE_LOCAL" && data?.is_illustrative === true))) {
     return true;
   }
   return ["OFFICIAL", "OFFICIAL_VERIFIED", "VERIFIED_OFFICIAL"].includes(mode) &&
     ["VERIFIED", "APPROVED", "VERIFIED_OFFICIAL"].includes(status);
+}
+
+const LOCAL_ILLUSTRATIVE_AMENITY_PATH = /^\/property-images\/amenities\/(clubhouse|jogging-track|yoga-studio|cctv-security|covered-parking|truck-parking|loading-dock|power-backup|co-working-lounge|conference-hall|swimming-pool)\/\1\.(?:webp|svg)$/;
+
+export function isApprovedLocalIllustrativeAmenityImage(data: any): boolean {
+  const mode = String(data?.image_mode ?? data?.Image_Mode ?? "").trim().toUpperCase();
+  const status = String(data?.image_verification_status ?? data?.Image_Verification_Status ?? "").trim().toUpperCase();
+  const url = String(data?.url ?? data?.Image_URL ?? "");
+  return mode === "ILLUSTRATIVE_DEMO" &&
+    status === "APPROVED_ILLUSTRATIVE_LOCAL" &&
+    data?.is_illustrative === true &&
+    String(data?.category ?? "").toLowerCase() === "amenity" &&
+    LOCAL_ILLUSTRATIVE_AMENITY_PATH.test(url);
 }
 
 export function getVerifiedPropertyFeatures(property: CatalogueProperty): string[] {

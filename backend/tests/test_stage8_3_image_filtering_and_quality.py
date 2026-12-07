@@ -25,24 +25,23 @@ def test_palm_residency_exact_excel_facts():
     assert "CCTV Security" in d["amenities"]
 
 
-def test_intent_based_image_filtering_and_villa_switch():
+def test_intent_based_image_filtering_and_villa_switch(monkeypatch):
+    monkeypatch.setenv("ILLUSTRATIVE_DEMO_IMAGES", "true")
     _svc()
-    # 1-2. Generic apartment pictures -> FRONT_ELEVATION only (unavailable if unverified, never assumes Exterior_1_URL)
+    # 1-2. Unfiltered catalog gallery returns local amenity references only.
     std = dispatch_agent_tool(None, "show_property_images", {"project_id": "BM-0003"})
     assert std.success is True
-    assert std.data["image_intent"] == "FRONT_ELEVATION"
-    assert std.data["has_images"] is False
+    assert std.data["image_intent"] == "ALL_IMAGES_EXPLICIT"
+    assert std.data["has_images"] is True
+    assert all(i["category"] == "amenity" for i in std.data["images"])
 
-    # Explicit exterior + interior request -> 2 exterior + 2 interior only (no amenities)
+    # Workbook exterior/interior URLs are unverified remote references and are not served.
     ext_int = dispatch_agent_tool(None, "show_property_images", {"project_id": "BM-0003", "image_filter": "exterior and interior"})
-    assert len(ext_int.data["images"]) == 4
-    assert {i["category"] for i in ext_int.data["images"]} == {"exterior", "interior"}
-    assert all(i["project_id"] == "BM-0003" for i in ext_int.data["images"])
+    assert ext_int.data["images"] == []
 
     # 3. Interior only; bedroom-only rejects ambiguous generic interiors
     interior = dispatch_agent_tool(None, "show_property_images", {"project_id": "BM-0003", "image_filter": "interior"})
-    assert len(interior.data["images"]) == 2
-    assert all(i["category"] == "interior" for i in interior.data["images"])
+    assert interior.data["images"] == []
 
     bedroom = dispatch_agent_tool(None, "show_property_images", {"project_id": "BM-0003", "image_filter": "bedroom"})
     assert bedroom.data["image_intent"] == "BEDROOM"
@@ -50,22 +49,20 @@ def test_intent_based_image_filtering_and_villa_switch():
 
     # 4. Exterior only
     exterior = dispatch_agent_tool(None, "show_property_images", {"project_id": "BM-0003", "image_filter": "exterior"})
-    assert len(exterior.data["images"]) == 2
-    assert all(i["category"] == "exterior" for i in exterior.data["images"])
+    assert exterior.data["images"] == []
 
-    # 5. Mismatched stock amenity images excluded (Jogging Track cyclists, CCTV warehouse, Clubhouse restaurant, Yoga beach)
+    # 5. Original local illustrations are mapped only to catalog-listed amenities.
     amen = dispatch_agent_tool(None, "show_property_images", {"project_id": "BM-0003", "image_filter": "amenities"})
     assert amen.success is True
-    assert amen.data["images"] == []  # None of the 4 mismatched URLs are shown as valid
+    assert {i["amenity_name"] for i in amen.data["images"]} == {"clubhouse", "jogging track", "yoga studio", "cctv security"}
 
     # 6. Request missing amenity on BM-0003 -> never falls back to exterior
     missing_pool = dispatch_agent_tool(None, "show_property_images", {"project_id": "BM-0003", "image_filter": "swimming pool"})
     assert missing_pool.data["images"] == []
 
-    # 7-10. Switch to Villa BM-0101 -> exterior+interior photos + price, zero BM-0003 images
+    # 7-10. Villa remote image references remain excluded; price data is unaffected.
     villa_imgs = dispatch_agent_tool(None, "show_property_images", {"project_id": "BM-0101", "image_filter": "exterior and interior"})
-    assert len(villa_imgs.data["images"]) == 4
-    assert all(i["project_id"] == "BM-0101" for i in villa_imgs.data["images"])
+    assert villa_imgs.data["images"] == []
 
     villa_price = dispatch_agent_tool(None, "get_property_price", {"unit_id": "BM-0101"})
     assert villa_price.success is True

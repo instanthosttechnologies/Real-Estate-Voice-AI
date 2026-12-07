@@ -12,7 +12,6 @@ from app.models.audit_log import AuditLog
 from app.models.appointment import Appointment
 from app.models.property import PropertyUnit, Property
 from app.models.project import Project
-from app.models.site_visit import SiteVisit
 from app.schemas.agent_tools import (
     AgentToolResponse,
     BookSiteVisitToolInput,
@@ -47,14 +46,6 @@ from app.services.real_estate.leads import (
     UpdateLeadInput,
     create_customer_lead,
     update_customer_lead,
-)
-from app.services.real_estate.site_visits import (
-    BookVisitInput,
-    RescheduleVisitInput,
-    book_site_visit,
-    cancel_site_visit,
-    get_available_visit_slots,
-    reschedule_site_visit,
 )
 from app.services.dataset.manager import get_active_dataset
 from app.services.dataset.retrieval import query_dynamic_dataset, query_universal_dataset
@@ -375,7 +366,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     f"I found {len(top_matches)} unverified sample projects for a Development demo preview. "
                     "These are not published listings, and availability is not confirmed."
                     if is_preview_response else
-                    f"I found {len(top_matches)} matching properties. They're displayed below. "
+                    f"I found {len(demo_matches)} matching properties. Here are {len(top_matches)} options. "
                     "Which property would you like to explore?"
                 )
 
@@ -423,12 +414,14 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 data={
                     "is_demo_mode": True,
                     "dataset_grounded": True,
-                    "dataset_name": "BrainMagic_RealEstate_v10_Demo",
+                    "dataset_name": "BrainMagic_RealEstate_Updated",
                     "total_matches": len(demo_matches),
-                    "total_exact_matches": len(top_matches),
+                    "total_exact_matches": len(demo_matches),
+                    "displayed_count": len(top_matches),
                     "exact_matches": top_matches,
                     "properties": top_matches,
                     "all_matches": demo_matches,
+                    "price_summary": _calculate_catalog_price_summary(demo_matches),
                     "show_all": getattr(args, "show_all", False),
                     "voice_grounding": grounding_text,
                 },
@@ -467,7 +460,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 data={
                     "is_demo_mode": True,
                     "dataset_grounded": True,
-                    "dataset_name": "BrainMagic_RealEstate_v10_Demo",
+                    "dataset_name": "BrainMagic_RealEstate_Updated",
                     "total_matches": 0,
                     "total_exact_matches": 0,
                     "exact_matches": [],
@@ -600,7 +593,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
             success=True,
             data={
                 "dataset_grounded": True,
-                "dataset_name": "BrainMagic_RealEstate_v10_Demo",
+                "dataset_name": "BrainMagic_RealEstate_Updated",
                 "total_matches": 0,
                 "total_exact_matches": 0,
                 "exact_matches": [],
@@ -1202,30 +1195,12 @@ def _parse_visit_date(date_val: Any) -> date:
 
 
 def _format_time_slot(raw_time: Optional[str]) -> str:
-    """Normalizes colloquial spoken time strings in English and Hindi ('2pm', '11am', 'दोपहर 2 बजे', 'शाम 5 बजे') to standard slots."""
-    if not raw_time:
-        return "11:30 AM - 12:30 PM"
-    s = str(raw_time).strip().lower().translate(DEV_DIGIT_MAP)
+    """Use the authoritative appointment time formatter."""
+    from app.services.real_estate.appointment_booking_service import (
+        normalize_visit_time_slot,
+    )
 
-    # Hindi number words to digits using word boundaries so 'दो' does not clobber 'दोपहर'
-    hindi_time_words = [
-        ("दस", "10"), ("ग्यारह", "11"), ("बारह", "12"),
-        ("दो", "2"), ("तीन", "3"), ("चार", "4"), ("पांच", "5"), ("छह", "6"),
-    ]
-    for hw, dw in hindi_time_words:
-        s = re.sub(rf"(?<![^\s.,!?]){hw}(?![^\s.,!?])", dw, s)
-
-    if "10" in s or "ten" in s or ("morning" in s or "सुबह" in s) and "11" not in s:
-        return "10:00 AM - 11:00 AM"
-    if "11" in s or "eleven" in s or "noon" in s or "दुपहर" in s and "2" not in s:
-        return "11:30 AM - 12:30 PM"
-    if "2" in s or "two" in s or ("afternoon" in s or "दोपहर" in s) and "3" not in s and "4" not in s:
-        return "02:00 PM - 03:00 PM"
-    if "3" in s or "three" in s or "4" in s or "four" in s:
-        return "03:30 PM - 04:30 PM"
-    if "5" in s or "five" in s or "6" in s or "six" in s or "evening" in s or "शाम" in s:
-        return "05:00 PM - 06:00 PM"
-    return str(raw_time).strip()
+    return normalize_visit_time_slot(raw_time)
 
 
 def tool_check_visit_slots(db: Session, args: CheckVisitSlotsToolInput) -> AgentToolResponse:
@@ -1245,19 +1220,19 @@ def tool_check_visit_slots(db: Session, args: CheckVisitSlotsToolInput) -> Agent
         proj_id = details["project_id"] if details else project_identifier
         proj_name = details["project_name"] if details else project_identifier
         target_d = _parse_visit_date(args.visit_date or args.target_date or "tomorrow")
-        booked = set(
-            db.scalars(
-                select(Appointment.visit_time).where(
-                    or_(
-                        Appointment.project_id == proj_id,
-                        Appointment.property_name.ilike(f"%{proj_name}%"),
-                    ),
-                    Appointment.visit_date == target_d,
-                    Appointment.booking_status.in_(["confirmed", "rescheduled"]),
-                )
-            ).all()
+        from app.services.real_estate.appointment_booking_service import (
+            get_calendar_availability,
         )
-        avail = [s for s in STANDARD_SLOTS if s not in booked]
+
+        calendar = get_calendar_availability(
+            db,
+            proj_id,
+            target_d,
+            requested_time=getattr(args, "requested_time", None),
+        )
+
+        avail = calendar["available_slots"]
+        booked = calendar["booked_slots"]
         return AgentToolResponse(
             tool_name="check_visit_slots",
             success=True,
@@ -1269,6 +1244,8 @@ def tool_check_visit_slots(db: Session, args: CheckVisitSlotsToolInput) -> Agent
                 "total_available_slots": len(avail),
                 "available_slots": avail,
                 "booked_slots": list(booked),
+                "requested_slot": calendar["requested_slot"],
+                "requested_slot_available": calendar["requested_slot_available"],
                 "voice_summary": (
                     f"Available slots for {proj_name} on {target_d.isoformat()} are: {', '.join(avail)}."
                     if avail else f"No slots are available for {proj_name} on {target_d.isoformat()}. Would you like another date?"
@@ -1417,8 +1394,10 @@ def tool_book_site_visit(db: Session, args: BookSiteVisitToolInput) -> AgentTool
                 property_address=proj_details.get("full_address") if proj_details else None,
                 appointment_type=args.appointment_type or "In-Person Site Visit",
                 booking_source="AI Voice",
+                conversation_id=args.conversation_id,
                 customer_notes=args.customer_notes,
                 assigned_agent=args.assigned_agent_name,
+                idempotency_key=args.idempotency_key,
             )
             return AgentToolResponse(
                 tool_name="book_site_visit",
@@ -1433,6 +1412,11 @@ def tool_book_site_visit(db: Session, args: BookSiteVisitToolInput) -> AgentTool
                     "property_name": appt.property_name,
                     "project_name": appt.property_name,
                     "property_address": appt.property_address,
+                    "city": appt.city,
+                    "customer_name": appt.customer_name,
+                    "contact_number": appt.contact_number,
+                    "customer_email": args.customer_email,
+                    "appointment_type": appt.appointment_type,
                     "visit_date": appt.visit_date.isoformat(),
                     "visit_time": appt.visit_time,
                     "assigned_agent": appt.assigned_agent,
@@ -1646,24 +1630,13 @@ def tool_cancel_site_visit(db: Session, args: CancelSiteVisitToolInput) -> Agent
                     data={"saved": False, "cancellation_confirmed": False},
                     anti_hallucination_guidance="Cancellation failed. Never claim the appointment was cancelled.",
                 )
-    try:
-        visit_uuid = uuid.UUID(ident)
-        cancelled_visit = cancel_site_visit(
-            db=db,
-            visit_id=visit_uuid,
-            cancellation_reason=args.cancellation_reason
-        )
-        return AgentToolResponse(
-            tool_name="cancel_site_visit",
-            success=True,
-            data=cancelled_visit.model_dump(),
-        )
-    except (ValueError, TypeError) as exc:
-        return AgentToolResponse(
-            tool_name="cancel_site_visit",
-            success=False,
-            error_message=str(exc)
-        )
+    return AgentToolResponse(
+        tool_name="cancel_site_visit",
+        success=False,
+        error_message="The requested appointment could not be found.",
+        data={"saved": False, "cancellation_confirmed": False},
+        anti_hallucination_guidance="Only appointments in the authoritative appointments table can be cancelled.",
+    )
 
 
 def tool_transfer_to_human(db: Session, args: TransferToHumanToolInput) -> AgentToolResponse:
@@ -1802,7 +1775,7 @@ def tool_query_active_dataset(db: Session, args: QueryActiveDatasetToolInput) ->
         ])
 
         if has_property_search_intent:
-            search_limit = len(demo_svc.projects) if wants_all else max(args.limit, 5)
+            search_limit = len(demo_svc.projects)
             demo_matches = demo_svc.search_properties(
                 city=clean_city,
                 developer=args.developer,
@@ -1823,8 +1796,13 @@ def tool_query_active_dataset(db: Session, args: QueryActiveDatasetToolInput) ->
                     data={
                         "is_demo_mode": True,
                         "dataset_grounded": True,
-                        "dataset_name": "BrainMagic_RealEstate_v10_Demo",
+                        "dataset_name": "BrainMagic_RealEstate_Updated",
                         "total_matches": len(demo_matches),
+                        "total_exact_matches": len(demo_matches),
+                        "displayed_count": len(demo_matches if wants_all else demo_matches[:3]),
+                        "all_matches": demo_matches,
+                        "price_summary": _calculate_catalog_price_summary(demo_matches),
+                        "show_all": wants_all,
                         "exact_matches": demo_matches[:3] if not wants_all else demo_matches,
                         "properties": demo_matches[:3] if not wants_all else demo_matches,
                         "voice_grounding": " ".join(voice_lines) + " Would you like to know more?",
@@ -1897,6 +1875,66 @@ def tool_query_active_dataset(db: Session, args: QueryActiveDatasetToolInput) ->
     )
 
 
+
+def _calculate_catalog_price_summary(properties):
+    """Calculate price extremes from the complete filtered inventory."""
+    from decimal import Decimal, InvalidOperation
+
+    priced = []
+
+    for prop in properties:
+
+        if prop.get("price_for_requested_bhk") is False:
+            continue
+
+        try:
+            price = Decimal(str(prop.get("price")))
+
+            if not price.is_finite() or price <= 0:
+                continue
+
+        except (InvalidOperation, ValueError, TypeError):
+            continue
+
+        priced.append((price, prop))
+
+    def compact(item):
+
+        price, prop = item
+
+        return {
+            "project_id": prop.get("project_id"),
+            "project_name": prop.get("project_name"),
+            "city": prop.get("city"),
+            "locality": prop.get("locality"),
+            "featured_bhk": prop.get("featured_bhk"),
+            "property_type": prop.get("project_type"),
+            "area_sqft": prop.get("area_sqft"),
+            "price_inr": float(price),
+            "price_formatted": prop.get("price_formatted"),
+            "spoken_price_script": prop.get("spoken_price_script"),
+            "data_status": prop.get("data_status"),
+        }
+
+    result = {
+        "total_matching_properties": len(properties),
+        "priced_properties": len(priced),
+        "unpriced_properties": len(properties) - len(priced),
+        "highest_price": None,
+        "lowest_price": None,
+    }
+
+    if priced:
+
+        highest = max(priced, key=lambda item: item[0])
+        lowest = min(priced, key=lambda item: item[0])
+
+        result["highest_price"] = compact(highest)
+        result["lowest_price"] = compact(lowest)
+
+    return result
+
+
 def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput) -> AgentToolResponse:
     """
     Universal tool execution for querying any structured business dataset dynamically.
@@ -1916,7 +1954,7 @@ def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput
         raw_proj = filters.get("project_name") or filters.get("Project_Name")
         query_low = str(args.query or "").lower()
         wants_all = any(tok in query_low for tok in ("all verified", "all property", "all properties", "all projects", "list everything"))
-        search_limit = len(demo_svc.projects) if wants_all else max(args.limit, 5)
+        search_limit = len(demo_svc.projects)
         demo_matches = demo_svc.search_properties(
             city=raw_city,
             project_name=raw_proj,
@@ -1937,9 +1975,14 @@ def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput
                 "is_demo_mode": True,
                 "found": bool(shown),
                 "dataset_grounded": True,
-                "dataset_name": "BrainMagic_RealEstate_v10_Demo",
+                "dataset_name": "BrainMagic_RealEstate_Updated",
                 "total_matches": len(demo_matches),
                 "records": shown,
+                "total_exact_matches": len(demo_matches),
+                "displayed_count": len(shown),
+                "all_matches": demo_matches,
+                "price_summary": _calculate_catalog_price_summary(demo_matches),
+                "show_all": wants_all,
                 "exact_matches": shown,
                 "properties": shown,
                 "voice_grounding": (

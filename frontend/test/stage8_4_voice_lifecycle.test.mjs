@@ -17,11 +17,13 @@ assert.ok(voiceClientSrc.includes("keepaliveTimer"), "VoiceClient must manage ke
 assert.ok(voiceClientSrc.includes("getDiagnostics()"), "VoiceClient must expose privacy-safe getDiagnostics()");
 
 // 2. Gallery unavailable placeholder & accurate illustrative wording
-assert.ok(gallerySrc.includes("Images Unavailable"), "PropertyImageGallery must render an Images Unavailable placeholder");
 assert.ok(
-  gallerySrc.includes("Illustrative reference images — actual property photos may differ."),
+  gallerySrc.includes("Illustrative reference image") && gallerySrc.includes("not a photograph of the actual property"),
   "PropertyImageGallery must use honest illustrative footer text",
 );
+assert.ok(customerPageSrc.includes("Property image unavailable"), "Property cards must use concise image-unavailable text");
+assert.ok(!customerPageSrc.includes("Photo pending approval"), "Customer image slots must not show blank pending-approval panels");
+assert.ok(!customerPageSrc.includes("official property photograph"), "Illustrative property art must not be mislabeled as official photography");
 
 // 3. Tool-to-gallery attachment updates gallery when switching categories on the same property
 assert.ok(

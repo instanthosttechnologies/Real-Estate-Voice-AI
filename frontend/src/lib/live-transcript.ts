@@ -2,7 +2,8 @@ export type TranscriptRole = "user" | "assistant";
 
 export type TranscriptRichPart =
   | { kind: "catalogue"; properties: any[]; showAll: boolean }
-  | { kind: "property"; property: any; gallery?: any; returnProperties?: any[]; showAll?: boolean };
+  | { kind: "property"; property: any; gallery?: any; returnProperties?: any[]; showAll?: boolean }
+  | { kind: "visitor_pass"; booking: any };
 
 export interface LiveTranscriptMessage {
   id: string;
@@ -30,7 +31,9 @@ export function attachRichPartToAssistantTurn(
   // Tool and streaming callbacks can echo the same payload; keep one part per kind/project set.
   const key = (candidate: TranscriptRichPart) => candidate.kind === "catalogue"
     ? `catalogue:${candidate.properties.map((property) => property.project_id).join(",")}`
-    : `property:${candidate.property?.project_id || candidate.gallery?.project_id || "unknown"}`;
+    : candidate.kind === "visitor_pass"
+      ? `visitor_pass:${candidate.booking.visiting_id}`
+      : `property:${candidate.property?.project_id || candidate.gallery?.project_id || "unknown"}`;
   const duplicateIndex = parts.findIndex((candidate) => key(candidate) === key(part));
   if (duplicateIndex >= 0) {
     const previousPart = parts[duplicateIndex];
@@ -146,7 +149,20 @@ export function updateLiveTranscript(
   }
 
   if (last && last.role === role && turnId && last.turnId === turnId) {
-    const mergedText = mergeTranscriptFragment(last.text, delta);
+    // A complete cumulative final transcript must not
+    // be appended to the same already-streamed response.
+    const currentText = normalizeSpacing(last.text);
+    const incomingText = normalizeSpacing(delta);
+
+    const mergedText =
+      isFinal &&
+      incomingText &&
+      incomingText.toLowerCase().startsWith(
+        currentText.toLowerCase()
+      )
+        ? incomingText
+        : mergeTranscriptFragment(last.text, delta);
+
     const nextFinal = isFinal || last.isFinal;
     if (mergedText === last.text && nextFinal === last.isFinal) return messages;
     const updated = [...messages];

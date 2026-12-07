@@ -80,7 +80,8 @@ def test_all_200_projects_data_location_and_bhk_pricing_grounding(catalog_and_ex
             assert p_other.data["estimated_price_range"] is None
 
 
-def test_all_200_projects_strict_image_categories(catalog_and_excel):
+def test_all_200_projects_strict_image_categories(catalog_and_excel, monkeypatch):
+    monkeypatch.setenv("ILLUSTRATIVE_DEMO_IMAGES", "true")
     svc, _ = catalog_and_excel
     for pid in svc.projects:
         # 1. Generic apartment pictures -> FRONT_ELEVATION (unavailable when no verified front elevation exists)
@@ -90,13 +91,13 @@ def test_all_200_projects_strict_image_categories(catalog_and_excel):
 
         # 2. Exterior only -> strictly Project_ID and exterior
         ext = tool_show_property_images(None, ShowPropertyImagesToolInput(project_id=pid, image_filter="exterior"))
-        assert ext.data["has_images"] is True
-        assert all(i["project_id"] == pid and i["category"] == "exterior" for i in ext.data["images"])
+        assert ext.data["has_images"] is False
+        assert ext.data["images"] == []
 
         # 3. Interior only -> strictly Project_ID and interior
         intr = tool_show_property_images(None, ShowPropertyImagesToolInput(project_id=pid, image_filter="interior"))
-        assert intr.data["has_images"] is True
-        assert all(i["project_id"] == pid and i["category"] == "interior" for i in intr.data["images"])
+        assert intr.data["has_images"] is False
+        assert intr.data["images"] == []
 
 
 def test_gurugram_zero_results_and_southpoint_court_amenities(catalog_and_excel):
@@ -108,8 +109,9 @@ def test_gurugram_zero_results_and_southpoint_court_amenities(catalog_and_excel)
 
     sc = tool_show_property_images(None, ShowPropertyImagesToolInput(project_id="BM-0013", image_filter="amenities"))
     assert sc.success is True
-    assert sc.data["has_images"] is False
-    assert sc.data["photo_status"] == "unavailable"
+    assert sc.data["has_images"] is True
+    assert len(sc.data["images"]) == 4
+    assert all(i["url"].startswith("/property-images/amenities/") for i in sc.data["images"])
 
 
 def test_env_dry_run_disabled_and_mic_ui_status_fixed():

@@ -10,6 +10,8 @@ import {
   getPropertyImageUrls,
   getVerifiedPropertyFeatures,
   isVerifiedOfficialImageSet,
+  isVerifiedOfficialPropertyPhoto,
+  isApprovedLocalIllustrativeAmenityImage,
   mergeKnownProjectMetadata,
   normalizeActualProjectRecommendations,
 } from "../src/lib/property-catalogue.ts";
@@ -175,7 +177,7 @@ runTest("Recommendations use compact photo-first cards and open the selected pro
   assert(!orchestrator.includes('"type": "show_property_gallery"'), "The backend must not duplicate the gallery tool result");
   const gallery = fs.readFileSync(path.join(testDir, "../src/components/PropertyImageGallery.tsx"), "utf8");
   assert(gallery.includes("image.project_id === projectId"), "A gallery may contain only images linked to its property ID");
-  assert(gallery.includes("isVerifiedOfficialImageSet(image)"), "A gallery may contain only official verified photographs");
+  assert(gallery.includes("isVerifiedOfficialPropertyPhoto(image)"), "Remote gallery URLs must be verified official photographs");
   assert(!gallery.includes("getLocalRepresentativeImageUrl"), "Do not synthesize or guess image paths");
   assert(gallery.includes('className="grid grid-cols-2 gap-2 sm:gap-3 min-w-0"'));
   assert(gallery.includes('aria-label="Next image"'));
@@ -239,9 +241,32 @@ runTest("Updated 200-property catalog cards preserve ID, exact price, amenities,
   assert.strictEqual(formatExactInrPrice(normalized[0]), "₹1,12,00,000");
   assert.strictEqual(normalized[0].verified_amenities, "Swimming Pool; Gym");
   assert.strictEqual(normalized[0].offer_details, "5% introductory pricing on indicative base price");
-  assert.strictEqual(getPropertyImageUrl(normalized[0]), "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1200&q=80");
+  assert.strictEqual(getPropertyImageUrl(normalized[0]), null, "Unverified remote workbook illustrations are not used as property photos");
 });
 
 console.log("Property catalogue regression tests: 6 passed, 0 failed");
 
 
+
+
+runTest("Explicitly approved local Development illustrative images can render in gallery", () => {
+  const galleryImage = {
+    project_id: "BM-0015",
+    image_mode: "ILLUSTRATIVE_DEMO",
+    image_verification_status: "APPROVED_ILLUSTRATIVE",
+    is_illustrative: true,
+    url: "https://images.unsplash.com/photo-demo",
+  };
+  assert.equal(isVerifiedOfficialImageSet(galleryImage), true);
+  assert.equal(isVerifiedOfficialImageSet({...galleryImage, image_verification_status: "IMAGE_UNAVAILABLE"}), false);
+  assert.equal(isVerifiedOfficialImageSet({...galleryImage, image_mode: "DEMO_REPRESENTATIVE"}), false);
+  const local = {
+    ...galleryImage,
+    category: "amenity",
+    image_verification_status: "APPROVED_ILLUSTRATIVE_LOCAL",
+    url: "/property-images/amenities/clubhouse/clubhouse.svg",
+  };
+  assert.equal(isApprovedLocalIllustrativeAmenityImage(local), true);
+  assert.equal(isApprovedLocalIllustrativeAmenityImage({...local, url: "/property-images/../../secret.svg"}), false);
+  assert.equal(isApprovedLocalIllustrativeAmenityImage({...local, url: "/property-images/amenities/yoga-studio/clubhouse.svg"}), false);
+});

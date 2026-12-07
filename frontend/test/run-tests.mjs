@@ -18,6 +18,7 @@ const suites = [
   path.join(__dirname, "voice_language_booking_safety.test.mjs"),
   path.join(__dirname, "universal_dataset_admin.test.mjs"),
   path.join(__dirname, "stage8_4_voice_lifecycle.test.mjs"),
+  path.join(__dirname, "conversation_pdf.test.mjs"),
 ];
 
 let allPassed = true;

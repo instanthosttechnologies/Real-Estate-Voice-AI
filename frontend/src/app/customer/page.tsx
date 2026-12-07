@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import { VisitorPass } from "@/components/VisitorPass";
 import { RobotAvatar3D } from "@/components/RobotAvatar3D";
 import { PropertyImageGallery, PropertyGalleryData } from "@/components/PropertyImageGallery";
 import { VoiceClient, VoiceState } from "@/lib/voice-client";
@@ -19,6 +20,9 @@ import {
 import {
   formatExactInrPrice,
   getCanonicalProjectId,
+  getPropertyImageUrl,
+  isApprovedIllustrativePropertyImage,
+  isVerifiedOfficialPropertyPhoto,
   getVerifiedPropertyFeatures,
   isVerifiedOfficialImageSet,
   normalizeActualProjectRecommendations,
@@ -41,7 +45,6 @@ import {
   MessageSquare,
   Trash2,
   RefreshCw,
-  Languages,
   CheckSquare,
   Square,
   MapPin,
@@ -53,15 +56,15 @@ import {
   BadgePercent,
   Layers3,
   AudioLines,
+  Download,
 } from "lucide-react";
 
 function PropertyCatalogueImage({ property }: { property: CatalogueProperty }) {
-  const inlineUrl = Array.isArray(property.images)
-    ? property.images.find((candidate: any) =>
-        isVerifiedOfficialImageSet(candidate) && /^https?:\/\//i.test(candidate?.url || ""),
-      )?.url
-    : null;
+  const inlineUrl = getPropertyImageUrl(property);
   const [imageUrl, setImageUrl] = useState<string | null>(inlineUrl || null);
+  const [imageAlt, setImageAlt] = useState(
+    `${property.project_name} property image`,
+  );
   const [failed, setFailed] = useState(false);
   const projectId = getCanonicalProjectId(property);
 
@@ -69,6 +72,12 @@ function PropertyCatalogueImage({ property }: { property: CatalogueProperty }) {
     let active = true;
     if (inlineUrl) {
       setImageUrl(inlineUrl);
+      const candidate = property.images?.find((image: any) => image?.url === inlineUrl);
+      setImageAlt(
+        candidate?.is_illustrative || String(candidate?.image_mode || "").toUpperCase().includes("ILLUSTRATIVE")
+          ? `Illustrative reference image for ${property.project_name}; not a photograph of the actual property`
+          : `${property.project_name} property exterior image`,
+      );
       setFailed(false);
       return () => { active = false; };
     }
@@ -78,9 +87,28 @@ function PropertyCatalogueImage({ property }: { property: CatalogueProperty }) {
     api.customer.getPropertyImages(projectId).then((data) => {
       if (!active || data?.project_id !== projectId) return;
       const image = (data.images || []).find((candidate: any) =>
-        isVerifiedOfficialImageSet(candidate) && /^https?:\/\//i.test(candidate.url || ""),
+        candidate.project_id === projectId &&
+        (
+          property.is_updated_catalog === true
+            ? (
+                candidate.category === "front_elevation" &&
+                candidate.url === property.front_elevation_url &&
+                isApprovedIllustrativePropertyImage(candidate)
+              )
+            : (
+                isVerifiedOfficialPropertyPhoto(candidate) &&
+                /^https?:\/\//i.test(candidate.url || "")
+              )
+        )
       );
-      if (image) setImageUrl(image.url);
+      if (image) {
+        setImageUrl(image.url);
+        setImageAlt(
+          image.is_illustrative || String(image.image_mode || "").toUpperCase().includes("ILLUSTRATIVE")
+            ? `Illustrative reference image for ${property.project_name}; not a photograph of the actual property`
+            : `${property.project_name} property exterior image`,
+        );
+      }
       else setFailed(true);
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
@@ -88,14 +116,13 @@ function PropertyCatalogueImage({ property }: { property: CatalogueProperty }) {
 
   if (failed) {
     return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-slate-100 px-3 text-center text-slate-500" aria-label="Photo pending approval">
-        <Building2 className="h-8 w-8 text-slate-400" aria-hidden="true" />
-        <span className="text-[11px] font-medium text-slate-600">Photo pending approval</span>
+      <div className="flex h-full w-full items-center justify-center bg-slate-100 px-3 text-center text-xs text-slate-500" aria-label="Property image unavailable">
+        <span>Property image unavailable</span>
       </div>
     );
   }
   if (!imageUrl) return <div className="h-full w-full animate-pulse bg-slate-100" aria-label="Loading property photo" />;
-  return <img src={imageUrl} alt={`${property.project_name} official property photograph`} loading="eager"
+  return <img src={imageUrl} alt={imageAlt} loading="eager"
     className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
     onError={() => setFailed(true)} />;
 }
@@ -104,6 +131,8 @@ export default function CustomerPortal() {
   const router = useRouter();
   const { session } = useAuth();
   const [conversationStarted, setConversationStarted] = useState(false);
+  const [conversationSessionId, setConversationSessionId] = useState<string | null>(null);
+  const [conversationStartedAt, setConversationStartedAt] = useState<Date | null>(null);
   const [customerDisplayName, setCustomerDisplayName] = useState(session?.fullName || "Valued Customer");
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [driverMode, setDriverMode] = useState<"mock" | "nova_sonic" | null>(null);
@@ -115,6 +144,7 @@ export default function CustomerPortal() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [sessionWarning, setSessionWarning] = useState<string | null>(null);
   const [sessionCompletedMessage, setSessionCompletedMessage] = useState<string | null>(null);
+  const [conversationPdfError, setConversationPdfError] = useState<string | null>(null);
   const [siteVisitBooking, setSiteVisitBooking] = useState<any | null>(null);
   const [propertyLocation, setPropertyLocation] = useState<any | null>(null);
   const [myPropertyVisits, setMyPropertyVisits] = useState<any[]>([]);
@@ -138,7 +168,6 @@ export default function CustomerPortal() {
   const [primarySelectedProperty, setPrimarySelectedProperty] = useState<any | null>(null);
   const [visiblePropertyCount, setVisiblePropertyCount] = useState(9);
   const selectedPropertyDetailsRef = useRef<HTMLDivElement | null>(null);
-  const [language, setLanguage] = useState<"en-US" | "hi-IN">("en-US");
   const [activeOffers, setActiveOffers] = useState<any[]>([]);
 
   // Live conversation transcripts
@@ -156,13 +185,6 @@ export default function CustomerPortal() {
   const voiceClientRef = useRef<VoiceClient | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const initWatchdogRef = useRef<NodeJS.Timeout | null>(null);
-
-  const handleLanguageChange = (newLang: "en-US" | "hi-IN") => {
-    setLanguage(newLang);
-    if (voiceClientRef.current) {
-      voiceClientRef.current.setLanguage(newLang, newLang === "hi-IN" ? "kiara" : "matthew");
-    }
-  };
 
   const handleTogglePropertySelection = async (property: any) => {
     const pid = getCanonicalProjectId(property);
@@ -310,6 +332,29 @@ export default function CustomerPortal() {
     pendingRichPartsRef.current.push(part);
   };
 
+  const downloadConversationPdf = async () => {
+    const entries = transcriptsRef.current.filter((entry) => entry.text.trim().length > 0);
+    if (!entries.length) return;
+    setConversationPdfError(null);
+    try {
+      const profile = await api.customer.getProfile().catch(() => ({} as Record<string, any>));
+      const { buildConversationPdf } = await import("@/lib/conversation-pdf");
+      const doc = buildConversationPdf({
+        entries,
+        sessionId: conversationSessionId,
+        startedAt: conversationStartedAt,
+        profile,
+        fallbackName: session?.fullName || customerDisplayName,
+        fallbackPhone: session?.phone,
+        fallbackEmail: session?.email,
+      });
+      const safeReference = (conversationSessionId || "conversation").replace(/[^a-zA-Z0-9_-]/g, "_");
+      doc.save(`conversation-${safeReference}.pdf`);
+    } catch {
+      setConversationPdfError("Unable to create the conversation PDF. Please try again.");
+    }
+  };
+
   const handleStartSession = async () => {
     console.info("[VoiceStartDiag] start_button_clicked");
     const validToken = await getValidAccessToken();
@@ -353,11 +398,13 @@ export default function CustomerPortal() {
     }, 12000);
 
     const sessionId = `customer_session_${Date.now()}`;
+    setConversationSessionId(sessionId);
+    setConversationStartedAt(new Date());
     const client = new VoiceClient({
       sessionId,
       accessToken: validToken,
-      language,
-      voiceId: language === "hi-IN" ? "kiara" : "matthew",
+      language: "en-US",
+      voiceId: "matthew",
       onSessionStarted: (serverCustomerName) => {
         if (initWatchdogRef.current) {
           clearTimeout(initWatchdogRef.current);
@@ -421,15 +468,41 @@ export default function CustomerPortal() {
         }
       },
       onSiteVisitBooked: (booking) => {
+        const raw = booking as any;
+        const payload = { ...raw, ...(raw.data || {}) };
+
+        if (!payload.visiting_id ||
+            payload.saved === false ||
+            payload.booking_confirmed === false) {
+          return;
+        }
+
         setSiteVisitBooking(booking);
         setRobotState("HAPPY");
+
+        const alreadyAttached = transcriptsRef.current.some(
+          message => message.richParts?.some(
+            part => part.kind === "visitor_pass" &&
+              part.booking.visiting_id === payload.visiting_id
+          )
+        );
+
+        const alreadyQueued = pendingRichPartsRef.current.some(
+          part => part.kind === "visitor_pass" &&
+            part.booking.visiting_id === payload.visiting_id
+        );
+
+        if (!alreadyAttached && !alreadyQueued) {
+          attachOrQueueRichPart({
+            kind: "visitor_pass",
+            booking: payload,
+          });
+        }
+
         void loadMyPropertyVisits();
       },
       onPropertyLocation: (loc) => {
         if (loc && loc.project_id) setPropertyLocation(loc);
-      },
-      onLanguageChange: (nextLanguage) => {
-        if (nextLanguage === "hi-IN" || nextLanguage === "en-US") setLanguage(nextLanguage);
       },
       onToolStart: (_toolName) => {
         setRobotState("THINKING");
@@ -598,32 +671,6 @@ export default function CustomerPortal() {
             {/* Display Mode & Language Controls */}
             <div className="bm-banner-controls">
               {/* Language Selector */}
-              <div className="bm-language-switch inline-flex rounded-full border border-sky-100 bg-sky-50/60 p-0.5 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => handleLanguageChange("en-US")}
-                  className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
-                    language === "en-US"
-                      ? "bg-white text-sky-900 shadow-xs font-bold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Languages className="w-3.5 h-3.5 text-sky-600" />
-                  <span>English</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLanguageChange("hi-IN")}
-                  className={`px-3 py-1.5 rounded-full transition-all flex items-center gap-1.5 ${
-                    language === "hi-IN"
-                      ? "bg-white text-sky-900 shadow-xs font-bold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <Languages className="w-3.5 h-3.5 text-sky-600" />
-                  <span>हिंदी</span>
-                </button>
-              </div>
 
               {!isSessionActive && (
                 <span className="bm-mic-status bm-mic-status-off"><span className="bm-status-dot"/> Microphone Inactive</span>
@@ -716,9 +763,22 @@ export default function CustomerPortal() {
                   <div className="flex items-center space-x-2">
                     {!isSessionActive && <span className="bm-live-stream-badge"><span className="bm-status-dot"/>{inactiveSessionLabel}</span>}
                     {(isSessionActive || voiceState === "completed" || voiceState === "error" || Boolean(errorMessage)) && (
-                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${driverMode === "mock" ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
-                        {Boolean(errorMessage) || voiceState === "error" ? "Error" : voiceState === "completed" ? "Ended" : voiceState === "connecting" || !driverMode ? "Connecting" : voiceState === "speaking" ? (driverMode === "mock" ? "Simulated Speaking" : "Speaking") : driverMode === "mock" ? "Offline Preview" : voiceState === "thinking" ? "Thinking" : voiceState === "listening" ? "Listening" : "Connecting"}
+                      <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold border ${driverMode === "mock" || (isMuted && ["listening", "interrupted"].includes(voiceState)) ? "bg-amber-50 text-amber-800 border-amber-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"}`}>
+                        {Boolean(errorMessage) || voiceState === "error" ? "Error" : voiceState === "completed" ? "Ended" : voiceState === "connecting" || !driverMode ? "Connecting" : voiceState === "speaking" ? (driverMode === "mock" ? "Simulated Speaking" : "Speaking") : driverMode === "mock" ? "Offline Preview" : voiceState === "thinking" ? "Thinking" : isMuted ? "Microphone Muted" : (voiceState === "listening" || voiceState === "interrupted") ? "Listening" : "Connecting"}
                       </span>
+                    )}
+                    {transcripts.length > 0 && !isSessionActive && (
+                      <button
+                        type="button"
+                        onClick={() => void downloadConversationPdf()}
+                        className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-50"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        Download full conversation PDF
+                      </button>
+                    )}
+                    {conversationPdfError && (
+                      <span role="alert" className="text-xs text-rose-700">{conversationPdfError}</span>
                     )}
                     {transcripts.length > 0 && !isSessionActive && (
                       <button
@@ -780,8 +840,8 @@ export default function CustomerPortal() {
                                       ? "Searching Inventory"
                                       : "Microphone Active"}
                         </span>
-                        <h3>{driverMode === "mock" && isSessionActive ? "Offline Voice Preview" : voiceState === "connecting" ? "Connecting to Voice AI" : voiceState === "speaking" ? driverMode === "mock" ? "Simulated Speaking" : "Advisor is Speaking" : voiceState === "thinking" ? "Processing Your Request" : voiceState === "listening" && isMuted ? "Microphone Muted" : voiceState === "listening" ? "I’m Listening — Go Ahead and Speak" : !isSessionActive ? inactiveSessionLabel : "Preparing Voice Session"}</h3>
-                        <p>{driverMode === "mock" && isSessionActive ? "Offline microphone recognition is unavailable; spoken input is not transcribed." : voiceState === "connecting" ? "Establishing the voice session. The advisor will greet you shortly." : voiceState === "speaking" && driverMode === "mock" ? "The mock driver is simulating the advisor response; no real speech is being generated." : voiceState === "speaking" ? "Listen to the response or speak anytime to interrupt." : voiceState === "thinking" ? "Searching verified inventory for your request." : voiceState === "listening" && isMuted ? "Unmute the microphone when you are ready to speak." : voiceState === "listening" ? "Say “Hello” or ask about available 2BHK, 3BHK, luxury villas, or budget options." : !isSessionActive ? inactiveSessionDescription : "Preparing the voice session."}</p>
+                        <h3>{driverMode === "mock" && isSessionActive ? "Offline Voice Preview" : voiceState === "connecting" ? "Connecting to Voice AI" : voiceState === "speaking" ? driverMode === "mock" ? "Simulated Speaking" : "Advisor is Speaking" : voiceState === "thinking" ? "Processing Your Request" : (voiceState === "listening" || voiceState === "interrupted") && isMuted ? "Microphone Muted" : voiceState === "listening" ? "I’m Listening — Go Ahead and Speak" : !isSessionActive ? inactiveSessionLabel : "Preparing Voice Session"}</h3>
+                        <p>{driverMode === "mock" && isSessionActive ? "Offline microphone recognition is unavailable; spoken input is not transcribed." : voiceState === "connecting" ? "Establishing the voice session. The advisor will greet you shortly." : voiceState === "speaking" && driverMode === "mock" ? "The mock driver is simulating the advisor response; no real speech is being generated." : voiceState === "speaking" ? (isMuted ? "Listen to the response. Unmute your microphone when you are ready to speak." : "Listen to the response or speak anytime to interrupt.") : voiceState === "thinking" ? "Searching verified inventory for your request." : (voiceState === "listening" || voiceState === "interrupted") && isMuted ? "Unmute the microphone when you are ready to speak." : voiceState === "listening" ? "Say “Hello” or ask about available 2BHK, 3BHK, luxury villas, or budget options." : !isSessionActive ? inactiveSessionDescription : "Preparing the voice session."}</p>
                       </div>
                     ) : (
                       transcripts.map((entry) => {
@@ -833,7 +893,31 @@ export default function CustomerPortal() {
                                 </p>
                                 {isRobot && entry.richParts?.map((part, partIndex) => (
                                   <div key={`${entry.id}-rich-${partIndex}`} className="mt-3 border-t border-slate-100 pt-3">
-                                    {part.kind === "catalogue" ? (
+                                    {part.kind === "visitor_pass" ? (
+                                      <div data-inline-visitor-pass="true">
+                                        {(() => {
+                                          const savedVisit = myPropertyVisits.find(
+                                            visit => visit.visiting_id === part.booking.visiting_id
+                                          );
+
+                                          return savedVisit ? (
+                                            <VisitorPass booking={savedVisit} />
+                                          ) : (
+                                            <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-slate-700">
+                                              <p className="font-bold">Visiting ID: {part.booking.visiting_id}</p>
+                                              <p className="mt-2">Loading your saved appointment details.</p>
+                                              <button
+                                                type="button"
+                                                onClick={() => void loadMyPropertyVisits()}
+                                                className="mt-2 font-semibold text-blue-700 underline"
+                                              >
+                                                Refresh Visitor Pass
+                                              </button>
+                                            </div>
+                                          );
+                                        })()}
+                                      </div>
+                                    ) : part.kind === "catalogue" ? (
                                       <div data-inline-catalogue="true">
                                         {part.properties.some((property: CatalogueProperty) => property.is_demo_preview) && (
                                           <p className="mb-3 text-xs text-amber-800">Unverified preview listings; availability is not confirmed.</p>
@@ -859,6 +943,11 @@ export default function CustomerPortal() {
                                                 }}>
                                                   <div className="relative aspect-[16/10] bg-slate-100">
                                                     <PropertyCatalogueImage property={property} />
+    {property.is_updated_catalog === true && (
+      <span className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-1 text-[10px] font-medium text-white">
+        Reference photograph
+      </span>
+    )}
                                                   </div>
                                                   <div className="space-y-1.5 p-3 text-left">
                                                     <div className="flex items-start justify-between gap-2">
@@ -871,7 +960,7 @@ export default function CustomerPortal() {
                                                       </p>
                                                     )}
                                                     {property.full_address && (
-                                                      <p className="line-clamp-1 text-[11px] text-slate-500">
+                                                      <p className="break-words text-[11px] leading-relaxed text-slate-500">
                                                         {property.full_address}
                                                       </p>
                                                     )}
@@ -883,11 +972,76 @@ export default function CustomerPortal() {
                                                       )}
                                                       {property.configuration && (
                                                         <span className="rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800">
-                                                          {property.configuration}
+                                                          {property.featured_bhk || property.configuration}
                                                         </span>
                                                       )}
                                                     </div>
-                                                    {property.verified_key_features && (
+                                                    {property.is_updated_catalog === true && (
+  <>
+    <p className="rounded-md bg-amber-50 px-2 py-1 text-[10px] text-amber-800">
+      Development inventory - not live verified
+    </p>
+
+    <div className="flex flex-wrap gap-1.5 py-1">
+
+      {property.availability_status === "Yes" &&
+       Number(property.available_units) > 0 && (
+        <span className="rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700">
+          {property.available_units} {Number(property.available_units) === 1 ? "unit" : "units"} available
+        </span>
+      )}
+
+      {property.price_negotiable === "No" && (
+        <span className="rounded-md bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700">
+          Fixed price
+        </span>
+      )}
+
+      {property.property_status && (
+        <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
+          {property.property_status}
+        </span>
+      )}
+
+    </div>
+
+    <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-100 bg-slate-50 p-2.5">
+
+      {[
+        ["Area", Number(property.area_sqft) > 0
+          ? `${Number(property.area_sqft).toLocaleString("en-IN")} sq.ft.`
+          : property.area_sqft],
+        ["Floor", property.floor_number],
+        ["Total floors", property.floor_count],
+        ["Unit number", property.unit_number],
+        ["Bedrooms", property.bedrooms],
+        ["Bathrooms", property.bathrooms],
+        ["Balconies", property.balcony_count],
+        ["Lift", property.lift_available],
+        ["Parking spaces", property.parking_spaces],
+        ["Furnishing", property.furnishing],
+        ["Facing", property.facing],
+      ].filter(([, value]) =>
+        value !== undefined &&
+        value !== null &&
+        String(value).trim() !== "" &&
+        !["n/a", "na", "not applicable"].includes(
+          String(value).trim().toLowerCase()
+        )
+      ).map(([label, value]) => (
+        <div key={String(label)} className="min-w-0">
+          <p className="text-[10px] text-slate-500">{label}</p>
+          <p className="break-words text-xs font-semibold text-slate-800">
+            {String(value)}
+          </p>
+        </div>
+      ))}
+
+    </div>
+  </>
+)}
+
+{property.verified_key_features && (
                                                       <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-600">
                                                         {property.verified_key_features}
                                                       </p>
@@ -953,7 +1107,7 @@ export default function CustomerPortal() {
                                               transcriptsRef.current = updated;
                                               setTranscripts(updated);
                                             }} />
-                                          : <div className="flex aspect-[16/10] items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500">Photo pending approval</div>}
+                                          : <p className="py-2 text-xs text-slate-500">{part.gallery?.unavailable_reason || "No matching property images are available."}</p>}
                                       </div>
                                     )}
                                   </div>
@@ -1289,29 +1443,7 @@ export default function CustomerPortal() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {myPropertyVisits.map((visit) => (
-                <div key={visit.id} className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70 flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
-                      Visiting ID: {visit.visiting_id || visit.id.slice(0, 8)}
-                    </span>
-                    <span className={`text-[11px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                      visit.booking_status === "cancelled"
-                        ? "bg-rose-100 text-rose-700"
-                        : visit.booking_status === "rescheduled"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-emerald-100 text-emerald-700"
-                    }`}>
-                      {visit.booking_status}
-                    </span>
-                  </div>
-                  <div className="text-sm font-bold text-slate-900">{visit.property_name}</div>
-                  <div className="text-xs text-slate-600">{visit.property_address || visit.city}</div>
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-700 pt-1">
-                    <span><strong>Date:</strong> {visit.visit_date}</span>
-                    <span><strong>Time:</strong> {visit.visit_time}</span>
-                    {visit.assigned_agent && <span><strong>Agent:</strong> {visit.assigned_agent}</span>}
-                  </div>
-                </div>
+                <VisitorPass key={visit.id} booking={visit} />
               ))}
             </div>
           )}

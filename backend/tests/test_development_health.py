@@ -53,6 +53,25 @@ def test_health_verifies_only_the_expected_development_sqlite(tmp_path, monkeypa
     assert health["database_backend"] == "sqlite"
     assert health["development_database_verified"] is True
     assert health["development_configuration_verified"] is True
+    assert health["development_voice_profile"] == "offline_mock"
+    assert health["approved_live_voice_profile_verified"] is False
+
+    monkeypatch.setattr(settings, "USE_MOCK_VOICE", False)
+    monkeypatch.setattr(settings, "LIVE_TEST_APPROVED", True)
+    monkeypatch.setattr(settings, "DRY_RUN_TEST_MODE", False)
+    monkeypatch.setattr(settings, "OTP_REAL_EMAIL_ENABLED", True)
+    monkeypatch.setattr(settings, "LOCAL_VOICE_TEST_MODE", False)
+    monkeypatch.setattr(settings, "AWS_PROFILE", "approved-test-profile")
+    monkeypatch.setattr(settings, "AWS_REGION", "test-region")
+    monkeypatch.setattr(settings, "DISABLE_AWS_ACCESS", False)
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "false")
+    live_health = main.health_check()
+    assert live_health["development_configuration_verified"] is True
+    assert live_health["development_voice_profile"] == "approved_live"
+    assert live_health["approved_live_voice_profile_verified"] is True
+
+    monkeypatch.setattr(settings, "LIVE_TEST_APPROVED", False)
+    assert main.health_check()["development_configuration_verified"] is False
 
     monkeypatch.setenv(
         "BRAINMAGIC_EXPECTED_DATABASE_PATH",

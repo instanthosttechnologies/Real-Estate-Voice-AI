@@ -10,7 +10,10 @@ import {
   Sparkles,
   MapPin,
 } from "lucide-react";
-import { isVerifiedOfficialImageSet } from "@/lib/property-catalogue";
+import {
+  isApprovedIllustrativePropertyImage,
+  isVerifiedOfficialPropertyPhoto,
+} from "@/lib/property-catalogue";
 
 export interface PropertyImageItem {
   project_id?: string;
@@ -18,7 +21,9 @@ export interface PropertyImageItem {
   category?: string;
   url: string;
   description?: string;
+  disclaimer?: string;
   image_mode?: string;
+  is_illustrative?: boolean;
   image_verification_status?: string;
 }
 
@@ -53,7 +58,12 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
   const galleryImages = useMemo(() => {
     const projectId = gallery?.project_id;
     return (gallery?.images || []).filter((image) =>
-      Boolean(projectId) && image.project_id === projectId && isVerifiedOfficialImageSet(image) && /^https?:\/\//i.test(image.url || ""),
+      Boolean(projectId) && image.project_id === projectId &&
+      (
+        (isVerifiedOfficialPropertyPhoto(image) &&
+          /^https?:\/\//i.test(image.url || "")) ||
+        isApprovedIllustrativePropertyImage(image)
+      ),
     );
   }, [gallery?.images, gallery?.project_id]);
 
@@ -108,7 +118,7 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
   }
 
   const isCatalogIllustrative = galleryImages.some(
-    (img) => String(img.image_mode || "").toUpperCase() === "CATALOG_ILLUSTRATIVE",
+    (img) => ["CATALOG_ILLUSTRATIVE", "ILLUSTRATIVE_DEMO"].includes(String(img.image_mode || "").toUpperCase()) || Boolean(img.is_illustrative),
   );
   const officialImages = !isCatalogIllustrative;
   const sourcesFor = (image: PropertyImageItem) => [image.url];
@@ -184,7 +194,7 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
                   {!hasFailed ? (
                     <img
                       src={activeUrl}
-                      alt={img.label}
+                      alt={img.description || img.disclaimer || `${img.label} image for ${gallery.project_name}`}
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                       loading="eager"
                       onLoad={() => {
@@ -239,7 +249,7 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
             <span>
               {officialImages
                 ? gallery.disclaimer || "Verified official project images."
-                : "Illustrative reference images — actual property photos may differ."}
+                : "Illustrative reference image — not a photograph of the actual property."}
             </span>
           </div>
           <span className="text-[11px] text-slate-500">Live Voice AI Visual Sync</span>
@@ -271,7 +281,7 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
             <div className="relative max-h-[70vh] bg-black flex items-center justify-center">
               <img
                 src={selectedImage.url}
-                alt={selectedImage.label}
+                alt={selectedImage.description || selectedImage.disclaimer || `${selectedImage.label} image for ${gallery.project_name}`}
                 className="max-h-[70vh] w-auto object-contain"
               />
               <button type="button" aria-label="Previous image" onClick={() => {
@@ -288,7 +298,7 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
               }} className="absolute right-3 rounded-full bg-black/60 px-3 py-2 text-white">Next</button>
             </div>
             <div className="px-5 py-3 bg-slate-900/90 text-xs text-slate-400 border-t border-slate-800 flex items-center justify-between">
-              <span>{selectedImage.description || "Verified official property photograph."}</span>
+              <span>{selectedImage.description || selectedImage.disclaimer || (officialImages ? "Verified official property photograph." : "Illustrative reference image — not a photograph of the actual property.")}</span>
               <span className="text-amber-400 font-medium text-[11px]">{officialImages ? "Verified Official Photography" : "Illustrative Reference"}</span>
             </div>
           </div>

@@ -95,6 +95,7 @@ class Settings(BaseSettings):
     # Explicit preview of unpublished workbook records is opt-in and only honored
     # when ENVIRONMENT=development and DEMO_DATASET_MODE is enabled.
     DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW: bool = False
+    ILLUSTRATIVE_DEMO_IMAGES: bool = False
     DEMO_DATASET_PATH: str = os.getenv("DEMO_DATASET_PATH", "BrainMagic_RealEstate_Updated.xlsx")
 
 

@@ -1,22 +1,7 @@
-# Optional local representative property images
+# Development property image policy
 
-No photos are bundled here. To use an image you own or are permitted to host,
-place WebP files under the canonical project ID with one of these role names:
+Unverified workbook-linked remote image URLs are not displayed as property photographs. The 1,600 references in the supplied workbook remain unprobed/content-unverified and have no supplied license evidence. Exterior/interior references are therefore not treated as approved images.
 
-```text
-public/property-images/<Project_ID>/exterior_front.webp
-public/property-images/<Project_ID>/exterior_second.webp
-public/property-images/<Project_ID>/interior_living.webp
-public/property-images/<Project_ID>/interior_bedroom.webp
-```
+Original Development demo amenity artwork is stored in `amenities/<category>/<category>.svg`. Each illustration is explicitly labeled as illustrative, never as an actual property photograph, and can be returned only if the selected catalog record lists that amenity. The backend and frontend both restrict this support to the explicit local category allowlist. See `amenities/ASSET_MANIFEST.md` and `MISSING_AMENITY_IMAGE_REPORT.md` for provenance and coverage.
 
-Use the exact `Project_ID` and role from the workbook's `Property_Images` sheet.
-The catalogue uses `exterior_front.webp`; the gallery maps each role to its
-matching slot. If a local file is absent or cannot load, the existing workbook
-image URL is tried, then the clean unavailable-image placeholder is shown.
-Local photos are still labelled **Representative Image** unless an image set
-has separately passed the application's official-image verification policy.
-
-Do not use scraped or unlicensed photos, and do not rename an image to imply it
-belongs to a different project. Adding image files is a separate content change;
-this folder contains no copied or downloaded photos.
+For property-specific photographs, use content you own or are permitted to host and complete the application's official-image verification process. Do not rename an image to imply it belongs to a different project or use an unlicensed external source as a fallback.

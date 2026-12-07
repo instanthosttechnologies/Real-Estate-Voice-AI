@@ -452,6 +452,7 @@ class BedrockNovaSonicParser:
         raw_event: Dict[str, Any],
         session_id: str,
         content_roles: Optional[Dict[str, str]] = None,
+        transcript_buffers: Optional[Dict[str, str]] = None,
     ) -> Optional[VoiceServerEvent]:
         """
         Translates raw Bedrock streaming JSON event into standard VoiceServerEvent.
@@ -478,7 +479,28 @@ class BedrockNovaSonicParser:
             if isinstance(extra, dict):
                 gen_stage = str(extra.get("generationStage") or "").strip().upper()
             if name and role and content_roles is not None:
-                content_roles[name] = "__speculative__" if gen_stage == "SPECULATIVE" else role
+                content_type = str(
+                    content.get("type") or ""
+                ).strip().upper()
+
+                ignored = (
+                    gen_stage == "SPECULATIVE"
+                    or (
+                        transcript_buffers is not None
+                        and content_type != "TEXT"
+                    )
+                )
+
+                content_roles[name] = (
+                    "__speculative__" if ignored else role
+                )
+
+                if transcript_buffers is not None:
+                    transcript_buffers.pop(name, None)
+
+                    if not ignored:
+                        transcript_buffers[name] = ""
+
             return None
 
         # 1. Synthesized Audio Output
@@ -528,6 +550,12 @@ class BedrockNovaSonicParser:
                         return None
                 except json.JSONDecodeError:
                     pass
+            if transcript_buffers is not None:
+                if content_name in transcript_buffers:
+                    transcript_buffers[content_name] += str(
+                        content or ""
+                    )
+
             return VoiceServerEvent(
                 event_type=VoiceEventType.TRANSCRIPT_DELTA,
                 session_id=session_id,
@@ -535,6 +563,7 @@ class BedrockNovaSonicParser:
                     role=role,
                     delta=content,
                     is_final=False,
+                    turn_id=content_name or None,
                 ),
             )
 
@@ -570,19 +599,45 @@ class BedrockNovaSonicParser:
         if "contentEnd" in event_dict:
             content_end = event_dict.get("contentEnd") or {}
             content_name = str(content_end.get("contentName") or "")
-            role = (content_roles or {}).pop(content_name, None)
+            role = (content_roles or {}).pop(
+                content_name, None
+            )
+
+            completed_text = (
+                transcript_buffers.pop(content_name, "")
+                if transcript_buffers is not None
+                else ""
+            )
+
             if not role or role == "__speculative__":
                 return None
+
             role = role.lower()
+
             if role not in {"assistant", "user", "customer"}:
                 return None
+
+            stop_reason = str(
+                content_end.get("stopReason") or ""
+            ).strip().upper()
+
+            if "INTERRUPT" in stop_reason:
+                return None
+
+            if (
+                transcript_buffers is not None
+                and not completed_text.strip()
+            ):
+                return None
+
             return VoiceServerEvent(
                 event_type=VoiceEventType.TRANSCRIPT_DELTA,
                 session_id=session_id,
                 transcript_payload=TranscriptDeltaPayload(
                     role="user" if role == "customer" else role,
-                    delta="",
+                    delta=completed_text,
                     is_final=True,
+                    turn_id=content_name or None,
                 ),
             )
 

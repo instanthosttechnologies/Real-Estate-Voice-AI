@@ -1,0 +1,109 @@
+import { jsPDF } from "jspdf";
+import type { LiveTranscriptMessage } from "@/lib/live-transcript";
+
+type ConversationPdfInput = {
+  entries: LiveTranscriptMessage[];
+  sessionId?: string | null;
+  startedAt?: Date | null;
+  profile?: Record<string, any>;
+  fallbackName?: string;
+  fallbackPhone?: string;
+  fallbackEmail?: string;
+};
+
+export function buildConversationPdf({
+  entries,
+  sessionId,
+  startedAt,
+  profile = {},
+  fallbackName,
+  fallbackPhone,
+  fallbackEmail,
+}: ConversationPdfInput): jsPDF {
+  const messages = entries.filter((entry) => entry.text.trim().length > 0);
+  if (!messages.length) throw new Error("A conversation transcript is required.");
+
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const margin = 15;
+  let y = 18;
+
+  const write = (value: unknown, style: "normal" | "bold" = "normal") => {
+    const text = String(value ?? "").trim();
+    if (!text) return;
+    doc.setFont("helvetica", style);
+    doc.setFontSize(style === "bold" ? 11 : 10);
+    const lines = doc.splitTextToSize(text, pageWidth - margin * 2);
+    for (const line of lines) {
+      if (y + 5 > pageHeight - 18) {
+        doc.addPage();
+        y = 18;
+      }
+      doc.text(line, margin, y);
+      y += 5;
+    }
+    y += 2;
+  };
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(17);
+  doc.text("Real Estate Voice Conversation", margin, y);
+  y += 10;
+  write(`Conversation reference: ${sessionId || "Unavailable"}`);
+  write(`Conversation date and time: ${(startedAt || new Date()).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`);
+  write(`Customer: ${profile.full_name || profile.fullName || fallbackName || "Unavailable"}`);
+  write(`Mobile: ${profile.phone || profile.mobile_number || fallbackPhone || "Not available in this session"}`);
+  write(`Email: ${profile.email || fallbackEmail || "Not available in this session"}`);
+  y += 3;
+  write("Complete conversation transcript", "bold");
+
+  const propertySummary = (property: any) => {
+    const name = property?.project_name || property?.Project_Name || property?.property_name || "Property";
+    const projectId = property?.project_id || property?.Project_ID;
+    const location = [property?.locality || property?.Locality, property?.city || property?.City].filter(Boolean).join(", ");
+    const configuration = property?.configuration || property?.BHK_Options || property?.configuration_type;
+    const price = property?.indicative_demo_price_label || property?.indicative_price_display || property?.indicative_demo_price_range;
+    const facts = [projectId, location, configuration, price].filter(Boolean).join(" | ");
+    return `${name}${facts ? ` (${facts})` : ""}`;
+  };
+
+  for (const entry of messages) {
+    write(`${entry.timestamp} — ${entry.speaker}`, "bold");
+    write(entry.text);
+    for (const part of entry.richParts || []) {
+      if (part.kind === "catalogue") {
+        write("Property recommendations discussed:", "bold");
+        for (const property of part.properties || []) write(`• ${propertySummary(property)}`);
+      } else if (part.kind === "property") {
+        write("Property details discussed:", "bold");
+        write(propertySummary(part.property));
+        const gallery = part.gallery;
+        if (gallery?.images?.length) {
+          write(`Images discussed: ${gallery.images.map((image: any) => image.label || image.category).filter(Boolean).join(", ")}`);
+        } else if (gallery?.unavailable_reason || gallery?.message) {
+          write(`Image availability: ${gallery.unavailable_reason || gallery.message}`);
+        }
+      } else if (part.kind === "visitor_pass") {
+        const booking = part.booking || {};
+        write("Confirmed appointment / Digital Visitor Pass:", "bold");
+        write(`Status: ${booking.booking_status || booking.status || "Confirmed"}`);
+        write(`Visiting ID: ${booking.visiting_id || "Unavailable"}`);
+        write(`Property: ${booking.property_name || booking.project_name || "Unavailable"}`);
+        write(`Address: ${booking.property_address || "Unavailable"}`);
+        write(`Appointment: ${booking.visit_date || "Unavailable"} at ${booking.visit_time || "Unavailable"}`);
+        write(`Advisor: ${booking.assigned_agent || booking.assigned_agent_name || "Unavailable"}`);
+      }
+    }
+    y += 2;
+  }
+
+  const totalPages = doc.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page += 1) {
+    doc.setPage(page);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.text(`Page ${page} of ${totalPages}`, pageWidth - margin, pageHeight - 8, { align: "right" });
+  }
+  return doc;
+}

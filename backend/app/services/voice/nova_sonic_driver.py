@@ -1031,6 +1031,9 @@ class AmazonNovaSonicDriver(VoiceDriver):
 
         try:
             max_duration = session_meta.get("max_duration", self.MAX_SESSION_DURATION_SECONDS)
+            stream_content_roles = {}
+            stream_transcript_buffers = {}
+
             async for raw_event in connection.receive_events():
                 # Check maximum session duration ceiling
                 elapsed_seconds = (datetime.now(timezone.utc) - start_time).total_seconds()
@@ -1054,7 +1057,10 @@ class AmazonNovaSonicDriver(VoiceDriver):
 
                 # Parse inbound event
                 parsed_event = BedrockNovaSonicParser.parse_event(
-                    raw_event, session_id, session_meta.setdefault("content_roles", {})
+                    raw_event,
+                    session_id,
+                    stream_content_roles,
+                    stream_transcript_buffers,
                 )
                 if parsed_event:
                     # Track conversational speech turn state and handle interruption

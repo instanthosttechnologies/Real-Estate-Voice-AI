@@ -59,34 +59,106 @@ def generate_visiting_id(visit_date: date) -> str:
 
 
 def normalize_visit_time_slot(raw_time: str) -> str:
-    """Normalizes customer-spoken time into a canonical slot if it matches a standard start time."""
-    t_str = str(raw_time or "").strip()
-    if t_str in STANDARD_SLOTS:
-        return t_str
-    m = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?", t_str, flags=re.IGNORECASE)
-    if not m:
-        return t_str
-    hour = int(m.group(1))
-    minute = int(m.group(2) or 0)
-    ampm = (m.group(3) or "").upper()
-    if ampm == "PM" and hour < 12:
-        hour += 12
-    elif ampm == "AM" and hour == 12:
-        hour = 0
-    elif not ampm and 1 <= hour <= 6:
-        # Business hours afternoon heuristic (e.g. "2:00" -> 2 PM)
-        hour += 12
-    slot_map = {
-        (10, 0): "10:00 AM - 11:00 AM",
-        (11, 30): "11:30 AM - 12:30 PM",
-        (14, 0): "02:00 PM - 03:00 PM",
-        (15, 30): "03:30 PM - 04:30 PM",
-        (17, 0): "05:00 PM - 06:00 PM",
+    """Preserve the requested start time and use a one-hour visit."""
+    value = str(raw_time or "").strip().lower()
+
+    # Retain compatibility with historical Hindi time normalization callers.
+    # The active customer voice session remains English-only.
+    hindi_digits = str.maketrans("०१२३४५६७८९", "0123456789")
+    value = value.translate(hindi_digits)
+    value = re.sub(
+        r"(?:दोपहर|शाम)\s*(\d{1,2}(?::\d{2})?)(?:\s*बजे)?",
+        r"\1 pm",
+        value,
+    )
+    value = re.sub(r"सुबह\s*(\d{1,2}(?::\d{2})?)(?:\s*बजे)?", r"\1 am", value)
+    value = value.replace("बजे", " ")
+
+    if not value:
+        raise ValueError("Please provide a preferred appointment time.")
+
+    words = {
+        "one": "1", "two": "2", "three": "3",
+        "four": "4", "five": "5", "six": "6",
+        "seven": "7", "eight": "8", "nine": "9",
+        "ten": "10", "eleven": "11", "twelve": "12",
     }
-    if (hour, minute) in slot_map:
-        return slot_map[(hour, minute)]
-    dt = datetime(2000, 1, 1, hour % 24, minute % 60)
-    return dt.strftime("%I:%M %p")
+
+    for word, number in words.items():
+        value = re.sub(r"\b" + word + r"\b", number, value)
+
+    value = re.sub(r"\ba\s*\.?\s*m\.?\b", "am", value)
+    value = re.sub(r"\bp\s*\.?\s*m\.?\b", "pm", value)
+
+    value = re.sub(
+        r"\b(\d{1,2})\s+thirty\b",
+        r"\1:30",
+        value
+    )
+
+    value = re.sub(
+        r"\b(\d{1,2})\s+fifteen\b",
+        r"\1:15",
+        value
+    )
+
+    value = re.sub(
+        r"\b(\d{1,2})\s+forty five\b",
+        r"\1:45",
+        value
+    )
+
+    start_text = re.split(r"[-??]", value, maxsplit=1)[0].strip()
+
+    match = re.fullmatch(
+        r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?",
+        start_text
+    )
+
+    if not match:
+        raise ValueError(
+            "Please provide an exact appointment time."
+        )
+
+    hour = int(match.group(1))
+    minute = int(match.group(2) or 0)
+    period = match.group(3)
+
+    if minute > 59:
+        raise ValueError("Invalid appointment minute.")
+
+    if period:
+        if not 1 <= hour <= 12:
+            raise ValueError("Invalid appointment hour.")
+
+        hour = hour % 12
+
+        if period == "pm":
+            hour += 12
+
+    elif 1 <= hour <= 6:
+        hour += 12
+
+    if not 0 <= hour <= 23:
+        raise ValueError("Invalid appointment hour.")
+
+    start_minutes = hour * 60 + minute
+    end_minutes = start_minutes + 60
+
+    if start_minutes < 9 * 60 or end_minutes > 18 * 60:
+        raise ValueError(
+            "Please choose a one-hour appointment between "
+            "9 AM and 6 PM."
+        )
+
+    start_dt = datetime(2000, 1, 1, hour, minute)
+    end_dt = start_dt + timedelta(hours=1)
+
+    return (
+        start_dt.strftime("%I:%M %p")
+        + " - "
+        + end_dt.strftime("%I:%M %p")
+    )
 
 
 def parse_visit_slot_start(visit_date: date, visit_time: str, tz_name: str = "Asia/Kolkata") -> datetime:
@@ -109,6 +181,183 @@ def parse_visit_slot_start(visit_date: date, visit_time: str, tz_name: str = "As
 
     local_dt = datetime(visit_date.year, visit_date.month, visit_date.day, parsed_t.hour, parsed_t.minute, tzinfo=tz)
     return local_dt.astimezone(timezone.utc)
+
+
+
+def appointment_time_bounds(raw_time: str):
+    """Return the actual start and end minutes of a visit."""
+    parts = re.split(
+        r"[-\u2013\u2014]",
+        str(raw_time or "").strip(),
+        maxsplit=1,
+    )
+
+    start = datetime.strptime(
+        normalize_visit_time_slot(parts[0]).split(" - ")[0],
+        "%I:%M %p",
+    )
+
+    start_minutes = start.hour * 60 + start.minute
+
+    if len(parts) == 2:
+        end = datetime.strptime(
+            parts[1].strip().upper(),
+            "%I:%M %p",
+        )
+        end_minutes = end.hour * 60 + end.minute
+    else:
+        end_minutes = start_minutes + 60
+
+    if end_minutes <= start_minutes:
+        raise ValueError("Invalid appointment interval.")
+
+    return start_minutes, end_minutes
+
+
+def appointment_times_overlap(first: str, second: str) -> bool:
+    first_start, first_end = appointment_time_bounds(first)
+    second_start, second_end = appointment_time_bounds(second)
+
+    return (
+        first_start < second_end
+        and second_start < first_end
+    )
+
+
+def lock_appointment_calendar(db: Session, project_id: str):
+    """Serialize booking writes for the same project."""
+    bind = db.get_bind()
+
+    if bind.dialect.name == "sqlite":
+        # Acquire a SQLite write lock before checking availability.
+        db.connection().exec_driver_sql(
+            "UPDATE appointments SET visit_time = visit_time WHERE 1 = 0"
+        )
+
+    elif bind.dialect.name == "postgresql":
+        from sqlalchemy import text
+
+        db.execute(
+            text(
+                "SELECT pg_advisory_xact_lock(hashtext(:project_id))"
+            ),
+            {"project_id": str(project_id)},
+        )
+
+    else:
+        raise RuntimeError(
+            "Unsupported appointment database locking mode."
+        )
+
+
+def find_overlapping_appointment(
+    db: Session,
+    project_id: str,
+    visit_date: date,
+    visit_time: str,
+    exclude_id=None,
+):
+    """Check active visits for the exact project and date."""
+    stmt = select(Appointment).where(
+        Appointment.project_id == str(project_id),
+        Appointment.visit_date == visit_date,
+        Appointment.booking_status.in_(
+            ["confirmed", "rescheduled"]
+        ),
+    )
+
+    if exclude_id is not None:
+        stmt = stmt.where(Appointment.id != exclude_id)
+
+    for appointment in db.scalars(stmt).all():
+        if appointment_times_overlap(
+            appointment.visit_time,
+            visit_time,
+        ):
+            return appointment
+
+    return None
+
+
+def get_calendar_availability(
+    db: Session,
+    project_id: str,
+    visit_date: date,
+    requested_time=None,
+):
+    """Shared availability for voice AI and admin calendar."""
+    active_slots = db.scalars(
+        select(Appointment.visit_time).where(
+            Appointment.project_id == str(project_id),
+            Appointment.visit_date == visit_date,
+            Appointment.booking_status.in_(
+                ["confirmed", "rescheduled"]
+            ),
+        )
+    ).all()
+
+    candidates = set(STANDARD_SLOTS)
+
+    # Offer available starts every 30 minutes.
+    for minute in range(9 * 60, 17 * 60 + 1, 30):
+        start = datetime(
+            2000, 1, 1,
+            minute // 60,
+            minute % 60,
+        )
+
+        candidates.add(
+            normalize_visit_time_slot(
+                start.strftime("%I:%M %p")
+            )
+        )
+
+    requested_slot = None
+
+    if requested_time:
+        requested_slot = normalize_visit_time_slot(
+            requested_time
+        )
+        candidates.add(requested_slot)
+
+    candidates = sorted(
+        candidates,
+        key=lambda item: appointment_time_bounds(item)[0],
+    )
+
+    available = []
+    unavailable = []
+
+    now = datetime.now(timezone.utc)
+
+    for candidate in candidates:
+        occupied = any(
+            appointment_times_overlap(candidate, booked)
+            for booked in active_slots
+        )
+
+        in_past = (
+            parse_visit_slot_start(
+                visit_date, candidate
+            ) <= now
+        )
+
+        if occupied or in_past:
+            unavailable.append(candidate)
+        else:
+            available.append(candidate)
+
+    return {
+        "all_slots": candidates,
+        "available_slots": available,
+        "booked_slots": sorted(set(active_slots)),
+        "unavailable_slots": unavailable,
+        "requested_slot": requested_slot,
+        "requested_slot_available": (
+            requested_slot in available
+            if requested_slot else None
+        ),
+    }
 
 
 def build_admin_reminder_message(appt: Appointment) -> str:
@@ -168,6 +417,18 @@ def schedule_reminders_for_appointment(db: Session, appt: Appointment) -> List[A
     for rem in created_or_updated:
         db.refresh(rem)
     return created_or_updated
+
+
+def _schedule_reminders_best_effort(db: Session, appt: Appointment) -> None:
+    """Reminder persistence must not turn an already committed appointment into a false failure."""
+    try:
+        schedule_reminders_for_appointment(db, appt)
+    except Exception as exc:
+        db.rollback()
+        logger.warning(
+            "Appointment was persisted but reminder scheduling failed (%s)",
+            type(exc).__name__,
+        )
 
 
 def cancel_reminders_for_appointment(db: Session, appointment_id: uuid.UUID) -> int:
@@ -335,38 +596,79 @@ def book_appointment(
     resolved_agent = assigned_agent or (details.get("developer_name") if details and details.get("developer_name") else None) or "Senior Property Advisor"
     canon_time = normalize_visit_time_slot(visit_time)
 
-    # Duplicate / double-booking prevention:
-    # 1) Same project + date + slot already booked by any active customer
-    # 2) Same customer + project + date already has an active visit
-    slot_conflict = db.scalars(
-        select(Appointment).where(
-            or_(
-                Appointment.project_id == resolved_pid,
-                Appointment.property_name.ilike(f"%{resolved_name}%"),
-            ),
-            Appointment.visit_date == visit_date,
-            Appointment.visit_time == canon_time,
-            Appointment.booking_status.in_(["confirmed", "rescheduled"]),
-        )
-    ).first()
-    if slot_conflict:
+    # Serialize check and write operations.
+    lock_appointment_calendar(db, resolved_pid)
+
+    if parse_visit_slot_start(
+        visit_date, canon_time
+    ) <= datetime.now(timezone.utc):
+        db.rollback()
         raise ValueError(
-            f"The time slot '{canon_time}' on {visit_date.isoformat()} for {resolved_name} is already booked."
+            "Please choose a future appointment date and time."
         )
 
+    # One active appointment per customer and property.
     if customer_id is not None:
         cust_dup = db.scalars(
             select(Appointment).where(
                 Appointment.customer_id == customer_id,
                 Appointment.project_id == resolved_pid,
-                Appointment.visit_date == visit_date,
-                Appointment.booking_status.in_(["confirmed", "rescheduled"]),
-            )
+                Appointment.booking_status.in_(
+                    ["confirmed", "rescheduled"]
+                ),
+            ).order_by(Appointment.visit_date.asc())
         ).first()
+
         if cust_dup:
-            raise ValueError(
-                f"You already have an active visit for {resolved_name} on {visit_date.isoformat()} (Visiting ID: {cust_dup.visiting_id})."
+            existing_id = cust_dup.visiting_id
+            existing_date = cust_dup.visit_date
+            existing_time = cust_dup.visit_time
+
+            same_slot = (
+                existing_date == visit_date
+                and normalize_visit_time_slot(existing_time)
+                == canon_time
             )
+
+            db.rollback()
+
+            if same_slot:
+                raise ValueError(
+                    f"You already have a confirmed visit "
+                    f"for {resolved_name} on "
+                    f"{existing_date.isoformat()} at "
+                    f"{existing_time}. "
+                    f"Your Visiting ID is {existing_id}. "
+                    "A duplicate appointment cannot be created."
+                )
+
+            raise ValueError(
+                f"You already have a visit for "
+                f"{resolved_name} on "
+                f"{existing_date.isoformat()} at "
+                f"{existing_time}. "
+                f"Visiting ID: {existing_id}. "
+                "Would you like to reschedule your existing visit?"
+            )
+
+    # Check whether another active appointment occupies
+    # the requested interval for this exact property.
+    slot_conflict = find_overlapping_appointment(
+        db,
+        resolved_pid,
+        visit_date,
+        canon_time,
+    )
+
+    if slot_conflict:
+        db.rollback()
+
+        raise ValueError(
+            f"The requested time {canon_time} on "
+            f"{visit_date.isoformat()} for "
+            f"{resolved_name} is already occupied. "
+            "Please choose another available time."
+        )
 
     visiting_id = generate_visiting_id(visit_date)
     appt = Appointment(
@@ -406,7 +708,7 @@ def book_appointment(
         )
     db.refresh(appt)
 
-    schedule_reminders_for_appointment(db, appt)
+    _schedule_reminders_best_effort(db, appt)
     return appt
 
 
@@ -449,21 +751,44 @@ def reschedule_appointment_record(
         raise ValueError("Cannot reschedule a cancelled appointment.")
 
     canon_time = normalize_visit_time_slot(new_visit_time)
-    conflict = db.scalars(
-        select(Appointment).where(
-            Appointment.id != appt.id,
-            or_(
-                Appointment.project_id == appt.project_id,
-                Appointment.property_name.ilike(f"%{appt.property_name}%"),
-            ),
-            Appointment.visit_date == new_visit_date,
-            Appointment.visit_time == canon_time,
-            Appointment.booking_status.in_(["confirmed", "rescheduled"]),
-        )
-    ).first()
-    if conflict:
+    lock_appointment_calendar(db, appt.project_id)
+
+    if parse_visit_slot_start(
+        new_visit_date, canon_time
+    ) <= datetime.now(timezone.utc):
+        db.rollback()
         raise ValueError(
-            f"The slot '{canon_time}' on {new_visit_date.isoformat()} for {appt.property_name} is already reserved."
+            "Please choose a future appointment date and time."
+        )
+
+    if appt.customer_id is not None:
+        duplicate = db.scalars(
+            select(Appointment).where(
+                Appointment.customer_id == appt.customer_id,
+                Appointment.project_id == appt.project_id,
+                Appointment.booking_status.in_(["confirmed", "rescheduled"]),
+                Appointment.id != appt.id,
+            )
+        ).first()
+        if duplicate:
+            db.rollback()
+            raise ValueError(
+                "This customer already has an active visit for this property. "
+                "Reschedule the existing appointment instead of creating another."
+            )
+
+    conflict = find_overlapping_appointment(
+        db,
+        appt.project_id,
+        new_visit_date,
+        canon_time,
+        exclude_id=appt.id,
+    )
+    if conflict:
+        property_name = appt.property_name
+        db.rollback()
+        raise ValueError(
+            f"The slot '{canon_time}' on {new_visit_date.isoformat()} for {property_name} is already reserved."
         )
 
     old_date = appt.visit_date
@@ -481,7 +806,7 @@ def reschedule_appointment_record(
 
     db.commit()
     db.refresh(appt)
-    schedule_reminders_for_appointment(db, appt)
+    _schedule_reminders_best_effort(db, appt)
     return appt
 
 
@@ -512,4 +837,52 @@ def cancel_appointment_record(
     db.refresh(appt)
 
     cancel_reminders_for_appointment(db, appt.id)
+    return appt
+
+
+def update_appointment_status_record(
+    db: Session,
+    *,
+    appointment_id: uuid.UUID,
+    booking_status: str,
+) -> Appointment:
+    """Changes admin status, revalidating calendar rules before reactivation."""
+    ensure_appointment_schema(db)
+    appt = db.get(Appointment, appointment_id)
+    if appt is None:
+        raise ValueError("Appointment not found.")
+
+    if booking_status in {"confirmed", "rescheduled"}:
+        lock_appointment_calendar(db, appt.project_id)
+        db.refresh(appt)
+        if appt.customer_id is not None:
+            duplicate = db.scalars(
+                select(Appointment).where(
+                    Appointment.customer_id == appt.customer_id,
+                    Appointment.project_id == appt.project_id,
+                    Appointment.booking_status.in_(["confirmed", "rescheduled"]),
+                    Appointment.id != appt.id,
+                )
+            ).first()
+            if duplicate:
+                db.rollback()
+                raise ValueError("Cannot reactivate: this customer already has an active visit for the property.")
+        conflict = find_overlapping_appointment(
+            db,
+            appt.project_id,
+            appt.visit_date,
+            appt.visit_time,
+            exclude_id=appt.id,
+        )
+        if conflict:
+            db.rollback()
+            raise ValueError("Cannot reactivate: this property time overlaps another active appointment.")
+
+    appt.booking_status = booking_status
+    db.commit()
+    db.refresh(appt)
+    if booking_status in {"confirmed", "rescheduled"}:
+        _schedule_reminders_best_effort(db, appt)
+    else:
+        cancel_reminders_for_appointment(db, appt.id)
     return appt

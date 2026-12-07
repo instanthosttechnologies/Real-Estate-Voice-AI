@@ -64,7 +64,12 @@ function Test-BackendHealth {
         $health.mock_voice_enabled -eq $false -and
         $health.database_backend -eq "sqlite" -and
         $health.development_database_verified -eq $true -and
-        $health.development_project_verified -eq $true
+        $health.development_project_verified -eq $true -and
+        $health.development_configuration_verified -eq $true -and
+        $health.development_voice_profile -eq "approved_live" -and
+        $health.approved_live_voice_profile_verified -eq $true -and
+        $health.real_email_enabled -eq $true -and
+        $health.aws_access_disabled -eq $false
     )
 }
 
@@ -308,14 +313,17 @@ try {
         FrontendPort = 3001
         Environment = "development"
         DevelopmentOnlyAutoLogin = $false
-        UseMockVoice = $true
-        LiveTestApproved = $false
-        DryRunTestMode = $true
-        MockOtpDelivery = $true
-        OtpRealEmailEnabled = $false
+        UseMockVoice = $false
+        LiveTestApproved = $true
+        DryRunTestMode = $false
+        MockOtpDelivery = $false
+        OtpRealEmailEnabled = $true
         DemoDatasetMode = $true
+        IllustrativeDemoImages = $true
         DevelopmentUnverifiedPropertyPreview = $false
-        AwsAccessDisabled = $true
+        AwsAccessDisabled = $false
+        AwsProfile = "realestate-nova"
+        AwsRegion = "ap-northeast-1"
     }
     $configurationJson = $configuration | ConvertTo-Json -Compress
     $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -376,37 +384,30 @@ try {
         $env:DEVELOPMENT_ONLY_AUTO_LOGIN = "False"
         $env:USE_MOCK_VOICE = "False"
         $env:LIVE_TEST_APPROVED = "True"
-        $env:DRY_RUN_TEST_MODE = "True"
+        $env:DRY_RUN_TEST_MODE = "False"
         $env:MOCK_OTP_DELIVERY = "False"
         $env:OTP_REAL_EMAIL_ENABLED = "True"
         $env:DEMO_DATASET_MODE = "True"
+        $env:ILLUSTRATIVE_DEMO_IMAGES = "True"
         $env:DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW = "False"
         $env:DISABLE_AWS_ACCESS = "False"
         $env:LOCAL_VOICE_TEST_MODE = "False"
         $env:MOCK_OTP_FILE = $inboxPath
         $env:AWS_EC2_METADATA_DISABLED = "true"
-        $env:AWS_CONFIG_FILE = Join-Path $dataDirectory "aws-config-disabled"
-        $env:AWS_SHARED_CREDENTIALS_FILE = Join-Path $dataDirectory "aws-credentials-disabled"
-        $env:BOTO_CONFIG = Join-Path $dataDirectory "boto-config-disabled"
+        $env:AWS_PROFILE = "realestate-nova"
+        $env:AWS_DEFAULT_PROFILE = "realestate-nova"
+        $env:AWS_REGION = "ap-northeast-1"
+        $env:AWS_CONFIG_FILE = Join-Path $env:USERPROFILE ".aws\config"
+        $env:AWS_SHARED_CREDENTIALS_FILE = Join-Path $env:USERPROFILE ".aws\credentials"
+        $env:BOTO_CONFIG = Join-Path $env:USERPROFILE ".boto"
         foreach ($awsName in @(
             "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
-            "AWS_DEFAULT_PROFILE", "AWS_WEB_IDENTITY_TOKEN_FILE",
+            "AWS_WEB_IDENTITY_TOKEN_FILE",
             "AWS_ROLE_ARN", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
             "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN",
             "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE"
         )) {
             Remove-Item -Path ("Env:\" + $awsName) -ErrorAction SilentlyContinue
-        }
-        $env:AWS_PROFILE = "realestate-nova"
-        $env:AWS_REGION = "ap-northeast-1"
-        $env:AWS_CONFIG_FILE = Join-Path $env:USERPROFILE ".aws\config"
-        $env:AWS_SHARED_CREDENTIALS_FILE = Join-Path $env:USERPROFILE ".aws\credentials"
-        Remove-Item Env:BOTO_CONFIG -ErrorAction SilentlyContinue
-        if (-not (Test-Path -LiteralPath $env:AWS_CONFIG_FILE)) {
-            Stop-WithError ("AWS config file not found: {0}" -f $env:AWS_CONFIG_FILE)
-        }
-        if (-not (Test-Path -LiteralPath $env:AWS_SHARED_CREDENTIALS_FILE)) {
-            Stop-WithError ("AWS credentials file not found: {0}" -f $env:AWS_SHARED_CREDENTIALS_FILE)
         }
         $env:BRAINMAGIC_DEV_LAUNCH_ID = [guid]::NewGuid().ToString("N")
 
@@ -473,9 +474,9 @@ try {
         Stop-WithError "Frontend did not return HTTP 200 on localhost:3001."
     }
 
-    Write-Host "[OK] Backend healthy; approved persistent SQLite and offline flags verified."
+    Write-Host "[OK] Backend healthy; approved Development SQLite verified."
     Write-Host "[OK] Frontend healthy at http://localhost:3001."
-    Write-Host "[OK] OTP uses the Development test inbox; real email and AWS are disabled."
+    Write-Host "[OK] Approved live Development profile active; no voice session or OTP was initiated by startup."
     Start-Process "http://localhost:3001"
 }
 catch {

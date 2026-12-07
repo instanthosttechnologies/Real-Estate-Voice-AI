@@ -97,3 +97,59 @@ backend/tests/test_natural_conversation_turn_taking.py
 frontend/test/mock_speech_synthesis.test.mjs
 frontend/test/voice_client_stale_callback_regression.cjs
 
+
+# BrainMagic local development exclusions
+
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
+
+.venv*/
+venv*/
+node_modules/
+.next/
+__pycache__/
+.pytest_cache/
+.pytest_*/
+Manual_Test_Runtime_*/
+test-artifacts/
+
+*_Backup_*/
+*Backup_*/
+RecoveryCheckpoint_*/
+Final_Validation_*/
+Realistic_Amenity_Source/
+/Presentation/
+
+# Local validation and audit artifacts
+/Phase*_*.csv
+/Phase*_*.html
+/PROPERTY_IMAGE_*.csv
+/PROPERTY_IMAGE_*.xlsx
+/*_REPORT.md
+/*_ROOT_CAUSE.md
+
+# Private configuration and credentials
+.env
+.env.*
+*.env
+*.pem
+*.key
+credentials
+.aws/
+*.pfx
+*.p12
+
+# Local archives
+*.zip
+*.bundle
+*.patch
+*.bak
+*.backup
+
+
+/frontend/nova_sonic_sdk_fix/

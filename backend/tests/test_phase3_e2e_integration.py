@@ -447,7 +447,9 @@ def test_multiturn_scenarios_a_through_e(db_session: Session, populated_real_est
         },
     )
     assert slots_resp.success is True
-    assert slots_resp.data["total_available_slots"] == 5
+    # The calendar now returns each valid 30-minute start during the
+    # configured 9 AM-6 PM day (last start 5 PM for a one-hour visit).
+    assert slots_resp.data["total_available_slots"] == 17
     assert slots_resp.data["availability_verified"] is True
 
     # 2. Book 11:00 AM slot on Sunday

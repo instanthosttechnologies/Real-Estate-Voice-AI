@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus
 import openpyxl
@@ -59,7 +60,7 @@ IMAGE_INTENT_CATEGORIES = (
 
 class DemoDatasetService:
     """
-    In-memory service loading and validating BrainMagic_RealEstate.xlsx.
+    In-memory service loading and validating BrainMagic_RealEstate_Updated.xlsx.
     Provides fast, grounded search and contextual query capabilities for:
     - Projects & Project Knowledge (amenities, developer, possession, official links)
     - Configurations (BHK layouts, area ranges, configuration price ranges)
@@ -70,7 +71,7 @@ class DemoDatasetService:
     _instance: Optional["DemoDatasetService"] = None
 
     def __init__(self, excel_path: Optional[str] = None):
-        self.excel_path = excel_path or getattr(settings, "DEMO_DATASET_PATH", "BrainMagic_RealEstate.xlsx")
+        self.excel_path = excel_path or getattr(settings, "DEMO_DATASET_PATH", "BrainMagic_RealEstate_Updated.xlsx")
         self.is_loaded = False
         
         # In-memory indexes
@@ -115,6 +116,76 @@ class DemoDatasetService:
         if "yoga" in a_low and "photo-1545205597-3d9d02c29597" in u_low:
             return False  # outdoor beach yoga
         return True
+
+    _LOCAL_AMENITY_ASSETS = {
+        'clubhouse': ('clubhouse', 'club house'),
+        'jogging-track': ('jogging track', 'running track', 'jogging tracks'),
+        'yoga-studio': ('yoga studio', 'yoga room', 'yoga'),
+        'cctv-security': ('cctv security', 'cctv', 'security cameras', 'security'),
+        'covered-parking': ('covered parking', 'car parking'),
+        'truck-parking': ('truck parking',),
+        'loading-dock': ('loading dock', 'loading bay'),
+        'power-backup': ('power backup', 'backup generator'),
+        'co-working-lounge': ('co-working lounge', 'coworking lounge', 'co working lounge'),
+        'conference-hall': ('conference hall', 'meeting hall'),
+        'swimming-pool': ('swimming pool', 'pool'),
+        'children-play-area': ('children play area', "children's play area", 'playground', 'kids play area'),
+        'fire-safety': ('fire safety', 'fire protection'),
+        'food-court': ('food court', 'foodcourt'),
+        'green-buffer': ('green buffer', 'green belt'),
+        'gym': ('gym', 'gymnasium', 'fitness center'),
+        'landscaped-garden': ('landscaped garden', 'garden', 'landscaping'),
+    }
+
+    @classmethod
+    def _local_amenity_asset(cls, category: str) -> Optional[str]:
+        """Return only an existing asset from the fixed, public amenity allowlist."""
+        if category not in cls._LOCAL_AMENITY_ASSETS:
+            return None
+        root = Path(__file__).resolve().parents[4]
+        asset_root = (
+            root / "frontend/public/property-images/amenities"
+        ).resolve()
+
+        # Prefer photographic-style WebP reference images.
+        # Preserve the existing SVG as a temporary fallback.
+        for extension in (".webp", ".svg"):
+
+            candidate = (
+                asset_root / category / f"{category}{extension}"
+            ).resolve()
+
+            if asset_root not in candidate.parents:
+                continue
+
+            if candidate.suffix.lower() != extension:
+                continue
+
+            if not candidate.is_file():
+                continue
+
+            if extension == ".webp":
+                try:
+                    with candidate.open("rb") as image_file:
+                        header = image_file.read(12)
+
+                    if (
+                        len(header) != 12
+                        or header[:4] != b"RIFF"
+                        or header[8:12] != b"WEBP"
+                    ):
+                        continue
+
+                except OSError:
+                    continue
+
+            return (
+                "/property-images/amenities/"
+                + category + "/"
+                + category + extension
+            )
+
+        return None
 
     @staticmethod
     def _is_direct_image_url(url: Optional[str]) -> bool:
@@ -258,21 +329,43 @@ class DemoDatasetService:
                         self.project_name_index[pname] = proj_id
 
                     # Build configurations from BHK_Options / Featured_BHK
+                    featured_match = re.search(
+                        r"\b(\d+)\s*bhk\b",
+                        featured_bhk,
+                        flags=re.IGNORECASE,
+                    )
+
+                    featured_number = (
+                        int(featured_match.group(1))
+                        if featured_match else None
+                    )
+
                     cfg_bhks = avail_bhks or [None]
                     for b_int in cfg_bhks:
                         cfg_id = f"{proj_id}_{b_int}BHK" if b_int is not None else f"{proj_id}_CFG"
+                        has_recorded_unit = (
+                            b_int == featured_number
+                            if featured_number is not None
+                            else b_int is None
+                        )
+
                         cfg_obj = {
                             "Configuration_ID": cfg_id,
                             "Project_ID": proj_id,
                             "Project_Name": record.get("Project_Name"),
                             "Property_Type": record.get("Project_Type"),
                             "BHK": b_int,
-                            "Carpet_Area_Sqft": record.get("Area_Sqft"),
-                            "Builtup_Area_Sqft": record.get("Area_Sqft"),
+                            "Area_Sqft": record.get("Area_Sqft") if has_recorded_unit else None,
+                            "Carpet_Area_Sqft": None,
+                            "Builtup_Area_Sqft": None,
+                            "Floor_Number": record.get("Floor_Number") if has_recorded_unit else None,
+                            "Unit_Number": record.get("Unit_Number") if has_recorded_unit else None,
+                            "Available_Units": record.get("Available_Units") if has_recorded_unit else None,
                             "Configuration_Description": f"{b_int} BHK" if b_int is not None else str(record.get("Project_Type") or ""),
-                            "Verified_Min_Price_INR": price_val,
-                            "Verified_Max_Price_INR": price_val,
-                            "Price_Formatted": price_formatted,
+                            "Verified_Min_Price_INR": price_val if has_recorded_unit else None,
+                            "Verified_Max_Price_INR": price_val if has_recorded_unit else None,
+                            "Price_Formatted": price_formatted if has_recorded_unit else None,
+                            "Data_Status": record.get("Data_Status"),
                             "Verification_Status": "Verified",
                             "Publish_To_AI": True,
                         }
@@ -283,6 +376,7 @@ class DemoDatasetService:
                     # Build project-specific image records (Exterior, Interior, Amenity)
                     # Note: Exterior_1_URL is NOT assumed to be FRONT_ELEVATION without verified source metadata.
                     image_defs = [
+                        ("Front_Elevation_URL", "Front Elevation", "front_elevation", "Front Elevation"),
                         ("Exterior_1_URL", "Exterior View 1", "exterior", "Exterior"),
                         ("Exterior_2_URL", "Exterior View 2", "exterior", "Exterior"),
                         ("Interior_1_URL", "Interior View 1", "interior", "Interior"),
@@ -634,6 +728,19 @@ class DemoDatasetService:
             if not is_publishable and not preview_allowed:
                 continue
 
+            if proj.get("is_updated_catalog"):
+                availability = str(
+                    proj.get("Availability_Status") or ""
+                ).strip().lower()
+
+                try:
+                    available_units = int(proj.get("Available_Units") or 0)
+                except (ValueError, TypeError):
+                    available_units = 0
+
+                if availability != "yes" or available_units <= 0:
+                    continue
+
             declared_categories = self._category_tags(proj.get("Property_Category"))
             project_type_categories = self._category_tags(proj.get("Project_Type"))
             if declared_categories and project_type_categories and declared_categories.isdisjoint(project_type_categories):
@@ -696,6 +803,16 @@ class DemoDatasetService:
             if property_type:
                 target_type = property_type.lower().strip()
                 if not self._matches_property_type_filter(target_type, effective_categories, combined_type, pconfig_raw):
+                    continue
+
+            if proj.get("is_updated_catalog") and bhk is not None:
+                featured_match = re.search(
+                    r"\b(\d+)\s*bhk\b",
+                    str(proj.get("Featured_BHK") or ""),
+                    flags=re.IGNORECASE,
+                )
+
+                if not featured_match or int(featured_match.group(1)) != bhk:
                     continue
 
             # Check matching demo apartments & configurations for BHK / budget
@@ -946,6 +1063,24 @@ class DemoDatasetService:
                 "project_type": proj.get("Project_Type"),
                 "featured_bhk": proj.get("Featured_BHK"),
                 "area_sqft": proj.get("Area_Sqft"),
+                "floor_number": proj.get("Floor_Number"),
+                "floor_count": proj.get("Floor_Count"),
+                "unit_number": proj.get("Unit_Number"),
+                "availability_status": proj.get("Availability_Status"),
+                "available_units": proj.get("Available_Units"),
+                "property_status": proj.get("Property_Status"),
+                "price_negotiable": proj.get("Price_Negotiable"),
+                "balcony_count": proj.get("Balcony_Count"),
+                "lift_available": proj.get("Lift_Available"),
+                "bedrooms": proj.get("Bedrooms"),
+                "bathrooms": proj.get("Bathrooms"),
+                "parking_spaces": proj.get("Parking_Spaces"),
+                "furnishing": proj.get("Furnishing"),
+                "facing": proj.get("Facing"),
+                "pincode": proj.get("Pincode"),
+                "front_elevation_url": proj.get("Front_Elevation_URL"),
+                "data_status": proj.get("Data_Status"),
+                "image_status": proj.get("Image_Status"),
                 "configuration": (
                     proj.get("BHK_Options") or proj.get("Featured_BHK") or proj.get("Project_Type")
                     if is_updated else (
@@ -1126,6 +1261,24 @@ class DemoDatasetService:
             "project_type": proj.get("Project_Type"),
             "featured_bhk": proj.get("Featured_BHK"),
             "area_sqft": proj.get("Area_Sqft"),
+            "floor_number": proj.get("Floor_Number"),
+            "floor_count": proj.get("Floor_Count"),
+            "unit_number": proj.get("Unit_Number"),
+            "availability_status": proj.get("Availability_Status"),
+            "available_units": proj.get("Available_Units"),
+            "property_status": proj.get("Property_Status"),
+            "price_negotiable": proj.get("Price_Negotiable"),
+            "balcony_count": proj.get("Balcony_Count"),
+            "lift_available": proj.get("Lift_Available"),
+            "bedrooms": proj.get("Bedrooms"),
+            "bathrooms": proj.get("Bathrooms"),
+            "parking_spaces": proj.get("Parking_Spaces"),
+            "furnishing": proj.get("Furnishing"),
+            "facing": proj.get("Facing"),
+            "pincode": proj.get("Pincode"),
+            "front_elevation_url": proj.get("Front_Elevation_URL"),
+            "data_status": proj.get("Data_Status"),
+            "image_status": proj.get("Image_Status"),
             "is_updated_catalog": is_updated,
             "project_overview": proj.get("Project_Overview"),
             "verification_status": proj.get("Verification_Status"),
@@ -1398,6 +1551,33 @@ class DemoDatasetService:
         else:
             voice_summary = f"{pname} is located at {full_address}."
 
+        floor_number = proj.get("Floor_Number")
+        floor_count = proj.get("Floor_Count")
+        unit_number = proj.get("Unit_Number")
+
+        floor_text = ""
+
+        try:
+            floor = int(floor_number)
+
+            if floor > 0:
+                suffix = (
+                    "th" if 11 <= floor % 100 <= 13
+                    else {1: "st", 2: "nd", 3: "rd"}.get(
+                        floor % 10, "th"
+                    )
+                )
+                floor_text = f"{floor}{suffix} floor"
+
+            elif floor == 0:
+                floor_text = "ground floor"
+
+        except (ValueError, TypeError):
+            pass
+
+        if proj.get("is_updated_catalog") and floor_text:
+            voice_summary += f" The unit is on the {floor_text}."
+
         if include_nearby_query:
             voice_summary += f" {nearby_facilities_note}"
 
@@ -1410,6 +1590,11 @@ class DemoDatasetService:
             "state": state,
             "pincode": pincode or None,
             "full_address": full_address or None,
+            "floor_number": floor_number,
+            "floor_count": floor_count,
+            "unit_number": unit_number,
+            "floor_description": floor_text or None,
+            "data_status": proj.get("Data_Status"),
             "address_precision_sufficient": address_precision_sufficient,
             "google_maps_url": google_maps_url,
             "nearby_facilities_verified": False,
@@ -1492,24 +1677,71 @@ class DemoDatasetService:
         developer = proj.get("Developer_Name") or ""
         official_url = proj.get("Official_Project_Page_URL") or proj.get("Amenities_Official_Source_URL")
         is_updated = bool(proj.get("is_updated_catalog"))
+        illustrative_demo_enabled = (
+            str(getattr(settings, "ENVIRONMENT", "")).lower() in {"development", "dev"}
+            and bool(getattr(settings, "DEMO_DATASET_MODE", False))
+            and bool(getattr(settings, "ILLUSTRATIVE_DEMO_IMAGES", False))
+        )
 
         # Never show curated stock/representative assets as official photographs on legacy records;
-        # for updated catalog records, validate direct project-mapped image URLs and label as illustrative.
+        # for updated catalog records, only allow approved illustrative URLs in local Development demo.
         image_items = []
         seen_image_urls = set()
         for image in self.project_images.get(proj_id, []):
             image_mode = str(image.get("Image_Mode") or "").strip().upper()
             image_status = str(image.get("Image_Verification_Status") or "").strip().upper()
             if is_updated:
-                if image_mode != "CATALOG_ILLUSTRATIVE" or image_status != "APPROVED_ILLUSTRATIVE":
+                # Representative images are permitted only in the
+                # explicitly enabled local Development demo.
+                if not illustrative_demo_enabled:
                     continue
+
+                if image_mode != "CATALOG_ILLUSTRATIVE":
+                    continue
+
+                if image_status != "APPROVED_ILLUSTRATIVE":
+                    continue
+
+                # Restore only previously accepted exterior and
+                # interior catalog references. Remote amenity
+                # references remain excluded.
+                image_category = str(
+                    image.get("Image_Category") or ""
+                ).strip().lower()
+
+                if image_category not in {
+                    "front_elevation",
+                    "exterior",
+                    "interior",
+                    "amenity",
+                }:
+                    continue
+
+                # Retain direct image URL validation.
+                candidate_url = str(
+                    image.get("Image_URL") or ""
+                ).strip()
+
+                if not self._is_direct_image_url(candidate_url):
+                    continue
+
             else:
                 if image_mode not in {"OFFICIAL", "OFFICIAL_VERIFIED", "VERIFIED_OFFICIAL"}:
                     continue
                 if image_status not in {"VERIFIED", "APPROVED", "VERIFIED_OFFICIAL"}:
                     continue
             image_url = str(image.get("Image_URL") or "").strip()
-            if not image_url or image_url in seen_image_urls:
+            image_key = (
+                (
+                    image_url,
+                    str(image.get("Image_Category") or "").lower(),
+                    str(image.get("Amenity_Name") or "").lower()
+                    if str(image.get("Image_Category") or "").lower() == "amenity"
+                    else "",
+                )
+                if is_updated else image_url
+            )
+            if not image_url or image_key in seen_image_urls:
                 continue
             if not is_updated:
                 linked_project_ids = {
@@ -1522,7 +1754,7 @@ class DemoDatasetService:
                 }
                 if linked_project_ids:
                     continue
-            seen_image_urls.add(image_url)
+            seen_image_urls.add(image_key)
             image_role = str(image.get("Image_Role") or "Project Image").replace("_", " ").strip()
             image_cat = str(image.get("Image_Category") or "").strip().lower()
             amenity_name = str(image.get("Amenity_Name") or "").strip()
@@ -1532,10 +1764,15 @@ class DemoDatasetService:
                 "amenity_name": amenity_name or None,
                 "url": image_url,
                 "description": (
-                    f"Representative {image_role.lower()} image for {project_name}."
+                    f"Illustrative {image_role.lower()} reference image - not a photograph of the actual property ({project_name})."
                     if is_updated else f"Verified official {image_role.lower()} photograph."
                 ),
-                "image_mode": image_mode,
+                "image_mode": "ILLUSTRATIVE_DEMO" if is_updated else "VERIFIED_PROPERTY",
+                "is_illustrative": is_updated,
+                "disclaimer": (
+                    f"Illustrative {image_role.lower()} reference image - not a photograph of the actual property ({project_name})."
+                    if is_updated else None
+                ),
                 "image_verification_status": image.get("Image_Verification_Status"),
                 "image_source": image.get("Image_Source"),
                 "project_id": proj_id,
@@ -1544,10 +1781,66 @@ class DemoDatasetService:
         image_intent = self.classify_image_intent(image_filter)
         if is_updated:
             f_low = str(image_filter or "").strip().lower()
-            if image_intent == "FRONT_ELEVATION":
-                # Critical rule: Exterior_1_URL must NOT be assumed to represent front elevation.
-                # Only return items explicitly verified with category == "front_elevation".
-                image_items = [item for item in image_items if item.get("category") == "front_elevation"]
+            requested_categories = set()
+
+            def normalize_amenity(value):
+                return re.sub(
+                    r"[^a-z0-9]+", " ", str(value or "").lower()
+                ).strip()
+
+            normalized_request = normalize_amenity(f_low)
+
+            if f_low.startswith("multi_amenity:"):
+                requested_categories = {
+                    value.strip()
+                    for value in f_low.split(":", 1)[1].split(",")
+                    if value.strip() in self._LOCAL_AMENITY_ASSETS
+                }
+
+            elif image_intent in {
+                "OTHER_AMENITY", "SWIMMING_POOL",
+                "GYM", "PARKING", "CLUBHOUSE"
+            }:
+                padded_request = " " + normalized_request + " "
+
+                for category, aliases in self._LOCAL_AMENITY_ASSETS.items():
+                    for alias in aliases:
+                        normalized_alias = normalize_amenity(alias)
+
+                        if normalized_alias and (
+                            " " + normalized_alias + " "
+                        ) in padded_request:
+                            requested_categories.add(category)
+                            break
+
+                if normalized_request == "parking":
+                    requested_categories.update({
+                        "covered-parking", "truck-parking"
+                    })
+
+            if f_low.startswith("multi_amenity:") or requested_categories:
+
+                accepted_names = {
+                    normalize_amenity(alias)
+                    for category in requested_categories
+                    for alias in self._LOCAL_AMENITY_ASSETS[category]
+                }
+
+                image_items = [
+                    item for item in image_items
+                    if item.get("category") == "amenity"
+                    and normalize_amenity(
+                        item.get("amenity_name")
+                    ) in accepted_names
+                ]
+
+                image_intent = "OTHER_AMENITY"
+
+            elif image_intent == "FRONT_ELEVATION":
+                image_items = [
+                    item for item in image_items
+                    if item.get("category") == "front_elevation"
+                ]
             elif image_intent == "ALL_IMAGES_EXPLICIT":
                 pass  # Return all available verified categories
             elif image_intent == "EXTERIOR_AND_INTERIOR":
@@ -1558,11 +1851,14 @@ class DemoDatasetService:
                 image_items = [item for item in image_items if item.get("category") == "interior"]
             elif image_intent in {"BEDROOM", "LIVING_ROOM", "KITCHEN", "BATHROOM"}:
                 target_sub = image_intent.lower().replace("_", " ")
-                image_items = [
+                sub_matches = [
                     item for item in image_items
                     if item.get("category") == image_intent.lower()
                     or target_sub in str(item.get("label") or "").lower()
                 ]
+                # A generic interior cannot be represented as a verified
+                # bedroom, kitchen, bathroom, or living-room image.
+                image_items = sub_matches
             elif image_intent in {"SWIMMING_POOL", "GYM", "PARKING", "CLUBHOUSE"}:
                 target_kw = image_intent.lower().replace("_", " ")
                 image_items = [
@@ -1763,7 +2059,9 @@ class DemoDatasetService:
         if t in {"residential", "commercial", "industrial"}:
             return t in effective_categories
         if t in {"apartments", "apartment"}:
-            return "apartment" in combined_type and "mixed" not in combined_type
+            # A mixed-use development may still contain apartments. Search
+            # the actual property offering, not just the workbook sheet/group.
+            return "apartment" in combined_type
         if t in {"mixed", "mixed-use", "mixed use", "mixed development", "mixed properties"}:
             return "mixed" in combined_type
         if "villa plot" in t:

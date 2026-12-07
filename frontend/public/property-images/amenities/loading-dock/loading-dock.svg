@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative Loading Dock amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#fbbf24" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M100 170h620v350H100z" fill="#fef3c7"/><path d="M720 270h150v250H720z" fill="#f59e0b"/><path d="M175 250h220v190H175zm300 0h170v190H475z" fill="#fff" stroke="#d97706" stroke-width="14"/><path d="M700 520h200M80 520h820" stroke="#92400e" stroke-width="20"/><path d="m390 470 70-70 70 70m-70-70v150" fill="none" stroke="#b45309" stroke-width="18"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#fbbf24" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · LOADING DOCK</text></svg>

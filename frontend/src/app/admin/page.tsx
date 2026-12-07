@@ -394,9 +394,9 @@ export default function AdminDashboard() {
                 <p className="text-xs text-slate-400 mt-1">Book site visits via the Customer Voice Portal to generate tickets.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
                 {appointments.map((appt) => {
-                  const currentStatus = (appt.booking_status || appt.status || "confirmed").toLowerCase();
+                  const currentStatus = (appt.booking_status || appt.status || "unknown").toLowerCase();
                   const statusColors: Record<string, string> = {
                     confirmed: "bg-emerald-50 text-emerald-700 border-emerald-200 ring-1 ring-emerald-300",
                     pending: "bg-amber-50 text-amber-700 border-amber-200 ring-1 ring-amber-300",
@@ -421,8 +421,8 @@ export default function AdminDashboard() {
                         <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
                           <div className="flex items-center space-x-1.5">
                             <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400">ID:</span>
-                            <span className="font-mono text-xs font-extrabold text-slate-800 bg-slate-100 px-2 py-0.5 rounded">
-                              {appt.booking_id || `BK-${appt.id.slice(0, 8).toUpperCase()}`}
+                            <span className="font-mono text-xs sm:text-sm font-extrabold text-sky-900 bg-sky-50 border border-sky-200 px-2.5 py-1.5 rounded-lg break-all">
+                              {appt.visiting_id || appt.booking_id || "Not assigned"}
                             </span>
                           </div>
                           <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border capitalize ${badgeClass}`}>
@@ -530,17 +530,17 @@ export default function AdminDashboard() {
         </div>
 
         {/* Tab Navigation */}
-        <div className="border-b border-sky-100 mb-6">
-          <nav className="-mb-px flex space-x-8" aria-label="Tabs">
+        <div className="bm-admin-tab-surface mb-6 rounded-2xl border border-slate-200 bg-white p-3 shadow-md">
+          <nav className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-5" aria-label="Tabs">
             <button
               onClick={() => {
                 setActiveTab("registered");
                 setRegOffset(0);
               }}
-              className={`py-4 px-1 inline-flex items-center space-x-2 border-b-2 font-medium text-sm transition-colors ${
+              className={`min-h-[64px] px-4 py-3 inline-flex items-center justify-center gap-2 rounded-xl border-2 font-medium text-sm transition-colors ${
                 activeTab === "registered"
-                  ? "border-sky-600 text-sky-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300"
+                  ? "border-sky-600 bg-sky-100 text-sky-900 font-bold"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-sky-50 hover:text-sky-900"
               }`}
             >
               <Users className="w-4 h-4" />
@@ -557,10 +557,10 @@ export default function AdminDashboard() {
                 setActiveTab("ranking");
                 setRankOffset(0);
               }}
-              className={`py-4 px-1 inline-flex items-center space-x-2 border-b-2 font-medium text-sm transition-colors ${
+              className={`min-h-[64px] px-4 py-3 inline-flex items-center justify-center gap-2 rounded-xl border-2 font-medium text-sm transition-colors ${
                 activeTab === "ranking"
-                  ? "border-sky-600 text-sky-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300"
+                  ? "border-sky-600 bg-sky-100 text-sky-900 font-bold"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-sky-50 hover:text-sky-900"
               }`}
             >
               <Award className="w-4 h-4 text-sky-600" />
@@ -576,10 +576,10 @@ export default function AdminDashboard() {
               onClick={() => {
                 setActiveTab("datasets");
               }}
-              className={`py-4 px-1 inline-flex items-center space-x-2 border-b-2 font-medium text-sm transition-colors ${
+              className={`min-h-[64px] px-4 py-3 inline-flex items-center justify-center gap-2 rounded-xl border-2 font-medium text-sm transition-colors ${
                 activeTab === "datasets"
-                  ? "border-sky-600 text-sky-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300"
+                  ? "border-sky-600 bg-sky-100 text-sky-900 font-bold"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-sky-50 hover:text-sky-900"
               }`}
             >
               <Database className="w-4 h-4 text-sky-600" />
@@ -590,10 +590,10 @@ export default function AdminDashboard() {
               onClick={() => {
                 setActiveTab("offers");
               }}
-              className={`py-4 px-1 inline-flex items-center space-x-2 border-b-2 font-medium text-sm transition-colors ${
+              className={`min-h-[64px] px-4 py-3 inline-flex items-center justify-center gap-2 rounded-xl border-2 font-medium text-sm transition-colors ${
                 activeTab === "offers"
-                  ? "border-sky-600 text-sky-600 font-semibold"
-                  : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300"
+                  ? "border-sky-600 bg-sky-100 text-sky-900 font-bold"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-sky-50 hover:text-sky-900"
               }`}
             >
               <Ticket className="w-4 h-4 text-amber-600" />
@@ -602,7 +602,7 @@ export default function AdminDashboard() {
 
             <Link
               href="/admin/calendar"
-              className="py-4 px-1 inline-flex items-center space-x-2 border-b-2 border-transparent text-emerald-600 hover:text-emerald-700 hover:border-emerald-300 font-semibold text-sm transition-colors"
+              className="min-h-[64px] px-4 py-3 inline-flex items-center justify-center gap-2 rounded-xl border-2 border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-semibold text-sm transition-colors"
             >
               <Calendar className="w-4 h-4 text-emerald-600" />
               <span>Appointments Calendar</span>

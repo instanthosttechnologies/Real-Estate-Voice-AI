@@ -17,7 +17,7 @@ def test_bengaluru_3bhk_total_count_15_and_pagination():
         {"city": "Bangalore", "configuration_type": "3BHK", "property_type": "Apartment"},
     )
     assert resp.success is True
-    assert resp.data["total_matches"] == 15
+    assert resp.data["total_matches"] == 16
     assert len(resp.data["properties"]) == 3
     summary = VoiceSessionOrchestrator._recommendation_summary(
         resp.data["properties"],
@@ -25,7 +25,7 @@ def test_bengaluru_3bhk_total_count_15_and_pagination():
         "en-US",
         total_matches=resp.data["total_matches"],
     )
-    assert "15 matching" in summary
+    assert "16 matching" in summary
     assert "first 3" in summary
 
     all_resp = dispatch_agent_tool(
@@ -33,7 +33,7 @@ def test_bengaluru_3bhk_total_count_15_and_pagination():
         "search_properties",
         {"city": "Bangalore", "configuration_type": "3BHK", "property_type": "Apartment", "show_all": True},
     )
-    assert len(all_resp.data["properties"]) == 15
+    assert len(all_resp.data["properties"]) == 16
     assert sum(1 for p in all_resp.data["properties"] if p["source_sheet"] == "Apartments") == 15
 
 
@@ -59,7 +59,8 @@ def test_bhk_specific_price_not_misquoted():
     assert "61.50" in price_2.data["spoken_price_script"]
 
 
-def test_amenity_gallery_and_no_false_display_claim():
+def test_amenity_gallery_and_no_false_display_claim(monkeypatch):
+    monkeypatch.setenv("ILLUSTRATIVE_DEMO_IMAGES", "true")
     _svc()
     amen_resp = dispatch_agent_tool(
         None,
@@ -68,8 +69,9 @@ def test_amenity_gallery_and_no_false_display_claim():
     )
     assert amen_resp.success is True
     assert amen_resp.data["project_id"] == "BM-0006"
-    assert len(amen_resp.data["images"]) == 4
+    assert len(amen_resp.data["images"]) == 1
     assert all(img["category"] == "amenity" and img["amenity_name"] for img in amen_resp.data["images"])
+    assert all(img["url"].startswith("/property-images/amenities/") for img in amen_resp.data["images"])
     assert "illustrative reference pictures" in amen_resp.anti_hallucination_guidance.lower()
 
 

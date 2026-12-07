@@ -58,19 +58,35 @@ def validate_runtime(database_path: Path) -> None:
             "The backend SQLAlchemy engine does not target the persistent Development database."
         )
 
+    offline_profile = (
+        settings.USE_MOCK_VOICE is True
+        and settings.LIVE_TEST_APPROVED is False
+        and settings.DRY_RUN_TEST_MODE is True
+        and settings.OTP_REAL_EMAIL_ENABLED is False
+        and os.getenv("MOCK_OTP_DELIVERY", "").lower() == "true"
+        and settings.DISABLE_AWS_ACCESS is True
+    )
+    approved_live_profile = (
+        settings.USE_MOCK_VOICE is False
+        and settings.LIVE_TEST_APPROVED is True
+        and settings.DRY_RUN_TEST_MODE is False
+        and settings.OTP_REAL_EMAIL_ENABLED is True
+        and os.getenv("MOCK_OTP_DELIVERY", "").lower() == "false"
+        and settings.DISABLE_AWS_ACCESS is False
+        and settings.LOCAL_VOICE_TEST_MODE is False
+        and bool(settings.AWS_PROFILE)
+        and bool(settings.AWS_REGION)
+    )
     required_settings = {
         "environment": settings.ENVIRONMENT == "development",
         "auto_login_disabled": settings.DEVELOPMENT_ONLY_AUTO_LOGIN is False,
-        "live_voice_enabled": settings.USE_MOCK_VOICE is False and settings.LIVE_TEST_APPROVED is True,
-        "real_otp_email_enabled": settings.OTP_REAL_EMAIL_ENABLED is True and os.getenv("MOCK_OTP_DELIVERY", "").lower() in ("false", "0", "no", ""),
+        "approved_voice_and_otp_profile": offline_profile or approved_live_profile,
         "demo_dataset_enabled": settings.DEMO_DATASET_MODE is True,
+        "illustrative_demo_images_enabled": settings.ILLUSTRATIVE_DEMO_IMAGES is True,
         "unverified_preview_disabled": (
             settings.DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW is False
         ),
-        "aws_metadata_disabled": (
-            os.getenv("AWS_EC2_METADATA_DISABLED", "").lower() == "true"
-        ),
-        "aws_profile_configured": bool(settings.AWS_PROFILE) and bool(settings.AWS_REGION),
+        "aws_metadata_disabled": os.getenv("AWS_EC2_METADATA_DISABLED", "").lower() == "true",
     }
     if not all(required_settings.values()):
         failed = ", ".join(name for name, valid in required_settings.items() if not valid)
@@ -84,13 +100,16 @@ def validate_runtime(database_path: Path) -> None:
     if any(os.getenv(name) for name in forbidden_raw_aws_keys):
         raise RuntimeError("Hardcoded AWS access keys must not be set in environment.")
 
-    try:
-        import boto3
-        aws_sess = boto3.Session(profile_name=settings.AWS_PROFILE, region_name=settings.AWS_REGION)
-        if settings.AWS_PROFILE not in aws_sess.available_profiles:
-            raise RuntimeError(f"AWS profile '{settings.AWS_PROFILE}' not found in AWS config.")
-    except Exception as exc:
-        raise RuntimeError(f"AWS profile preflight failed for '{settings.AWS_PROFILE}': {exc}") from exc
+    if not settings.DISABLE_AWS_ACCESS:
+        if not settings.AWS_PROFILE or not settings.AWS_REGION:
+            raise RuntimeError("The approved live Development profile requires an AWS profile and region.")
+        try:
+            import boto3
+            aws_sess = boto3.Session(profile_name=settings.AWS_PROFILE, region_name=settings.AWS_REGION)
+            if settings.AWS_PROFILE not in aws_sess.available_profiles:
+                raise RuntimeError("The configured AWS profile is unavailable.")
+        except Exception as exc:
+            raise RuntimeError("AWS profile preflight failed.") from exc
 
     if not os.getenv("BRAINMAGIC_EXPECTED_DATABASE_PATH"):
         raise RuntimeError("Expected SQLite path verification is not configured.")

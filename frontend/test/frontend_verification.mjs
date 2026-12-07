@@ -69,7 +69,8 @@ runTest("Customer portal displays live two-sided conversation transcript with ze
   assert(customerSrc.includes("Nova Sonic voice session"), "Live sessions must identify Nova Sonic");
   assert(!customerSrc.includes("Explore by Property Category"), "The static property category catalogue must not appear on the customer page");
   assert(!customerSrc.includes("handleSelectCategory"), "Removing the static category UI must not leave a second search path");
-  assert(customerSrc.includes('<span>\u0939\u093f\u0902\u0926\u0940</span>'), "The language selector must render the Hindi label in Devanagari");
+  assert(!customerSrc.includes("bm-language-switch"), "Active customer voice UI must not expose multilingual selection controls");
+  assert(!customerSrc.includes("handleLanguageChange"), "Customer sessions must not switch language from the UI");
   assert(!/[\u00c3\u00c2\u00e2\ufffd]/u.test(customerSrc), "Customer page source must not contain common UTF-8 mojibake or replacement characters");
   assert(customerSrc.includes('driverMode === "mock" ? "Offline Preview"'), "Mock mode must not claim microphone activity");
   assert(customerSrc.includes("Offline microphone recognition is unavailable"), "Offline preview must disclose recognition availability");

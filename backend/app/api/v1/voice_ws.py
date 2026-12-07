@@ -137,8 +137,9 @@ async def voice_websocket_endpoint(
         data = json.loads(init_msg)
         if isinstance(data, dict) and data.get("type") == "auth":
             auth_token = data.get("token")
-            initial_language = data.get("language") or "en-US"
-            initial_voice_id = data.get("voice_id")
+            # Active demo sessions stay English-only regardless of client hints.
+            initial_language = "en-US"
+            initial_voice_id = None
         else:
             await websocket.close(
                 code=status.WS_1008_POLICY_VIOLATION,
@@ -292,6 +293,7 @@ async def voice_websocket_endpoint(
         company_id=company_id,
         language=initial_language,
         voice_id=initial_voice_id,
+        english_only=True,
     )
 
     try:

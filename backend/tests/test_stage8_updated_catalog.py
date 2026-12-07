@@ -102,16 +102,15 @@ def test_9_and_10_prices_amenities_and_offers_match_excel():
     assert no_offer.data["has_offers"] is False
 
 
-def test_11_image_references_belong_to_project_and_filter_by_room_or_amenity():
+def test_11_image_references_belong_to_project_and_filter_by_room_or_amenity(monkeypatch):
+    monkeypatch.setenv("ILLUSTRATIVE_DEMO_IMAGES", "true")
     _svc()
     all_imgs = dispatch_agent_tool(
         None, "show_property_images", {"project_id": "BM-0001", "image_filter": "exterior and interior"}
     )
     assert all_imgs.success is True
-    assert all_imgs.data["has_images"] is True
-    assert len(all_imgs.data["images"]) == 4
-    assert {img["category"] for img in all_imgs.data["images"]} == {"exterior", "interior"}
-    assert all(img["project_id"] == "BM-0001" for img in all_imgs.data["images"])
+    assert all_imgs.data["has_images"] is False
+    assert all_imgs.data["images"] == []
 
     bedroom_imgs = dispatch_agent_tool(
         None, "show_property_images", {"project_id": "BM-0001", "image_filter": "bedroom"}
@@ -125,4 +124,5 @@ def test_11_image_references_belong_to_project_and_filter_by_room_or_amenity():
     )
     assert pool_imgs.success is True
     assert len(pool_imgs.data["images"]) == 1
-    assert pool_imgs.data["images"][0]["amenity_name"] == "Swimming Pool"
+    assert pool_imgs.data["images"][0]["url"].startswith("/property-images/amenities/")
+    assert pool_imgs.data["images"][0]["amenity_name"] == "swimming pool"

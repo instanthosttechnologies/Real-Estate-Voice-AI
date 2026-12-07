@@ -106,6 +106,14 @@ class CheckVisitSlotsToolInput(BaseModel):
     project_identifier: Optional[str] = Field(None, description="Project or property name, e.g. 'Godrej Aristocrat', 'Sobha Neopolis'")
     target_date: Optional[Any] = Field(None, description="Date for appointment (YYYY-MM-DD or relative terms like 'tomorrow', 'Saturday')")
     visit_date: Optional[str] = Field(None, description="Visit date string e.g. 'tomorrow', '2026-11-28'")
+    requested_time: Optional[str] = Field(
+        None,
+        description=(
+            "Exact requested appointment start time, "
+            "for example 03:00 PM. Never substitute another "
+            "time without customer approval."
+        ),
+    )
 
 
 class BookSiteVisitToolInput(BaseModel):
@@ -119,10 +127,13 @@ class BookSiteVisitToolInput(BaseModel):
     customer_notes: Optional[str] = None
     customer_name: Optional[str] = Field(None, description="Customer's full name")
     contact_number: Optional[str] = Field(None, description="Customer phone number or contact info")
+    customer_email: Optional[str] = Field(None, max_length=320, description="Authenticated customer's registered email address")
     property_name: Optional[str] = Field(None, description="Property/Project name, e.g. 'Godrej Aristocrat' or 'Sobha Neopolis'")
     visit_date: Optional[str] = Field(None, description="Visit date (YYYY-MM-DD or relative like 'tomorrow', 'day after tomorrow', '2026-11-28')")
     visit_time: Optional[str] = Field(None, description="Visit time slot, e.g. '10:00 AM', '02:00 PM', '11:00 AM - 12:00 PM'")
     appointment_type: Optional[str] = Field("In-Person Site Visit", description="'In-Person Site Visit' or 'Video Consultation'")
+    idempotency_key: Optional[str] = Field(None, max_length=80, description="Server-generated key for safe retries of one approved proposal")
+    conversation_id: Optional[str] = Field(None, max_length=255, description="Voice conversation reference")
 
 
 class ShowPropertyImagesToolInput(BaseModel):

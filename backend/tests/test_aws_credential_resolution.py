@@ -101,8 +101,8 @@ def test_temporary_session_tokens_and_sigv4_signing():
 
 def test_backward_compatibility_explicit_keys():
     """Verify explicit access keys override SDK provider chain and sign properly."""
-    explicit_access = "AKIAEXPLICITOVERRIDE"
-    explicit_secret = "EXPLICITSECRET1234567890"
+    explicit_access = "TEST_ACCESS_KEY_ONLY"
+    explicit_secret = "synthetic_test_secret_not_a_real_credential"
 
     transport = BedrockCRTStreamTransport(
         access_key_id=explicit_access,

@@ -171,7 +171,7 @@ def list_customer_appointments(
     if not current_customer.is_verified:
         return []
     ensure_appointment_schema(db)
-    return (
+    appointments = (
         db.execute(
             select(Appointment)
             .where(Appointment.customer_id == current_customer.id)
@@ -180,6 +180,15 @@ def list_customer_appointments(
         .scalars()
         .all()
     )
+
+    return [
+        AppointmentSchema.model_validate(appointment).model_copy(
+            update={
+                "customer_email": getattr(current_customer, "email", None)
+            }
+        )
+        for appointment in appointments
+    ]
 
 
 @router.get("/properties/{project_identifier}/offers")

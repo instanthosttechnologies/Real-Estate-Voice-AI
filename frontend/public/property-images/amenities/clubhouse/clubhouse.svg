@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative Clubhouse amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#c084fc" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M180 192h600v300H180z" fill="#f3e8ff"/><path d="M145 205 480 55l335 150" fill="#7e22ce"/><path d="M260 250h190v150H260zm250 0h190v150H510z" fill="#a855f7"/><path d="M400 385h160v107H400z" fill="#6b21a8"/><path d="M120 500h720" stroke="#7e22ce" stroke-width="18"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#c084fc" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · CLUBHOUSE</text></svg>

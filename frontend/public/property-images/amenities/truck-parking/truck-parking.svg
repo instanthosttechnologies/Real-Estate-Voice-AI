@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative Truck Parking amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#fb923c" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M80 390h500V210H80z" fill="#fdba74"/><path d="M580 285h170l130 105v90H580z" fill="#f97316"/><path d="M110 240h440v115H110z" fill="#fff7ed"/><path d="M620 315h100v70H620z" fill="#fed7aa"/><circle cx="230" cy="460" r="55" fill="#334155"/><circle cx="230" cy="460" r="23" fill="#cbd5e1"/><circle cx="660" cy="460" r="55" fill="#334155"/><circle cx="660" cy="460" r="23" fill="#cbd5e1"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#fb923c" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · TRUCK PARKING</text></svg>

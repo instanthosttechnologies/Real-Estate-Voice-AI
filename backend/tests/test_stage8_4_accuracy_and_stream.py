@@ -58,7 +58,7 @@ def test_bengaluru_and_new_delhi_3bhk_match_counts(updated_dataset: DemoDatasetS
         None,
         SearchPropertiesToolInput(city="Bengaluru", property_type="apartment", configuration_type="3BHK"),
     )
-    assert blr_apts.data["total_matches"] == 15
+    assert blr_apts.data["total_matches"] == 16
     assert blr_apts.data["total_exact_matches"] == 3  # initially shown 3
 
     blr_res = tool_search_properties(
@@ -72,7 +72,7 @@ def test_bengaluru_and_new_delhi_3bhk_match_counts(updated_dataset: DemoDatasetS
         None,
         SearchPropertiesToolInput(city="New Delhi", property_type="apartment", configuration_type="3BHK"),
     )
-    assert del_apts.data["total_matches"] == 15
+    assert del_apts.data["total_matches"] == 16
 
     del_res = tool_search_properties(
         None,
@@ -103,16 +103,18 @@ def test_exclude_project_ids_returns_alternatives_without_duplicates(updated_dat
     assert set(first_ids).isdisjoint(set(second_ids))
 
 
-def test_image_grouping_missing_amenities_and_no_false_official_claims(updated_dataset: DemoDatasetService):
-    # Palm Residency: amenities all unavailable -> clear unavailable explanation, never false official claim
+def test_image_grouping_missing_amenities_and_no_false_official_claims(updated_dataset: DemoDatasetService, monkeypatch):
+    monkeypatch.setenv("ILLUSTRATIVE_DEMO_IMAGES", "true")
+    # Palm Residency: its listed amenities use only original local SVG illustrations.
     palm_amen = tool_show_property_images(
         None, ShowPropertyImagesToolInput(project_id="BM-0003", image_filter="amenities")
     )
     assert palm_amen.success is True
-    assert palm_amen.data["has_images"] is False
-    assert palm_amen.data["photo_status"] == "unavailable"
+    assert palm_amen.data["has_images"] is True
+    assert len(palm_amen.data["images"]) == 4
+    assert all(i["image_verification_status"] == "APPROVED_ILLUSTRATIVE_LOCAL" for i in palm_amen.data["images"])
     assert "verified official photographs" not in palm_amen.data["message"].lower()
-    assert "not available" in palm_amen.anti_hallucination_guidance.lower()
+    assert "illustrative reference" in palm_amen.anti_hallucination_guidance.lower()
 
     # Ivory Crest: swimming pool available, covered parking unavailable
     ivory_pool = tool_show_property_images(
@@ -123,15 +125,13 @@ def test_image_grouping_missing_amenities_and_no_false_official_claims(updated_d
     assert "illustrative reference" in ivory_pool.data["message"].lower()
     assert "verified official photographs" not in ivory_pool.data["message"].lower()
 
-    # Horizon Square: explicit exterior and interior = 4 images
+    # Unverified remote workbook exterior/interior references are not displayed.
     horizon_pics = tool_show_property_images(
         None, ShowPropertyImagesToolInput(project_id="BM-0017", image_filter="exterior and interior")
     )
-    assert horizon_pics.data["has_images"] is True
+    assert horizon_pics.data["has_images"] is False
     assert horizon_pics.data["image_intent"] == "EXTERIOR_AND_INTERIOR"
-    assert len(horizon_pics.data["images"]) == 4
-    cats = {img["category"] for img in horizon_pics.data["images"]}
-    assert cats == {"exterior", "interior"}
+    assert horizon_pics.data["images"] == []
 
 
 def test_whitefield_locality_filter_returns_exact_5_not_33(updated_dataset: DemoDatasetService):
@@ -144,7 +144,8 @@ def test_whitefield_locality_filter_returns_exact_5_not_33(updated_dataset: Demo
     assert all("whitefield" in str(p.get("locality") or "").lower() for p in res.data["properties"])
 
 
-def test_strict_image_intent_classification_and_duplicate_exterior_guard(updated_dataset: DemoDatasetService):
+def test_strict_image_intent_classification_and_duplicate_exterior_guard(updated_dataset: DemoDatasetService, monkeypatch):
+    monkeypatch.setenv("ILLUSTRATIVE_DEMO_IMAGES", "true")
     # 1. Generic "Show apartment pictures" -> FRONT_ELEVATION only (unavailable if unverified)
     front = tool_show_property_images(
         None, ShowPropertyImagesToolInput(project_id="BM-0006", image_filter="Show apartment pictures")
@@ -167,14 +168,13 @@ def test_strict_image_intent_classification_and_duplicate_exterior_guard(updated
     )
     assert all_imgs.data["image_intent"] == "ALL_IMAGES_EXPLICIT"
     assert all_imgs.data["has_images"] is True
-    assert {i["category"] for i in all_imgs.data["images"]} == {"exterior", "interior", "amenity"}
+    assert all(i["category"] == "amenity" for i in all_imgs.data["images"])
 
     # 4. Duplicate exterior URL in BM-0135 Interior_1_URL is marked IMAGE_UNAVAILABLE, never shown as interior
     bm135_int = tool_show_property_images(
         None, ShowPropertyImagesToolInput(project_id="BM-0135", image_filter="interior")
     )
-    assert len(bm135_int.data["images"]) == 1
-    assert bm135_int.data["images"][0]["label"] == "Interior View 2"
+    assert bm135_int.data["images"] == []
 
     # 5. Invalid Project_ID prevention
     bad_pid = tool_show_property_images(

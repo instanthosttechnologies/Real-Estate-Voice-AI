@@ -140,19 +140,42 @@ def health_check():
             "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
         )
     ) and settings.DISABLE_AWS_ACCESS and not settings.AWS_PROFILE and os.getenv("AWS_EC2_METADATA_DISABLED", "").lower() == "true"
-    development_configuration_verified = (
+    development_base_verified = (
         settings.ENVIRONMENT.lower() == "development"
         and settings.DEVELOPMENT_ONLY_AUTO_LOGIN is False
-        and settings.USE_MOCK_VOICE is True
+        and settings.DEMO_DATASET_MODE is True
+        and settings.ILLUSTRATIVE_DEMO_IMAGES is True
+        and settings.DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW is False
+        and database_verified
+        and project_verified
+    )
+    offline_mock_profile_verified = (
+        settings.USE_MOCK_VOICE is True
         and settings.LIVE_TEST_APPROVED is False
         and settings.DRY_RUN_TEST_MODE is True
         and os.getenv("MOCK_OTP_DELIVERY", "").lower() in ("true", "1", "yes")
         and settings.OTP_REAL_EMAIL_ENABLED is False
-        and settings.DEMO_DATASET_MODE is True
-        and settings.DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW is False
         and settings.DISABLE_AWS_ACCESS is True
         and aws_credentials_disabled
-        and project_verified
+    )
+    approved_live_voice_profile_verified = (
+        settings.USE_MOCK_VOICE is False
+        and settings.LIVE_TEST_APPROVED is True
+        and settings.DRY_RUN_TEST_MODE is False
+        and settings.DISABLE_AWS_ACCESS is False
+        and settings.OTP_REAL_EMAIL_ENABLED is True
+        and os.getenv("MOCK_OTP_DELIVERY", "").lower() in ("false", "0", "no")
+        and settings.LOCAL_VOICE_TEST_MODE is False
+        and bool(settings.AWS_PROFILE)
+        and bool(settings.AWS_REGION)
+        and os.getenv("AWS_EC2_METADATA_DISABLED", "").lower() == "true"
+        and not any(
+            os.getenv(name)
+            for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
+        )
+    )
+    development_configuration_verified = development_base_verified and (
+        offline_mock_profile_verified or approved_live_voice_profile_verified
     )
     return {
         "status": "healthy",
@@ -162,4 +185,14 @@ def health_check():
         "development_database_verified": database_verified,
         "development_project_verified": project_verified,
         "development_configuration_verified": development_configuration_verified,
+        "development_voice_profile": (
+            "offline_mock" if offline_mock_profile_verified
+            else "approved_live" if approved_live_voice_profile_verified
+            else "unverified"
+        ),
+        "approved_live_voice_profile_verified": (
+            development_base_verified and approved_live_voice_profile_verified
+        ),
+        "real_email_enabled": settings.OTP_REAL_EMAIL_ENABLED,
+        "aws_access_disabled": settings.DISABLE_AWS_ACCESS,
     }

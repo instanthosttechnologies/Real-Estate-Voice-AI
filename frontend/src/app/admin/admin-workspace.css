@@ -1,0 +1,66 @@
+﻿/* Dedicated operational Admin workspace.
+   Customer and welcome pages are unaffected. */
+
+.bm-admin-workspace {
+  min-height: calc(100vh - 77px);
+  background: linear-gradient(
+    145deg,
+    #f8fafc 0%,
+    #eff6ff 48%,
+    #e8f0f8 100%
+  );
+  color: #0f172a;
+  position: relative;
+  isolation: isolate;
+}
+
+.bm-admin-workspace .bm-estate-world {
+  background-image: none !important;
+  background-color: transparent !important;
+}
+
+.bm-admin-workspace .bm-estate-world::after {
+  display: none;
+}
+
+.bm-admin-workspace .bm-admin-tab-surface {
+  position: relative;
+  z-index: 2;
+}
+
+.bm-admin-workspace .bm-admin-tab-surface nav button,
+.bm-admin-workspace .bm-admin-tab-surface nav a {
+  line-height: 1.4;
+  white-space: normal;
+  text-align: center;
+}
+
+.bm-admin-workspace .bm-admin-tab-surface nav svg {
+  flex-shrink: 0;
+}
+
+.bm-admin-workspace button:focus-visible,
+.bm-admin-workspace a:focus-visible,
+.bm-admin-workspace input:focus-visible,
+.bm-admin-workspace select:focus-visible {
+  outline: 3px solid #0284c7;
+  outline-offset: 3px;
+}
+
+.bm-admin-workspace input,
+.bm-admin-workspace select {
+  min-height: 38px;
+}
+
+@media (max-width: 640px) {
+  .bm-admin-workspace .bm-admin-tab-surface {
+    padding: 8px;
+  }
+
+  .bm-admin-workspace .bm-admin-tab-surface nav button,
+  .bm-admin-workspace .bm-admin-tab-surface nav a {
+    justify-content: flex-start;
+    text-align: left;
+    min-height: 48px;
+  }
+}

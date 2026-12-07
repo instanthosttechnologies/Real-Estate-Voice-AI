@@ -13,10 +13,10 @@ from app.models.user import User
 from app.services.real_estate.appointment_booking_service import (
     book_appointment as svc_book_appointment,
     cancel_appointment_record as svc_cancel_appointment,
-    cancel_reminders_for_appointment,
     dispatch_due_reminders as svc_dispatch_due_reminders,
     ensure_appointment_schema,
     reschedule_appointment_record as svc_reschedule_appointment,
+    update_appointment_status_record as svc_update_appointment_status,
 )
 from app.services.real_estate.demo_dataset import DemoDatasetService
 
@@ -39,6 +39,7 @@ class AppointmentSchema(BaseModel):
     customer_id: Optional[uuid.UUID] = None
     customer_name: str
     contact_number: Optional[str] = None
+    customer_email: Optional[str] = None
     project_id: str
     property_name: str
     property_address: Optional[str] = None
@@ -218,23 +219,24 @@ def get_appointment_slots(
     proj_id = details["project_id"] if details else project_identifier
     proj_name = details["project_name"] if details else project_identifier
 
-    # Query confirmed/rescheduled bookings
-    stmt = select(Appointment.visit_time).where(
-        or_(
-            Appointment.project_id == proj_id,
-            Appointment.property_name.ilike(f"%{proj_name}%"),
-        ),
-        Appointment.visit_date == target_date,
-        Appointment.booking_status.in_(["confirmed", "rescheduled"]),
+    from app.services.real_estate.appointment_booking_service import (
+        get_calendar_availability,
     )
-    booked_slots = set(db.scalars(stmt).all())
-    available_slots = [s for s in STANDARD_SLOTS if s not in booked_slots]
+
+    calendar = get_calendar_availability(
+        db,
+        proj_id,
+        target_date,
+    )
+
+    booked_slots = calendar["booked_slots"]
+    available_slots = calendar["available_slots"]
 
     return SlotsResponse(
         project_id=proj_id,
         property_name=proj_name,
         visit_date=target_date,
-        all_slots=STANDARD_SLOTS,
+        all_slots=calendar["all_slots"],
         available_slots=available_slots,
         booked_slots=list(booked_slots),
         total_available=len(available_slots),
@@ -366,11 +368,12 @@ def update_appointment_status(
     if not appt:
         raise HTTPException(status_code=404, detail="Appointment not found")
 
-    appt.booking_status = st
-    appt.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    db.refresh(appt)
-    if st in {"cancelled", "completed"}:
-        cancel_reminders_for_appointment(db, appt.id)
-    return appt
+    try:
+        return svc_update_appointment_status(
+            db,
+            appointment_id=appointment_id,
+            booking_status=st,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 

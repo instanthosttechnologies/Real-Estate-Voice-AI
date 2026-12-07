@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative Jogging Track amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#34d399" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M100 390c80-210 260-260 390-120s240 130 330-90" fill="none" stroke="#fb7185" stroke-width="65"/><path d="M100 390c80-210 260-260 390-120s240 130 330-90" fill="none" stroke="#fff1f2" stroke-width="7" stroke-dasharray="20 20"/><circle cx="230" cy="150" r="40" fill="#fbbf24"/><path d="M0 490h960v110H0z" fill="#a7f3d0"/><path d="M230 500v-70m0 0-30-45m30 45 42-35m-42 35 35 45" stroke="#047857" stroke-width="18" stroke-linecap="round"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#34d399" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · JOGGING TRACK</text></svg>
