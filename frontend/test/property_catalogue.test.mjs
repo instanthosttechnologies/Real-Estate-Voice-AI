@@ -170,7 +170,7 @@ runTest("Recommendations use compact photo-first cards and open the selected pro
   const voiceClient = fs.readFileSync(path.join(testDir, "../src/lib/voice-client.ts"), "utf8");
   assert(!voiceClient.includes('case "property_recommendations"'), "Do not consume a second recommendation list");
   assert(!voiceClient.includes('case "show_property_gallery"'), "Gallery updates must use the matching tool result once");
-  assert(voiceClient.includes('if (this.isConnected || this.state === "connecting") return;'), "Rapid starts must not create duplicate sockets");
+  assert(voiceClient.includes('this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)'), "Rapid starts must not create duplicate sockets");
   assert(voiceClient.includes("socket.onmessage = null"), "Closed sessions must not deliver stale transcript events");
   const orchestrator = fs.readFileSync(path.join(testDir, "../../backend/app/services/voice/orchestrator.py"), "utf8");
   assert(!orchestrator.includes('"type": "property_recommendations"'), "The backend must not dispatch a parallel property list");
@@ -179,7 +179,7 @@ runTest("Recommendations use compact photo-first cards and open the selected pro
   assert(gallery.includes("image.project_id === projectId"), "A gallery may contain only images linked to its property ID");
   assert(gallery.includes("isVerifiedOfficialPropertyPhoto(image)"), "Remote gallery URLs must be verified official photographs");
   assert(!gallery.includes("getLocalRepresentativeImageUrl"), "Do not synthesize or guess image paths");
-  assert(gallery.includes('className="grid grid-cols-2 gap-2 sm:gap-3 min-w-0"'));
+  assert(gallery.includes('className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 min-w-0"'));
   assert(gallery.includes('aria-label="Next image"'));
   assert(gallery.includes('aria-label="Previous image"'));
   assert(gallery.includes("Photos unavailable"));

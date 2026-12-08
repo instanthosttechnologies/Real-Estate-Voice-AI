@@ -282,5 +282,5 @@ def test_scenario_h_customer_declines_additional_information():
     )
     preamble = orch._build_system_preamble()
     assert "Avoid abrupt topic changes, hard-sell pressure, or aggressive sales language" in preamble
-    assert "Offer a site visit naturally after suitable properties are identified" in preamble
+    assert "Offer a site visit only when the customer expresses interest in visiting or asks about scheduling" in preamble
     assert "without pressuring the customer" in preamble

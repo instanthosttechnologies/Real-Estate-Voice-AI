@@ -18,8 +18,8 @@ assert.ok(voiceClientSrc.includes("getDiagnostics()"), "VoiceClient must expose 
 
 // 2. Gallery unavailable placeholder & accurate illustrative wording
 assert.ok(
-  gallerySrc.includes("Illustrative reference image") && gallerySrc.includes("not a photograph of the actual property"),
-  "PropertyImageGallery must use honest illustrative footer text",
+  gallerySrc.includes("Reference photos") && gallerySrc.includes("not photographs of the actual property"),
+  "PropertyImageGallery must use honest reference-photo footer text",
 );
 assert.ok(customerPageSrc.includes("Property image unavailable"), "Property cards must use concise image-unavailable text");
 assert.ok(!customerPageSrc.includes("Photo pending approval"), "Customer image slots must not show blank pending-approval panels");

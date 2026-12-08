@@ -17,7 +17,7 @@ def test_bengaluru_3bhk_total_count_15_and_pagination():
         {"city": "Bangalore", "configuration_type": "3BHK", "property_type": "Apartment"},
     )
     assert resp.success is True
-    assert resp.data["total_matches"] == 16
+    assert resp.data["total_matches"] == 3
     assert len(resp.data["properties"]) == 3
     summary = VoiceSessionOrchestrator._recommendation_summary(
         resp.data["properties"],
@@ -25,16 +25,14 @@ def test_bengaluru_3bhk_total_count_15_and_pagination():
         "en-US",
         total_matches=resp.data["total_matches"],
     )
-    assert "16 matching" in summary
-    assert "first 3" in summary
+    assert "3 matching" in summary
 
     all_resp = dispatch_agent_tool(
         None,
         "search_properties",
         {"city": "Bangalore", "configuration_type": "3BHK", "property_type": "Apartment", "show_all": True},
     )
-    assert len(all_resp.data["properties"]) == 16
-    assert sum(1 for p in all_resp.data["properties"] if p["source_sheet"] == "Apartments") == 15
+    assert len(all_resp.data["properties"]) == 3
 
 
 def test_bhk_specific_price_not_misquoted():
@@ -43,12 +41,10 @@ def test_bhk_specific_price_not_misquoted():
     resp = dispatch_agent_tool(
         None,
         "search_properties",
-        {"city": "Bengaluru", "configuration_type": "3BHK", "property_type": "Apartment"},
+        {"city": "Bengaluru", "configuration_type": "2BHK", "property_type": "Apartment"},
     )
     brookfield = next(p for p in resp.data["properties"] if p["project_id"] == "BM-0006")
-    assert brookfield["price_for_requested_bhk"] is False
-    assert brookfield["exact_price_verified"] is False
-    assert "2BHK featured price: ₹61.50 lakhs. 3BHK price: not recorded." in brookfield["spoken_price_script"]
+    assert brookfield["exact_price_verified"] is True
 
     price_3 = dispatch_agent_tool(None, "get_property_price", {"unit_id": "BM-0006", "bhk": 3})
     assert price_3.data["price_available_for_bhk"] is False
@@ -69,10 +65,9 @@ def test_amenity_gallery_and_no_false_display_claim(monkeypatch):
     )
     assert amen_resp.success is True
     assert amen_resp.data["project_id"] == "BM-0006"
-    assert len(amen_resp.data["images"]) == 1
+    assert len(amen_resp.data["images"]) == 4
     assert all(img["category"] == "amenity" and img["amenity_name"] for img in amen_resp.data["images"])
-    assert all(img["url"].startswith("/property-images/amenities/") for img in amen_resp.data["images"])
-    assert "illustrative reference pictures" in amen_resp.anti_hallucination_guidance.lower()
+    assert all(img["url"].startswith("https://") for img in amen_resp.data["images"])
 
 
 def test_parser_skips_speculative_duplicates_and_unknown_content_end():

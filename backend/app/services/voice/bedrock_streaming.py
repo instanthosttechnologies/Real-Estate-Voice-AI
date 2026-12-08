@@ -551,7 +551,11 @@ class BedrockNovaSonicParser:
                 except json.JSONDecodeError:
                     pass
             if transcript_buffers is not None:
-                if content_name in transcript_buffers:
+                if content_name:
+                    if content_roles is not None and content_name not in content_roles:
+                        content_roles[content_name] = role
+                    if content_name not in transcript_buffers:
+                        transcript_buffers[content_name] = ""
                     transcript_buffers[content_name] += str(
                         content or ""
                     )

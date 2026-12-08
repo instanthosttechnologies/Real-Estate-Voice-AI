@@ -173,6 +173,7 @@ export default function CustomerPortal() {
   // Live conversation transcripts
   const [transcripts, setTranscripts] = useState<LiveTranscriptMessage[]>([]);
   const [inlineVisibleCounts, setInlineVisibleCounts] = useState<Record<string, number>>({});
+  const [expandedPropertyDetails, setExpandedPropertyDetails] = useState<Record<string, boolean>>({});
   const transcriptsRef = useRef<LiveTranscriptMessage[]>([]);
   const pendingRichPartsRef = useRef<TranscriptRichPart[]>([]);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
@@ -922,167 +923,210 @@ export default function CustomerPortal() {
                                         {part.properties.some((property: CatalogueProperty) => property.is_demo_preview) && (
                                           <p className="mb-3 text-xs text-amber-800">Unverified preview listings; availability is not confirmed.</p>
                                         )}
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                                          {part.properties.slice(0, inlineVisibleCounts[entry.id] ?? 3).map((property: CatalogueProperty) => {
-                                            const projectId = property.project_id;
-                                            const exactPrice = formatExactInrPrice(property);
-                                            return (
-                                              <article key={`${entry.id}-${projectId}`} data-project-id={projectId} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:shadow-md">
-                                                <button type="button" className="block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600" aria-label={`Open photos for ${property.project_name}`} onClick={async () => {
-                                                  await handleSelectRecommendedProperty(property, false);
-                                                  const response = await api.customer.getPropertyImages(projectId).catch(() => undefined);
-                                                  const gallery = response?.project_id === projectId ? response : undefined;
-                                                  const updated = transcriptsRef.current.map((message) => message.id !== entry.id ? message : {
-                                                    ...message,
-                                                    richParts: (message.richParts || []).map((candidate, candidateIndex) => candidateIndex === partIndex
-                                                      ? { kind: "property" as const, property, gallery, returnProperties: part.properties, showAll: part.showAll }
-                                                      : candidate),
-                                                  });
-                                                  transcriptsRef.current = updated;
-                                                  setTranscripts(updated);
-                                                }}>
-                                                  <div className="relative aspect-[16/10] bg-slate-100">
+                                          <div className="grid grid-cols-1 gap-5">
+                                            {part.properties.slice(0, inlineVisibleCounts[entry.id] ?? 3).map((property: CatalogueProperty) => {
+                                              const projectId = property.project_id;
+                                              const cardKey = `${entry.id}-${projectId}`;
+                                              const isExpanded = Boolean(expandedPropertyDetails[cardKey]);
+                                              const exactPrice = formatExactInrPrice(property);
+                                              const areaText = Number(property.area_sqft) > 0
+                                                ? `${Number(property.area_sqft).toLocaleString("en-IN")} sq.ft.`
+                                                : property.area_sqft;
+                                              const isValidField = (val: unknown) =>
+                                                val !== undefined &&
+                                                val !== null &&
+                                                String(val).trim() !== "" &&
+                                                !["n/a", "na", "not applicable"].includes(String(val).trim().toLowerCase());
+                                              return (
+                                                <article key={cardKey} data-project-id={projectId} className="group overflow-hidden rounded-2xl border border-sky-200/80 bg-white shadow-sm transition hover:shadow-md">
+                                                  <div
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    className="relative aspect-[16/9] w-full cursor-pointer overflow-hidden bg-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-600"
+                                                    aria-label={`Open photos for ${property.project_name}`}
+                                                    onClick={async () => {
+                                                      await handleSelectRecommendedProperty(property, false);
+                                                      const response = await api.customer.getPropertyImages(projectId).catch(() => undefined);
+                                                      const gallery = response?.project_id === projectId ? response : undefined;
+                                                      const updated = transcriptsRef.current.map((message) => message.id !== entry.id ? message : {
+                                                        ...message,
+                                                        richParts: (message.richParts || []).map((candidate, candidateIndex) => candidateIndex === partIndex
+                                                          ? { kind: "property" as const, property, gallery, returnProperties: part.properties, showAll: part.showAll }
+                                                          : candidate),
+                                                      });
+                                                      transcriptsRef.current = updated;
+                                                      setTranscripts(updated);
+                                                    }}
+                                                    onKeyDown={(e) => {
+                                                      if (e.key === "Enter" || e.key === " ") {
+                                                        e.preventDefault();
+                                                        e.currentTarget.click();
+                                                      }
+                                                    }}
+                                                  >
                                                     <PropertyCatalogueImage property={property} />
-    {property.is_updated_catalog === true && (
-      <span className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-1 text-[10px] font-medium text-white">
-        Reference photograph
-      </span>
-    )}
+                                                    <span className="absolute top-3 left-3 rounded-md bg-slate-900/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-sm">
+                                                      Front Elevation
+                                                    </span>
+                                                    {property.is_updated_catalog === true && (
+                                                      <span className="absolute bottom-3 left-3 rounded-md bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white">
+                                                        Reference Photograph
+                                                      </span>
+                                                    )}
                                                   </div>
-                                                  <div className="space-y-1.5 p-3 text-left">
-                                                    <div className="flex items-start justify-between gap-2">
-                                                      <h3 className="min-w-0 whitespace-normal break-words text-sm font-semibold leading-snug text-slate-950">{property.project_name}</h3>
-                                                      <span className="shrink-0 text-xs font-semibold text-sky-700">{exactPrice || property.featured_bhk_price_note || "Price on request"}</span>
+
+                                                  <div className="space-y-3 p-4 sm:p-5 text-left">
+                                                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                                      <h3 className="min-w-0 whitespace-normal break-words text-base sm:text-lg font-bold leading-snug text-slate-950">
+                                                        {property.project_name}
+                                                      </h3>
+                                                      <span className="shrink-0 text-base sm:text-lg font-bold text-sky-700">
+                                                        {exactPrice || property.featured_bhk_price_note || "Price on request"}
+                                                      </span>
                                                     </div>
+
                                                     {(property.locality || property.city || property.state) && (
-                                                      <p className="text-xs font-medium text-slate-700">
-                                                        {[property.locality, property.city, property.state].filter(Boolean).join(", ")}
+                                                      <p className="flex items-center gap-1.5 text-sm font-medium text-slate-600">
+                                                        <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                                                        <span>{[property.locality, property.city, property.state].filter(Boolean).join(", ")}</span>
                                                       </p>
                                                     )}
-                                                    {property.full_address && (
-                                                      <p className="break-words text-[11px] leading-relaxed text-slate-500">
-                                                        {property.full_address}
-                                                      </p>
-                                                    )}
-                                                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                                                      {(property.property_category || property.project_type) && (
-                                                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+
+                                                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                                                      {(property.project_type || property.property_category) && (
+                                                        <span className="rounded-md bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
                                                           {property.project_type || property.property_category}
                                                         </span>
                                                       )}
-                                                      {property.configuration && (
-                                                        <span className="rounded-md bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800">
+                                                      {(property.featured_bhk || property.configuration) && (
+                                                        <span className="rounded-md bg-sky-50 px-2.5 py-1 font-semibold text-sky-800">
                                                           {property.featured_bhk || property.configuration}
                                                         </span>
                                                       )}
+                                                      {isValidField(areaText) && (
+                                                        <span className="rounded-md bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
+                                                          {String(areaText)}
+                                                        </span>
+                                                      )}
+                                                      {isValidField(property.floor_number) && (
+                                                        <span className="rounded-md bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
+                                                          Floor {property.floor_number}
+                                                        </span>
+                                                      )}
+                                                      {property.property_status && (
+                                                        <span className="rounded-md bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
+                                                          {property.property_status}
+                                                        </span>
+                                                      )}
+                                                      {property.availability_status === "Yes" && Number(property.available_units) > 0 && (
+                                                        <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">
+                                                          {property.available_units} {Number(property.available_units) === 1 ? "unit" : "units"} available
+                                                        </span>
+                                                      )}
+                                                      {isValidField(property.price_negotiable) && (
+                                                        <span className="rounded-md bg-sky-50 px-2.5 py-1 font-medium text-sky-700">
+                                                          {String(property.price_negotiable).toLowerCase() === "no" ? "Fixed price" : "Negotiable"}
+                                                        </span>
+                                                      )}
                                                     </div>
-                                                    {property.is_updated_catalog === true && (
-  <>
-    <p className="rounded-md bg-amber-50 px-2 py-1 text-[10px] text-amber-800">
-      Development inventory - not live verified
-    </p>
 
-    <div className="flex flex-wrap gap-1.5 py-1">
-
-      {property.availability_status === "Yes" &&
-       Number(property.available_units) > 0 && (
-        <span className="rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700">
-          {property.available_units} {Number(property.available_units) === 1 ? "unit" : "units"} available
-        </span>
-      )}
-
-      {property.price_negotiable === "No" && (
-        <span className="rounded-md bg-sky-50 px-2 py-1 text-[11px] font-semibold text-sky-700">
-          Fixed price
-        </span>
-      )}
-
-      {property.property_status && (
-        <span className="rounded-md bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700">
-          {property.property_status}
-        </span>
-      )}
-
-    </div>
-
-    <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-100 bg-slate-50 p-2.5">
-
-      {[
-        ["Area", Number(property.area_sqft) > 0
-          ? `${Number(property.area_sqft).toLocaleString("en-IN")} sq.ft.`
-          : property.area_sqft],
-        ["Floor", property.floor_number],
-        ["Total floors", property.floor_count],
-        ["Unit number", property.unit_number],
-        ["Bedrooms", property.bedrooms],
-        ["Bathrooms", property.bathrooms],
-        ["Balconies", property.balcony_count],
-        ["Lift", property.lift_available],
-        ["Parking spaces", property.parking_spaces],
-        ["Furnishing", property.furnishing],
-        ["Facing", property.facing],
-      ].filter(([, value]) =>
-        value !== undefined &&
-        value !== null &&
-        String(value).trim() !== "" &&
-        !["n/a", "na", "not applicable"].includes(
-          String(value).trim().toLowerCase()
-        )
-      ).map(([label, value]) => (
-        <div key={String(label)} className="min-w-0">
-          <p className="text-[10px] text-slate-500">{label}</p>
-          <p className="break-words text-xs font-semibold text-slate-800">
-            {String(value)}
-          </p>
-        </div>
-      ))}
-
-    </div>
-  </>
-)}
-
-{property.verified_key_features && (
-                                                      <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-600">
-                                                        {property.verified_key_features}
-                                                      </p>
-                                                    )}
                                                     {property.verified_amenities && (
-                                                      <p className="line-clamp-1 text-[11px] text-slate-600">
+                                                      <p className="line-clamp-1 text-xs text-slate-600">
                                                         <span className="font-semibold text-slate-700">Amenities:</span> {property.verified_amenities}
                                                       </p>
                                                     )}
-                                                    {property.offer_details && !String(property.offer_details).toLowerCase().includes("no special price offer") && (
-                                                      <p className="line-clamp-1 text-[11px] font-medium text-emerald-700">
-                                                        Offer: {property.offer_details}
-                                                      </p>
-                                                    )}
-                                                    {property.voice_safe_summary && (
-                                                      <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-600">
-                                                        {property.voice_safe_summary}
-                                                      </p>
-                                                    )}
-                                                    {property.official_url && /^https?:\/\//i.test(String(property.official_url)) && (
-                                                      <div className="pt-0.5">
-                                                        <a
-                                                          href={String(property.official_url)}
-                                                          target="_blank"
-                                                          rel="noopener noreferrer"
-                                                          onClick={(e) => e.stopPropagation()}
-                                                          className="inline-flex items-center text-[11px] font-medium text-sky-700 underline hover:text-sky-900"
-                                                        >
-                                                          Official project page
-                                                        </a>
+
+                                                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                                                      <button
+                                                        type="button"
+                                                        className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100"
+                                                        onClick={async () => {
+                                                          await handleSelectRecommendedProperty(property, false);
+                                                          setExpandedPropertyDetails((prev) => ({ ...prev, [cardKey]: !prev[cardKey] }));
+                                                        }}
+                                                      >
+                                                        {isExpanded ? "Hide Details" : "View Details"}
+                                                      </button>
+                                                      <button
+                                                        type="button"
+                                                        className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-sky-700"
+                                                        onClick={async () => {
+                                                          await handleSelectRecommendedProperty(property, false);
+                                                          voiceClientRef.current?.sendTextMessage(`I would like to book a site visit for ${property.project_name}`);
+                                                        }}
+                                                      >
+                                                        Book a Site Visit
+                                                      </button>
+                                                    </div>
+
+                                                    {isExpanded && (
+                                                      <div className="mt-3 space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs">
+                                                        {property.full_address && (
+                                                          <p className="text-slate-700">
+                                                            <span className="font-semibold text-slate-900">Address:</span> {property.full_address}
+                                                          </p>
+                                                        )}
+                                                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                                          {[
+                                                            ["Unit number", property.unit_number],
+                                                            ["Total floors", property.floor_count],
+                                                            ["Bedrooms", property.bedrooms],
+                                                            ["Bathrooms", property.bathrooms],
+                                                            ["Balconies", property.balcony_count],
+                                                            ["Lift", property.lift_available],
+                                                            ["Parking spaces", property.parking_spaces],
+                                                            ["Furnishing", property.furnishing],
+                                                            ["Facing", property.facing],
+                                                          ].filter(([, value]) => isValidField(value)).map(([label, value]) => (
+                                                            <div key={String(label)} className="min-w-0">
+                                                              <p className="text-[10px] text-slate-500">{label}</p>
+                                                              <p className="break-words font-semibold text-slate-800">{String(value)}</p>
+                                                            </div>
+                                                          ))}
+                                                        </div>
+                                                        {property.verified_key_features && (
+                                                          <p className="leading-relaxed text-slate-700">
+                                                            <span className="font-semibold text-slate-900">Specifications:</span> {property.verified_key_features}
+                                                          </p>
+                                                        )}
+                                                        {property.verified_amenities && (
+                                                          <p className="leading-relaxed text-slate-700">
+                                                            <span className="font-semibold text-slate-900">All Amenities:</span> {property.verified_amenities}
+                                                          </p>
+                                                        )}
+                                                        {property.offer_details && !String(property.offer_details).toLowerCase().includes("no special price offer") && (
+                                                          <p className="font-medium text-emerald-700">
+                                                            <span className="font-semibold">Offers:</span> {property.offer_details}
+                                                          </p>
+                                                        )}
+                                                        {property.official_url && /^https?:\/\//i.test(String(property.official_url)) && (
+                                                          <div>
+                                                            <a
+                                                              href={String(property.official_url)}
+                                                              target="_blank"
+                                                              rel="noopener noreferrer"
+                                                              className="inline-flex items-center font-medium text-sky-700 underline hover:text-sky-900"
+                                                            >
+                                                              Official project page
+                                                            </a>
+                                                          </div>
+                                                        )}
                                                       </div>
                                                     )}
                                                   </div>
-                                                </button>
-                                              </article>
-                                            );
-                                          })}
-                                          {part.properties.length > (inlineVisibleCounts[entry.id] ?? 3) && (
-                                            <button type="button" className="sm:col-span-2 xl:col-span-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700" onClick={() => setInlineVisibleCounts((previous) => ({ ...previous, [entry.id]: Math.min((previous[entry.id] ?? 3) + 3, part.properties.length) }))}>Load more properties</button>
-                                          )}
-                                        </div>
+                                                </article>
+                                              );
+                                            })}
+                                            {part.properties.length > (inlineVisibleCounts[entry.id] ?? 3) && (
+                                              <button
+                                                type="button"
+                                                className="w-full rounded-xl border border-sky-200 bg-white px-4 py-2.5 text-xs font-semibold text-sky-800 shadow-sm transition hover:bg-sky-50"
+                                                onClick={() => setInlineVisibleCounts((previous) => ({ ...previous, [entry.id]: Math.min((previous[entry.id] ?? 3) + 3, part.properties.length) }))}
+                                              >
+                                                Load more properties ({part.properties.length - (inlineVisibleCounts[entry.id] ?? 3)} more)
+                                              </button>
+                                            )}
+                                          </div>
                                       </div>
                                     ) : (
                                       <div className="space-y-3" data-inline-property="true" data-project-id={part.property.project_id}>

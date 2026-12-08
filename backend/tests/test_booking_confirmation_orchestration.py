@@ -147,3 +147,331 @@ def test_final_approval_executes_once_without_waiting_for_model_tool_request(mon
     ), [sorted((event.get("data") or {}).keys()) for event in completion_events]
     assert len(driver.tool_results) == 1
     assert driver.tool_results[0]["result"]["data"]["visiting_id"] == "VIS-TEST-ONCE"
+
+
+def test_live_confirmation_loop_reproduction_with_fragmented_readback_and_db_persistence(monkeypatch):
+    from datetime import date, timedelta
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.db.base import Base
+    from app.models.appointment import Appointment, AppointmentReminder
+    from app.models.customer import Customer
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        customer = Customer(
+            full_name="Live Test Customer",
+            phone="+919900011223",
+            email="live-confirm@example.invalid",
+            is_verified=True,
+        )
+        db.add(customer)
+        db.commit()
+        db.refresh(customer)
+
+        visit_day = (date.today() + timedelta(days=1)).isoformat()
+        driver = _TranscriptDriver([])
+        orch = VoiceSessionOrchestrator(
+            session_id="live-loop-repro",
+            driver=driver,
+            db=db,
+            customer_id=customer.id,
+            user_role="customer",
+            user_id=customer.id,
+            is_verified=True,
+            english_only=True,
+        )
+        orch.is_active = True
+
+        async def no_close():
+            orch.is_active = False
+            orch._is_closed = True
+
+        monkeypatch.setattr(orch, "close", no_close)
+        monkeypatch.setattr(orch, "_record_audit_log", lambda **_kwargs: None)
+        monkeypatch.setattr("app.services.voice.orchestrator.settings.DRY_RUN_TEST_MODE", False)
+
+        # 1. User requests booking -> model calls book_site_visit -> proposal prepared
+        # 2. Assistant readback arrives fragmented across is_final=False chunks with "04: 00 PM"
+        # 3. User replies "Yeah book this confirm." and repeats "Confirmed."
+        # 4. Model retries book_site_visit -> must receive cached confirmed result, zero duplicates
+        driver.events = [
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="user",
+                    delta="Can you book Southpoint Court for tomorrow at four PM?",
+                    is_final=True,
+                    turn_id="u1",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TOOL_USE_REQUEST,
+                session_id=orch.session_id,
+                tool_request_payload=ToolUseRequestPayload(
+                    tool_name="book_site_visit",
+                    tool_use_id="call-prep-1",
+                    arguments={
+                        "project_id": "BM-0013",
+                        "property_name": "Southpoint Court",
+                        "visit_date": visit_day,
+                        "visit_time": "04:00 PM - 05:00 PM",
+                    },
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="assistant",
+                    delta=f"Your requested visit is to Southpoint Court on {visit_day} at 04: 00 PM - 05:00 PM.",
+                    is_final=False,
+                    turn_id="a1",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="assistant",
+                    delta="Shall I confirm your appointment?",
+                    is_final=True,
+                    turn_id="a1",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="user",
+                    delta="Yeah book this confirm.",
+                    is_final=True,
+                    turn_id="u2",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="user",
+                    delta="Confirmed.",
+                    is_final=True,
+                    turn_id="u3",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TOOL_USE_REQUEST,
+                session_id=orch.session_id,
+                tool_request_payload=ToolUseRequestPayload(
+                    tool_name="book_site_visit",
+                    tool_use_id="call-retry-1",
+                    arguments={
+                        "project_id": "BM-0013",
+                        "property_name": "Southpoint Court",
+                        "visit_date": visit_day,
+                        "visit_time": "04:00 PM - 05:00 PM",
+                    },
+                ),
+            ),
+        ]
+
+        sent = []
+
+        async def send_text(msg):
+            sent.append(json.loads(msg))
+
+        async def send_bytes(_data):
+            return None
+
+        asyncio.run(orch.run_pipeline(send_text, send_bytes))
+
+        appts = db.scalars(select(Appointment)).all()
+        assert len(appts) == 1
+        assert appts[0].property_name == "Southpoint Court"
+        assert appts[0].visiting_id.startswith("VIS-")
+        assert appts[0].booking_status == "confirmed"
+
+        reminders = db.scalars(select(AppointmentReminder)).all()
+        assert len(reminders) == 2
+        assert {r.reminder_type for r in reminders} == {"24h", "1h"}
+
+        confirmed_events = [
+            e for e in sent
+            if e.get("type") == "tool_call_complete" and (e.get("data") or {}).get("booking_confirmed") is True
+        ]
+        assert len(confirmed_events) >= 1
+        assert confirmed_events[0]["data"]["visiting_id"] == appts[0].visiting_id
+
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def test_second_live_booking_conversation_perfect_then_confirmed(monkeypatch):
+    from datetime import date, timedelta
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from app.db.base import Base
+    from app.models.appointment import Appointment, AppointmentReminder
+    from app.models.customer import Customer
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+
+    with Session(engine) as db:
+        customer = Customer(
+            full_name="Live Test Customer Two",
+            phone="+919900099887",
+            email="live-confirm-2@example.invalid",
+            is_verified=True,
+        )
+        db.add(customer)
+        db.commit()
+        db.refresh(customer)
+
+        visit_day = (date.today() + timedelta(days=2)).isoformat()
+        driver = _TranscriptDriver([])
+        orch = VoiceSessionOrchestrator(
+            session_id="live-loop-repro-2",
+            driver=driver,
+            db=db,
+            customer_id=customer.id,
+            user_role="customer",
+            user_id=customer.id,
+            is_verified=True,
+            english_only=True,
+        )
+        orch.is_active = True
+
+        async def no_close():
+            orch.is_active = False
+            orch._is_closed = True
+
+        monkeypatch.setattr(orch, "close", no_close)
+        monkeypatch.setattr(orch, "_record_audit_log", lambda **_kwargs: None)
+        monkeypatch.setattr("app.services.voice.orchestrator.settings.DRY_RUN_TEST_MODE", False)
+
+        driver.events = [
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="user",
+                    delta="Okay fine could you please provide an appointment for day after tomorrow at eleven a m.",
+                    is_final=True,
+                    turn_id="u1",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TOOL_USE_REQUEST,
+                session_id=orch.session_id,
+                tool_request_payload=ToolUseRequestPayload(
+                    tool_name="book_site_visit",
+                    tool_use_id="prep-1",
+                    arguments={
+                        "project_id": "BM-0013",
+                        "property_name": "Southpoint Court",
+                        "visit_date": visit_day,
+                        "visit_time": "11:00 AM - 12:00 PM",
+                    },
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="assistant",
+                    delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11: 00 AM - 12: 00 PM. Shall I confirm your appointment?",
+                    is_final=True,
+                    turn_id="a1",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="user",
+                    delta="Perfect.",
+                    is_final=True,
+                    turn_id="u2",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TOOL_USE_REQUEST,
+                session_id=orch.session_id,
+                tool_request_payload=ToolUseRequestPayload(
+                    tool_name="book_site_visit",
+                    tool_use_id="prep-2",
+                    arguments={
+                        "project_id": "BM-0013",
+                        "property_name": "Southpoint Court",
+                        "visit_date": visit_day,
+                        "visit_time": "11:00 AM - 12:00 PM",
+                    },
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="user",
+                    delta="Confirmed.",
+                    is_final=True,
+                    turn_id="u3",
+                ),
+            ),
+            VoiceServerEvent(
+                event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                session_id=orch.session_id,
+                transcript_payload=TranscriptDeltaPayload(
+                    role="user",
+                    delta="Confirmed.",
+                    is_final=True,
+                    turn_id="u4",
+                ),
+            ),
+        ]
+
+        sent = []
+
+        async def send_text(msg):
+            sent.append(json.loads(msg))
+
+        async def send_bytes(_data):
+            return None
+
+        asyncio.run(orch.run_pipeline(send_text, send_bytes))
+
+        # Repeated prep-2 must ask short clarification without wiping proposal
+        assert driver.tool_results[1]["result"]["data"]["message"] == "Please say 'Yes' or 'Confirmed' to finalize your visit."
+
+        appts = db.scalars(select(Appointment)).all()
+        assert len(appts) == 1
+        assert appts[0].property_name == "Southpoint Court"
+        assert appts[0].visiting_id.startswith("VIS-")
+        assert appts[0].booking_status == "confirmed"
+
+        reminders = db.scalars(select(AppointmentReminder)).all()
+        assert len(reminders) == 2
+
+        confirmed_events = [
+            e for e in sent
+            if e.get("type") == "tool_call_complete" and (e.get("data") or {}).get("booking_confirmed") is True
+        ]
+        assert len(confirmed_events) == 1
+        assert confirmed_events[0]["data"]["visiting_id"] == appts[0].visiting_id
+
+    Base.metadata.drop_all(engine)
+    engine.dispose()

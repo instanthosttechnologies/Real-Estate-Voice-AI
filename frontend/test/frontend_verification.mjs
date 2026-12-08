@@ -80,7 +80,7 @@ runTest("Customer portal displays live two-sided conversation transcript with ze
   assert(customerSrc.includes("Select Start Conversation when you are ready to speak"), "The idle voice panel must explain how listening begins");
   assert(customerSrc.includes('driverMode === "nova_sonic" && ["listening", "thinking", "speaking"].includes(voiceState)'), "Microphone activity must be shown only after live voice is ready");
   assert(customerSrc.includes('isSessionActive && robotState === "DISCONNECTED" ? "Session Active"'), "A disconnected robot status must not claim a session ended while its voice session is active");
-  assert(customerSrc.includes('grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4'), "Inline cards must use one column on mobile and expand responsively");
+  assert(customerSrc.includes('grid grid-cols-1 gap-5'), "Inline cards must use a single-column vertical catalogue layout");
   assert(customerSrc.includes("min-w-0 whitespace-normal break-words"), "Long property names must wrap without causing mobile horizontal overflow");
 
   // Layout architecture: Initial centered presentation vs active 2-column layout

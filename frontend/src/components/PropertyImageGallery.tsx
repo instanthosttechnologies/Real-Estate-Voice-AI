@@ -122,7 +122,7 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
   );
   const officialImages = !isCatalogIllustrative;
   const sourcesFor = (image: PropertyImageItem) => [image.url];
-  const imageLabel = isCatalogIllustrative ? "Illustrative catalog references" : "Verified official photographs";
+  const imageLabel = isCatalogIllustrative ? "Reference photos" : "Verified official photographs";
 
   const handleImageError = (url: string) => {
     failedUrlsRef.current.add(url);
@@ -175,84 +175,112 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
           </div>
         </div>
 
-        {/* Project-linked images with an explicit provenance label */}
-        <div className="grid grid-cols-2 gap-2 sm:gap-3 min-w-0">
-          {galleryImages.map((img, idx) => {
-            const imageSources = sourcesFor(img);
-            const activeUrl = imageSources.find((url) => !failedUrls[url]);
-            const hasFailed = !activeUrl;
-            return (
-              <div
-                key={idx}
-                className="group relative bg-slate-800/60 rounded-xl overflow-hidden border border-slate-700/60 hover:border-emerald-500/50 transition-all duration-200 flex flex-col"
-              >
-                {/* Image Container */}
-                <div
-                  className="relative h-44 w-full bg-slate-950 flex items-center justify-center overflow-hidden cursor-pointer"
-                  onClick={() => !hasFailed && setSelectedImage({ ...img, url: activeUrl! })}
-                >
-                  {!hasFailed ? (
-                    <img
-                      src={activeUrl}
-                      alt={img.description || img.disclaimer || `${img.label} image for ${gallery.project_name}`}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      loading="eager"
-                      onLoad={() => {
-                        loadedUrlsRef.current.add(activeUrl!);
-                        setLoadedUrls((previous) => ({ ...previous, [activeUrl!]: true }));
-                      }}
-                      onError={() => handleImageError(activeUrl!)}
-                    />
-                  ) : (
-                    <div className="flex flex-col items-center justify-center p-4 text-center text-slate-500">
-                      <Building2 className="w-8 h-8 mb-2 opacity-50" />
-                      <span className="text-xs">Photos unavailable</span>
+        {/* Project-linked images grouped by category when multiple categories exist */}
+        {(() => {
+          const categoryOrder = ["front_elevation", "exterior", "interior", "amenity"];
+          const categoryHeadings: Record<string, string> = {
+            front_elevation: "Front Elevation",
+            exterior: "Exterior Views",
+            interior: "Interior Views",
+            amenity: "Amenities",
+          };
+          const groups = new Map<string, PropertyImageItem[]>();
+          for (const item of galleryImages) {
+            const catKey = String(item.category || "other").toLowerCase();
+            if (!groups.has(catKey)) groups.set(catKey, []);
+            groups.get(catKey)!.push(item);
+          }
+          const orderedKeys = Array.from(groups.keys()).sort((a, b) => {
+            const ia = categoryOrder.indexOf(a);
+            const ib = categoryOrder.indexOf(b);
+            return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+          });
+          return (
+            <div className="space-y-4 min-w-0">
+              {orderedKeys.map((catKey) => {
+                const items = groups.get(catKey) || [];
+                const heading = categoryHeadings[catKey] || catKey.replace(/_/g, " ");
+                return (
+                  <div key={catKey} className="space-y-2 min-w-0">
+                    <h4 className="text-xs font-semibold tracking-wide text-emerald-300 border-b border-slate-800 pb-1">
+                      {heading}
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 min-w-0">
+                      {items.map((img, idx) => {
+                        const imageSources = sourcesFor(img);
+                        const activeUrl = imageSources.find((url) => !failedUrls[url]);
+                        const hasFailed = !activeUrl;
+                        return (
+                          <div
+                            key={`${catKey}-${img.label}-${idx}`}
+                            className="group relative bg-slate-800/60 rounded-xl overflow-hidden border border-slate-700/60 hover:border-emerald-500/50 transition-all duration-200 flex flex-col"
+                          >
+                            {/* Image Container */}
+                            <div
+                              className="relative h-48 w-full bg-slate-950 flex items-center justify-center overflow-hidden cursor-pointer"
+                              onClick={() => !hasFailed && setSelectedImage({ ...img, url: activeUrl! })}
+                            >
+                              {!hasFailed ? (
+                                <img
+                                  src={activeUrl}
+                                  alt={img.description || img.disclaimer || `${img.label} image for ${gallery.project_name}`}
+                                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                                  loading="eager"
+                                  onLoad={() => {
+                                    loadedUrlsRef.current.add(activeUrl!);
+                                    setLoadedUrls((previous) => ({ ...previous, [activeUrl!]: true }));
+                                  }}
+                                  onError={() => handleImageError(activeUrl!)}
+                                />
+                              ) : (
+                                <div className="flex flex-col items-center justify-center p-4 text-center text-slate-500">
+                                  <Building2 className="w-8 h-8 mb-2 opacity-50" />
+                                  <span className="text-xs">Photos unavailable</span>
+                                </div>
+                              )}
+
+                              {/* Category Pill Overlay */}
+                              <div className="absolute top-2 left-2">
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-900/80 text-emerald-300 backdrop-blur-md border border-emerald-500/30">
+                                  {img.label || img.category || `Photo ${idx + 1}`}
+                                </span>
+                              </div>
+
+                              {/* Zoom Action Overlay */}
+                              {!hasFailed && (
+                                <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                  <span className="p-2 rounded-full bg-emerald-500/80 text-white shadow-lg transform scale-90 group-hover:scale-100 transition-transform">
+                                    <Maximize2 className="w-4 h-4" />
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Short Image Title */}
+                            <div className="px-3 py-2 flex items-center justify-between">
+                              <div className="text-xs font-medium text-slate-200 line-clamp-1">{img.label}</div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  )}
-
-
-                  {/* Category Pill Overlay */}
-                  <div className="absolute top-2 left-2">
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-900/80 text-emerald-300 backdrop-blur-md border border-emerald-500/30">
-                      {img.category || `Photo ${idx + 1}`}
-                    </span>
                   </div>
+                );
+              })}
+            </div>
+          );
+        })()}
 
-                  {/* Zoom Action Overlay */}
-                  {!hasFailed && (
-                    <div className="absolute inset-0 bg-slate-950/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                      <span className="p-2 rounded-full bg-emerald-500/80 text-white shadow-lg transform scale-90 group-hover:scale-100 transition-transform">
-                        <Maximize2 className="w-4 h-4" />
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {/* Caption / Label */}
-                <div className="p-2.5 flex-1 flex flex-col justify-between">
-                  <div className="text-xs font-medium text-slate-200 line-clamp-1">{img.label}</div>
-                  {img.description && (
-                    <div className="text-[11px] text-slate-400 mt-1 line-clamp-2 leading-relaxed">
-                      {img.description}
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Mandatory Demo Disclaimer Footer */}
+        {/* Compact Reference Disclosure Footer */}
         <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
           <div className="flex items-center gap-1.5 text-amber-400/90">
             <ShieldAlert className="w-3.5 h-3.5 flex-shrink-0" />
             <span>
               {officialImages
                 ? gallery.disclaimer || "Verified official project images."
-                : "Illustrative reference image — not a photograph of the actual property."}
+                : "Reference photos — not photographs of the actual property."}
             </span>
           </div>
-          <span className="text-[11px] text-slate-500">Live Voice AI Visual Sync</span>
         </div>
       </div>
 
@@ -298,8 +326,8 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
               }} className="absolute right-3 rounded-full bg-black/60 px-3 py-2 text-white">Next</button>
             </div>
             <div className="px-5 py-3 bg-slate-900/90 text-xs text-slate-400 border-t border-slate-800 flex items-center justify-between">
-              <span>{selectedImage.description || selectedImage.disclaimer || (officialImages ? "Verified official property photograph." : "Illustrative reference image — not a photograph of the actual property.")}</span>
-              <span className="text-amber-400 font-medium text-[11px]">{officialImages ? "Verified Official Photography" : "Illustrative Reference"}</span>
+              <span>{officialImages ? (selectedImage.description || "Verified official property photograph.") : "Reference photo — not a photograph of the actual property."}</span>
+              <span className="text-amber-400 font-medium text-[11px]">{officialImages ? "Verified Official Photography" : "Reference photos"}</span>
             </div>
           </div>
         </div>

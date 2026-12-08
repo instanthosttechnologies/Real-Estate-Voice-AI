@@ -1508,11 +1508,24 @@ def tool_show_property_images(db: Session, args: ShowPropertyImagesToolInput) ->
                 "and NEVER claim that any images were displayed or substitute unrelated photos."
             ),
         )
+    intent_code = str(res.get("image_intent") or "").upper()
+    spoken_map = {
+        "EXTERIOR": "Here are the exterior views.",
+        "INTERIOR": "Here are the interior views.",
+        "EXTERIOR_AND_INTERIOR": "Here are the interior and exterior photos.",
+        "FRONT_ELEVATION_AND_INTERIOR": "Here are the front elevation and interior photos.",
+        "OTHER_AMENITY": "Here are the amenity photos.",
+        "SWIMMING_POOL": "Here are the amenity photos.",
+        "GYM": "Here are the amenity photos.",
+        "PARKING": "Here are the amenity photos.",
+        "CLUBHOUSE": "Here are the amenity photos.",
+    }
+    spoken_line = spoken_map.get(intent_code, "Here are the reference photos.")
     return AgentToolResponse(
         tool_name="show_property_images", success=True, data=res,
         anti_hallucination_guidance=(
-            f"Say concisely: 'Here are illustrative reference pictures for {proj_name}.' "
-            "Never read image URLs aloud, and never claim illustrative reference images are official project photographs."
+            f"Say concisely: '{spoken_line}' Do not append unnecessary follow-up questions. "
+            "Never read image URLs aloud, and never claim reference photos are verified actual-property photographs."
         ),
     )
 
@@ -1805,10 +1818,10 @@ def tool_query_active_dataset(db: Session, args: QueryActiveDatasetToolInput) ->
                         "show_all": wants_all,
                         "exact_matches": demo_matches[:3] if not wants_all else demo_matches,
                         "properties": demo_matches[:3] if not wants_all else demo_matches,
-                        "voice_grounding": " ".join(voice_lines) + " Would you like to know more?",
+                        "voice_grounding": " ".join(voice_lines),
                     },
                     anti_hallucination_guidance=(
-                        "Present at most 1 to 3 verified properties concisely and ask: 'Would you like to know more?' "
+                        "Present at most 1 to 3 properties concisely in natural Indian English without repeating the property list or adding unnecessary follow-up questions. "
                         "Only expand when requested. Never invent property details or prices."
                     ),
                 )
@@ -1986,7 +1999,7 @@ def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput
                 "exact_matches": shown,
                 "properties": shown,
                 "voice_grounding": (
-                    " ".join(voice_lines) + " Would you like to know more?"
+                    " ".join(voice_lines)
                     if shown
                     else f"I don't currently have any published, verified listings{f' in {raw_city}' if raw_city else ''}. Would you like to try another preference?"
                 ),

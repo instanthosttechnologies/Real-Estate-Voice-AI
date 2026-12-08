@@ -707,3 +707,73 @@ def test_otp_expiry_and_resend_cooldown_remain_enforced(db_session, monkeypatch)
         )
     assert error.value.status_code == 400
 
+
+
+def test_returning_customer_login_matches_across_plus91_and_email_case(db_session, monkeypatch):
+    """Returning customers must match across +91/10-digit phone variants and email case/whitespace."""
+    sent_codes = []
+    monkeypatch.setattr(auth, "send_otp", lambda _ch, _dest, code: sent_codes.append(code) or "email")
+
+    # Case A: Stored with +91, returning user enters 10-digit mobile + uppercase/whitespace email
+    cust_plus91 = Customer(
+        full_name="Returning Customer One",
+        phone="+919876543210",
+        email="returning1@example.com",
+        is_verified=True,
+    )
+    # Case B: Stored as 10-digit, returning user enters +91 mobile
+    cust_10digit = Customer(
+        full_name="Returning Customer Two",
+        phone="9123456789",
+        email="returning2@example.com",
+        is_verified=True,
+    )
+    db_session.add_all([cust_plus91, cust_10digit])
+    db_session.commit()
+
+    session_a = auth.onboard_customer(
+        CustomerOnboardRequest(
+            full_name="Returning Customer One",
+            phone="9876543210",
+            email="  RETURNING1@Example.com  ",
+        ),
+        db=db_session,
+    )
+    assert session_a.customer_id == cust_plus91.id
+
+    creds_a = HTTPAuthorizationCredentials(scheme="Bearer", credentials=session_a.access_token)
+    auth.request_customer_otp(
+        CustomerOTPRequest(phone="9876543210", channel="email"),
+        db=db_session,
+        credentials=creds_a,
+    )
+    verified_a = auth.verify_customer_otp(
+        CustomerOTPVerifyRequest(phone="9876543210", otp_code=sent_codes[-1], channel="email"),
+        db=db_session,
+        credentials=creds_a,
+    )
+    assert verified_a.is_verified is True
+    assert verified_a.customer_id == cust_plus91.id
+
+    session_b = auth.onboard_customer(
+        CustomerOnboardRequest(
+            full_name="Returning Customer Two",
+            phone="+91-91234-56789",
+            email="returning2@example.com",
+        ),
+        db=db_session,
+    )
+    assert session_b.customer_id == cust_10digit.id
+
+    # Genuine mismatch must still be rejected with 409 Conflict
+    with pytest.raises(HTTPException) as conflict_err:
+        auth.onboard_customer(
+            CustomerOnboardRequest(
+                full_name="Returning Customer One",
+                phone="9876543210",
+                email="returning2@example.com",
+            ),
+            db=db_session,
+        )
+    assert conflict_err.value.status_code == 409
+    assert conflict_err.value.detail == "These contact details cannot be used together. Contact support."

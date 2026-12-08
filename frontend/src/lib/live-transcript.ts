@@ -106,6 +106,12 @@ function mergeTranscriptFragment(previous: string, rawDelta: string): string {
   if (delta.startsWith(current)) return delta;
   if (current.startsWith(delta)) return current;
 
+  const currentNorm = normalizeFinalForComparison(current);
+  const deltaNorm = normalizeFinalForComparison(delta);
+  if (deltaNorm.length >= 16 && currentNorm.includes(deltaNorm)) {
+    return current;
+  }
+
   const oldTokens = current.split(" ");
   const newTokens = delta.split(" ");
   const maxOverlap = Math.min(oldTokens.length, newTokens.length, 12);

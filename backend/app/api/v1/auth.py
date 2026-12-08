@@ -73,8 +73,24 @@ OTP_GENERIC_FAILURE = "Invalid or expired OTP."
 
 
 def _phone_identity(value: str | None) -> str:
-    """Compare phone identity independent of display punctuation."""
-    return re.sub(r"\D", "", value or "")
+    """Compare phone identity independent of display punctuation and Indian +91/0 prefix."""
+    digits = re.sub(r"\D", "", value or "")
+    if len(digits) == 12 and digits.startswith("91"):
+        return digits[2:]
+    if len(digits) == 11 and digits.startswith("0"):
+        return digits[1:]
+    return digits
+
+
+def _phone_lookup_candidates(value: str) -> list[str]:
+    """Return exact and +91/91/0 prefix variants for safe exact-match DB lookup."""
+    candidates = {value}
+    ident = _phone_identity(value)
+    if ident:
+        candidates.add(ident)
+        if len(ident) == 10:
+            candidates.update({f"+91{ident}", f"91{ident}", f"0{ident}"})
+    return list(candidates)
 
 
 def _load_otp_settings() -> None:
@@ -194,15 +210,18 @@ def onboard_customer(
 
     # Never resolve by email OR phone alone: doing so could bind a claimant to
     # an unrelated existing account if the two identifiers disagree.
-    by_phone = db.execute(
-        select(Customer).where(Customer.phone == clean_phone)
-    ).scalars().first()
+    phone_candidates = _phone_lookup_candidates(clean_phone)
+    by_phone_matches = db.execute(
+        select(Customer).where(Customer.phone.in_(phone_candidates))
+    ).scalars().all()
+    by_phone = by_phone_matches[0] if len(by_phone_matches) == 1 else None
     by_email_matches = db.execute(
         select(Customer).where(func.lower(func.trim(Customer.email)) == clean_email)
     ).scalars().all()
     by_email = by_email_matches[0] if len(by_email_matches) == 1 else None
 
-    if (len(by_email_matches) > 1
+    if (len(by_phone_matches) > 1
+            or len(by_email_matches) > 1
             or (by_phone and (by_phone.email or "").strip().lower() != clean_email)
             or (by_email and _phone_identity(by_email.phone) != _phone_identity(clean_phone))
             or (by_phone and by_email and by_phone.id != by_email.id)):

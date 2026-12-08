@@ -244,7 +244,7 @@ export function isVerifiedOfficialImageSet(data: any): boolean {
     ["VERIFIED", "APPROVED", "VERIFIED_OFFICIAL"].includes(status);
 }
 
-const LOCAL_ILLUSTRATIVE_AMENITY_PATH = /^\/property-images\/amenities\/(clubhouse|jogging-track|yoga-studio|cctv-security|covered-parking|truck-parking|loading-dock|power-backup|co-working-lounge|conference-hall|swimming-pool)\/\1\.(?:webp|svg)$/;
+const LOCAL_ILLUSTRATIVE_AMENITY_PATH = /^\/property-images\/amenities\/(clubhouse|jogging-track|yoga-studio|cctv-security|covered-parking|truck-parking|loading-dock|power-backup|co-working-lounge|conference-hall|swimming-pool|children-play-area|fire-safety|food-court|green-buffer|gym|landscaped-garden)\/\1\.(?:webp|svg)$/;
 
 export function isApprovedLocalIllustrativeAmenityImage(data: any): boolean {
   const mode = String(data?.image_mode ?? data?.Image_Mode ?? "").trim().toUpperCase();

@@ -1062,6 +1062,21 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     stream_content_roles,
                     stream_transcript_buffers,
                 )
+                raw_inner = raw_event.get("event", raw_event) if isinstance(raw_event, dict) else {}
+                if isinstance(raw_inner, dict) and set(raw_inner.keys()) - {"audioOutput"}:
+                    ev_keys = sorted(k for k in raw_inner.keys() if k != "audioOutput")
+                    ev_body = raw_inner.get(ev_keys[0]) if ev_keys and isinstance(raw_inner.get(ev_keys[0]), dict) else {}
+                    logger.warning(
+                        "[NovaEventDiag] session=%s keys=%s contentName=%s role=%s type=%s stopReason=%s parsed=%s is_final=%s",
+                        session_id,
+                        ev_keys,
+                        ev_body.get("contentName"),
+                        ev_body.get("role"),
+                        ev_body.get("type"),
+                        ev_body.get("stopReason"),
+                        parsed_event.event_type.value if parsed_event else None,
+                        parsed_event.transcript_payload.is_final if (parsed_event and parsed_event.transcript_payload) else None,
+                    )
                 if parsed_event:
                     # Track conversational speech turn state and handle interruption
                     if parsed_event.event_type == VoiceEventType.AUDIO_OUTPUT:

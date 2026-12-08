@@ -88,6 +88,10 @@ export class VoiceClient {
   private driverMode: "mock" | "nova_sonic" = "nova_sonic";
   private previewUtterance: SpeechSynthesisUtterance | null = null;
   private assistantTextSeenInTurn: boolean = false;
+  private wasEverConnected: boolean = false;
+  private manualStop: boolean = false;
+  private reconnectAttempts: number = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: VoiceClientOptions) {
     this.sessionId = options.sessionId;
@@ -221,7 +225,18 @@ export class VoiceClient {
   }
 
   public async start(): Promise<void> {
-    if (this.isConnected || this.state === "connecting") return;
+    if (
+      this.isConnected ||
+      this.state === "connecting" ||
+      (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING))
+    ) {
+      return;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.manualStop = false;
     this.conversationStartPerf = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.setState("connecting");
 
@@ -292,6 +307,19 @@ export class VoiceClient {
       if (event.code === 1008) {
         this.setState("error");
         this.onError?.(`Session rejected: ${event.reason || "Authentication token invalid or expired"}`);
+      } else if (
+        event.code !== 1000 &&
+        this.wasEverConnected &&
+        !this.manualStop &&
+        this.reconnectAttempts < 2
+      ) {
+        this.reconnectAttempts += 1;
+        const delayMs = 750 * this.reconnectAttempts;
+        this.setState("connecting");
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          void this.start();
+        }, delayMs);
       } else if (this.state !== "error" && this.state !== "completed") {
         if (event.code !== 1000) {
           this.setState("error");
@@ -358,6 +386,8 @@ export class VoiceClient {
           this.initTimeoutTimer = null;
         }
         this.isConnected = true;
+        this.wasEverConnected = true;
+        this.reconnectAttempts = 0;
         this.lifecyclePhase = "streaming";
         this.lastInteractiveEventAt = Date.now();
         this.lastAudioFrameSentAt = Date.now();
@@ -807,6 +837,12 @@ export class VoiceClient {
   }
 
   public stop() {
+    this.manualStop = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.isConnected = false;
     const socket = this.ws;
     this.ws = null;
     if (socket) {

@@ -118,6 +118,7 @@ class VoiceSessionOrchestrator:
         self.conversation_priority: str = "medium"
 
         self.transcript_entries: List[str] = []
+        self._latest_user_utterance: str = ""
         self.booking_confirmation = BookingConfirmationGate()
         self._booking_execution_lock = asyncio.Lock()
         self._approved_booking_turn_id: Optional[str] = None
@@ -130,6 +131,8 @@ class VoiceSessionOrchestrator:
         self._turn_counter = 0
         self._active_turn_id = f"{self.session_id}:opening"
         self._pending_user_turn_id: Optional[str] = None
+        self._pending_user_transcript: str = ""
+        self._pending_provider_user_turn_id: Optional[str] = None
         self._processed_tool_use_ids: set[str] = set()
         self._audio_queue: asyncio.Queue = asyncio.Queue(maxsize=100)  # Bounded backpressure queue
         self.customer_name: Optional[str] = None
@@ -291,6 +294,95 @@ class VoiceSessionOrchestrator:
 
         return customer
 
+    def _accumulate_user_transcript(self, delta: str) -> None:
+        chunk = str(delta or "").strip()
+        if not chunk:
+            return
+        prev = self._pending_user_transcript
+        if not prev:
+            self._pending_user_transcript = chunk
+        elif chunk.startswith(prev):
+            self._pending_user_transcript = chunk
+        elif prev.endswith(chunk) or chunk in prev:
+            return
+        else:
+            self._pending_user_transcript = f"{prev} {chunk}"
+
+    async def _finalize_pending_user_turn_if_needed(
+        self,
+        send_text,
+        reason: str,
+        explicit_final_text: Optional[str] = None,
+        emit_ws_transcript: bool = True,
+    ) -> Optional[str]:
+        if self._pending_user_turn_id is None:
+            return None
+        final_text = str(explicit_final_text or self._pending_user_transcript or "").strip()
+        if not final_text:
+            return None
+        turn_id = self._pending_user_turn_id
+        self._active_turn_id = turn_id
+        self._pending_user_turn_id = None
+        self._pending_user_transcript = ""
+        if self._pending_provider_user_turn_id:
+            self._seen_provider_transcript_finals.add(("user", self._pending_provider_user_turn_id))
+            self._seen_provider_transcript_finals.add(("customer", self._pending_provider_user_turn_id))
+            self._pending_provider_user_turn_id = None
+
+        if not self.english_only:
+            requested_language = detect_explicit_language_switch(final_text)
+            if requested_language and requested_language != self.language:
+                await self.set_language(requested_language)
+
+        self.transcript_entries.append(f"[Customer]: {final_text}")
+        approved_turn = self.booking_confirmation.observe_customer(final_text, turn_id)
+        logger.warning(
+            "[BookingDiag] approval_evaluated session=%s turn_id=%s reason=%s proposal_id=%s "
+            "state=%s confirmation_asked=%s classification=%s rejection_reason=%s approved=%s",
+            self.session_id,
+            turn_id,
+            reason,
+            self.booking_confirmation.proposal_id,
+            self.booking_confirmation.state,
+            self.booking_confirmation.confirmation_asked,
+            self.booking_confirmation.last_classification,
+            self.booking_confirmation.last_rejection_reason,
+            approved_turn,
+        )
+        approved_action = self.booking_confirmation.consume(turn_id) if approved_turn else None
+
+        if emit_ws_transcript:
+            logger.warning(
+                f"[TranscriptDiag] ws_sent session={self.session_id} role=user "
+                f"is_final=True turn_id={turn_id} chars={len(final_text)} reason={reason}"
+            )
+            await send_text(
+                json.dumps({
+                    "type": "transcript",
+                    "role": "user",
+                    "delta": final_text,
+                    "is_final": True,
+                    "turn_id": turn_id,
+                    "source": (
+                        "mock_fixture" if self.driver.provider_name == "mock"
+                        else "nova_sonic"
+                    ),
+                })
+            )
+
+        if approved_action is not None:
+            if approved_action.get("tool_name") in {
+                "reschedule_site_visit", "cancel_site_visit"
+            }:
+                await self._execute_approved_mutation(
+                    turn_id, approved_action, send_text
+                )
+            else:
+                await self._execute_approved_booking(
+                    turn_id, approved_action, send_text
+                )
+        return turn_id
+
     async def _execute_approved_booking(self, turn_id: str, arguments: Dict[str, Any], send_text) -> None:
         """Persist one already-approved frozen proposal before the model responds."""
         async with self._booking_execution_lock:
@@ -317,8 +409,17 @@ class VoiceSessionOrchestrator:
                     uuid.uuid5(uuid.NAMESPACE_URL, f"brainmagic:{self.session_id}:{turn_id}")
                 )
 
-                # Availability is checked both here and again in the booking
+        # Availability is checked both here and again in the booking
                 # service immediately before its transaction commits.
+                logger.warning(
+                    "[BookingDiag] booking_committing session=%s turn_id=%s proposal_id=%s project_id=%s date=%s time=%s",
+                    self.session_id,
+                    turn_id,
+                    self.booking_confirmation.proposal_id,
+                    approved.get("project_id"),
+                    approved.get("visit_date"),
+                    approved.get("visit_time"),
+                )
                 proposal_error = self._validate_booking_proposal(approved)
                 if proposal_error is not None:
                     response = proposal_error
@@ -334,12 +435,40 @@ class VoiceSessionOrchestrator:
                             "Approved booking execution failed (%s)",
                             type(exc).__name__,
                         )
-                        response = AgentToolResponse(
-                            tool_name="book_site_visit",
-                            success=False,
-                            error_message="The appointment was not saved due to a technical error. Please try again.",
-                            data={"saved": False, "booking_confirmed": False},
-                        )
+                        reconciled = None
+                        if self.db is not None:
+                            try:
+                                from app.models.appointment import Appointment
+                                reconciled = self.db.execute(
+                                    select(Appointment).where(
+                                        Appointment.idempotency_key == approved["idempotency_key"]
+                                    )
+                                ).scalar_one_or_none()
+                            except Exception:
+                                reconciled = None
+                        if reconciled is not None:
+                            response = AgentToolResponse(
+                                tool_name="book_site_visit",
+                                success=True,
+                                data={
+                                    "saved": True,
+                                    "booking_confirmed": True,
+                                    "visit_id": str(reconciled.id),
+                                    "visiting_id": reconciled.visiting_id,
+                                    "project_id": reconciled.project_id,
+                                    "property_name": reconciled.property_name,
+                                    "visit_date": reconciled.visit_date.isoformat(),
+                                    "visit_time": reconciled.visit_time,
+                                    "booking_status": reconciled.booking_status,
+                                },
+                            )
+                        else:
+                            response = AgentToolResponse(
+                                tool_name="book_site_visit",
+                                success=False,
+                                error_message="The appointment was not saved due to a technical error. Please try again.",
+                                data={"saved": False, "booking_confirmed": False},
+                            )
 
                 if not response.success and self.db is not None:
                     try:
@@ -351,6 +480,29 @@ class VoiceSessionOrchestrator:
 
             self._approved_booking_turn_id = turn_id
             self._approved_booking_response = response
+            if response.success and bool((response.data or {}).get("saved")):
+                self.booking_confirmation.mark_confirmed()
+                rdata = dict(response.data or {})
+                prop_name = rdata.get("property_name") or approved.get("property_name") or "the property"
+                vdate = rdata.get("visit_date") or approved.get("visit_date") or ""
+                vtime = rdata.get("visit_time") or approved.get("visit_time") or ""
+                if not rdata.get("voice_summary"):
+                    rdata["voice_summary"] = (
+                        f"Your site visit to {prop_name} is confirmed for {vdate} at {vtime}. "
+                        "Your visiting pass is ready."
+                    )
+                rdata.setdefault("voice_grounding", rdata["voice_summary"])
+                response.data = rdata
+            else:
+                self.booking_confirmation.mark_failed()
+            logger.warning(
+                "[BookingDiag] booking_settled session=%s turn_id=%s state=%s saved=%s visiting_id=%s",
+                self.session_id,
+                turn_id,
+                self.booking_confirmation.state,
+                bool((response.data or {}).get("saved")),
+                (response.data or {}).get("visiting_id"),
+            )
             self.transcript_entries.append(
                 "[Server booking approval result] "
                 f"success={response.success}, saved={bool((response.data or {}).get('saved'))}"
@@ -595,7 +747,7 @@ class VoiceSessionOrchestrator:
                 "     * If a confirmed offer exists, state the verified offer title and benefits in one clear, concise sentence.\n"
                 "   - Maintain the selected Project_ID across turns for subsequent inquiries, pricing, photos, and site visit booking.\n"
                 "4. Progressive Information Disclosure:\n"
-                "   - After a property overview, only when a follow-up is useful, ask: 'Would you like to know more?'\n"
+                "   - Answer the customer's question directly and concisely first. Do not append 'Would you like to know more?' or a site visit invitation after every answer.\n"
                 "   - Only expand when requested. If the customer asks for plans, pricing, specifications, or nearby facilities, provide the requested information from property details.\n"
                 "   - Do not proactively overwhelm customers with unrequested technical details.\n"
                 "5. Respect Customer Timing & Privacy:\n"
@@ -620,7 +772,7 @@ class VoiceSessionOrchestrator:
                 "   - Maintain a natural, warm, friendly Indian English sales-assistant tone.\n"
                 "   - Avoid abrupt topic changes, hard-sell pressure, or aggressive sales language.\n"
                 "   - Do not offer unsolicited macroeconomic commentary or inflation lectures unless explicitly requested.\n"
-                "   - Offer a site visit naturally after suitable properties are identified (e.g., 'Would you like to schedule a site visit to experience the property in person?'), without pressuring the customer.\n"
+                "   - Offer a site visit only when the customer expresses interest in visiting or asks about scheduling, never after every turn, without pressuring the customer.\n"
                 "9. Currency & Indian Budget Handling (STRICT - NO UNNECESSARY QUESTIONS):\n"
                 "   - Default Currency: Default to INR (Indian Rupees). NEVER ask 'Which currency is your budget in?', 'Are you using INR or dollars?', or 'Do you mean Indian Rupees?'\n"
                 "   - Automatic Indian Expression Recognition: Automatically interpret Indian expressions without asking:\n"
@@ -728,8 +880,8 @@ class VoiceSessionOrchestrator:
                 "- If asked how many property options are available, summarize matching options without stating source record totals.\n"
                 "- Showing Pictures: When the customer asks to see photos or pictures (e.g., 'Show me pictures of Godrej Aristocrat' or 'Can I see photos?'), "
                 "call 'show_property_images'. 4 representative pictures will be presented on their screen.\n"
-                "- Estimated Demo Prices: When discussing prices, use the format: "
-                "'Indicative demo price: [configured range]. This is not an official seller quotation.' "
+                "- Spoken Pricing & Reference Photos: State prices naturally in Indian English (e.g., 'The listed price is forty-one lakh rupees.'). "
+                "Do not repeat 'indicative demo price' or 'illustrative reference pictures' mechanically on every turn; the interface already displays reference disclosures. Mention reference/sample status briefly only if asked or when first introducing photos. "
                 "If no usable configured price exists, say price information is unavailable.\n"
                 "- Site Visit Requests: Never invent visiting hours, dates, availability, or confirmation. Ask for the customer's preferred date and time; state that the request is unconfirmed unless a verified schedule and saved booking are explicitly returned. "
                 "A simulated or unsaved booking must be clearly described as not saved and not confirmed.\n"
@@ -1267,33 +1419,61 @@ class VoiceSessionOrchestrator:
                         if len(self._seen_provider_transcript_finals) > 512:
                             self._seen_provider_transcript_finals.clear()
                     if payload.role in {"user", "customer"} and payload.delta.strip():
+                        self._latest_user_utterance = payload.delta.strip().lower()
                         if self._pending_user_turn_id is None:
                             self._turn_counter += 1
                             self._pending_user_turn_id = f"{self.session_id}:turn:{self._turn_counter}"
+                        if payload.turn_id:
+                            self._pending_provider_user_turn_id = str(payload.turn_id)
+                        self._accumulate_user_transcript(payload.delta)
                         turn_id = self._pending_user_turn_id
                     else:
                         turn_id = self._active_turn_id
+                    complete_user_text = payload.delta.strip()
                     if payload.is_final and payload.role in {"user", "customer"}:
+                        complete_user_text = self._pending_user_transcript.strip() or complete_user_text
                         self._active_turn_id = self._pending_user_turn_id or self._active_turn_id
                         self._pending_user_turn_id = None
+                        self._pending_user_transcript = ""
+                        self._pending_provider_user_turn_id = None
                         if not self.english_only:
-                            requested_language = detect_explicit_language_switch(payload.delta)
+                            requested_language = detect_explicit_language_switch(complete_user_text)
                             if requested_language and requested_language != self.language:
                                 await self.set_language(requested_language)
                     approved_action = None
+                    if payload.role == "assistant" and payload.delta.strip():
+                        was_asked = self.booking_confirmation.confirmation_asked
+                        self.booking_confirmation.observe_assistant(
+                            payload.delta, turn_id
+                        )
+                        if not was_asked and self.booking_confirmation.confirmation_asked:
+                            logger.warning(
+                                "[BookingDiag] proposal_presented session=%s turn_id=%s proposal_id=%s",
+                                self.session_id,
+                                turn_id,
+                                self.booking_confirmation.proposal_id,
+                            )
                     if payload.is_final and payload.delta.strip():
                         if payload.role in {"user", "customer"}:
                             approved_turn = self.booking_confirmation.observe_customer(
-                                payload.delta, turn_id
+                                complete_user_text, turn_id
+                            )
+                            logger.warning(
+                                "[BookingDiag] approval_evaluated session=%s turn_id=%s reason=provider_is_final "
+                                "proposal_id=%s state=%s confirmation_asked=%s classification=%s rejection_reason=%s approved=%s",
+                                self.session_id,
+                                turn_id,
+                                self.booking_confirmation.proposal_id,
+                                self.booking_confirmation.state,
+                                self.booking_confirmation.confirmation_asked,
+                                self.booking_confirmation.last_classification,
+                                self.booking_confirmation.last_rejection_reason,
+                                approved_turn,
                             )
                             if approved_turn:
                                 approved_action = self.booking_confirmation.consume(turn_id)
-                        elif payload.role == "assistant":
-                            self.booking_confirmation.observe_assistant(
-                                payload.delta, turn_id
-                            )
 
-                        self.transcript_entries.append(f"[{role_label}]: {payload.delta.strip()}")
+                        self.transcript_entries.append(f"[{role_label}]: {complete_user_text}")
 
                     logger.warning(
                         f"[TranscriptDiag] ws_sent session={self.session_id} role={payload.role} "
@@ -1333,6 +1513,23 @@ class VoiceSessionOrchestrator:
 
                     def _resolve_target_property(raw_val: Any) -> Optional[Dict[str, Any]]:
                         v = str(raw_val or "").strip().lower()
+                        last_user_utterance = next(
+                            (
+                                t.lower()
+                                for t in reversed(self.transcript_entries)
+                                if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))
+                            ),
+                            "",
+                        )
+                        extremum_probe = v if v and v not in {"this", "it", "the property", "that one", "selected", "none"} else f"{v} {last_user_utterance}".strip()
+                        if any(w in extremum_probe for w in ("highest price", "highest-priced", "highest priced", "most expensive", "costliest", "priciest", "maximum price", "max price")):
+                            resolved_ext = self.session_state.resolve_price_extremum("highest")
+                            if resolved_ext:
+                                return resolved_ext
+                        elif any(w in extremum_probe for w in ("lowest price", "lowest-priced", "lowest priced", "cheapest", "least expensive", "most affordable", "minimum price", "min price")):
+                            resolved_ext = self.session_state.resolve_price_extremum("lowest")
+                            if resolved_ext:
+                                return resolved_ext
                         if any(w in v for w in ["first", "1st", "property 1", "one", "पहला", "पहली", "पहले"]):
                             return self.session_state.select_property_by_ordinal(1)
                         elif any(w in v for w in ["second", "2nd", "property 2", "two", "दूसरा", "दूसरी", "दूसरे"]):
@@ -1422,7 +1619,10 @@ class VoiceSessionOrchestrator:
                             for kw in (
                                 "all property images", "exterior and interior", "front elevation",
                                 "swimming pool", "jogging track", "yoga studio", "children play area",
-                                "clubhouse", "cctv", "gym", "landscaped garden", "covered parking", "parking",
+                                "clubhouse", "cctv security", "cctv", "gym", "landscaped garden",
+                                "covered parking", "truck parking", "loading dock", "power backup",
+                                "co-working lounge", "coworking lounge", "conference hall",
+                                "fire safety", "food court", "green buffer", "parking",
                                 "living room", "kitchen", "bathroom", "bedroom",
                                 "amenities", "amenity", "facilities", "interior", "interiors",
                                 "inside", "exterior", "exteriors", "outside", "apartment pictures",
@@ -1430,7 +1630,7 @@ class VoiceSessionOrchestrator:
                                 if kw in last_user:
                                     tool_req.arguments["image_filter"] = kw
                                     break
-                        latest_image_request = next(
+                        latest_image_request = getattr(self, "_latest_user_utterance", "") or next(
                             (
                                 t.lower()
                                 for t in reversed(self.transcript_entries)
@@ -1456,9 +1656,20 @@ class VoiceSessionOrchestrator:
                             )
                         )
 
+                        wants_front_elevation = bool(
+                            re.search(
+                                r"\bfront\s+elevations?\b",
+                                latest_image_request,
+                            )
+                        )
+
                         if wants_exterior and wants_interior:
                             tool_req.arguments["image_filter"] = (
                                 "EXTERIOR_AND_INTERIOR"
+                            )
+                        elif wants_front_elevation and wants_interior:
+                            tool_req.arguments["image_filter"] = (
+                                "FRONT_ELEVATION_AND_INTERIOR"
                             )
 
                         elif latest_image_request:
@@ -1474,6 +1685,12 @@ class VoiceSessionOrchestrator:
                                 "co-working-lounge": r"\bco[\s-]?working\s+lounge\b",
                                 "conference-hall": r"\bconference\s+hall\b",
                                 "swimming-pool": r"\bswimming\s+pools?\b",
+                                "children-play-area": r"\bchildren(?:'s)?\s+play\s+area\b|\bkids\s+play\s+area\b",
+                                "fire-safety": r"\bfire\s+safety\b",
+                                "food-court": r"\bfood\s+court\b",
+                                "green-buffer": r"\bgreen\s+buffer\b",
+                                "gym": r"\bgym(?:nasium)?\b",
+                                "landscaped-garden": r"\blandscaped\s+gardens?\b",
                             }
 
                             requested_amenities = [
@@ -1492,6 +1709,8 @@ class VoiceSessionOrchestrator:
                                     "multi_amenity:"
                                     + ",".join(requested_amenities)
                                 )
+                            elif len(requested_amenities) == 1 and not tool_req.arguments.get("image_filter"):
+                                tool_req.arguments["image_filter"] = requested_amenities[0]
 
                     elif tool_req.tool_name in ["get_property_details", "get_property_price", "check_property_availability"]:
                         raw_uid = tool_req.arguments.get("unit_id") or tool_req.arguments.get("project_name")
@@ -1736,11 +1955,21 @@ class VoiceSessionOrchestrator:
                             call_args["contact_number"] = registered_customer.phone
                             call_args["customer_email"] = registered_customer.email
 
-                            cached_result = (
-                                self._approved_booking_response
-                                if self._approved_booking_turn_id == self._active_turn_id
-                                else None
-                            )
+                            cached_result = None
+                            if (
+                                self._approved_booking_response is not None
+                                and (
+                                    self._approved_booking_turn_id == self._active_turn_id
+                                    or (
+                                        self._approved_booking_response.success
+                                        and bool((self._approved_booking_response.data or {}).get("saved"))
+                                        and self._approved_booking_args is not None
+                                        and str(self._approved_booking_args.get("project_id") or "") == str(call_args.get("project_id") or "")
+                                        and str(self._approved_booking_args.get("visit_time") or "") == str(call_args.get("visit_time") or "")
+                                    )
+                                )
+                            ):
+                                cached_result = self._approved_booking_response
                             if cached_result is not None:
                                 # The final approval already caused the server
                                 # to persist this proposal. A model tool call
@@ -1811,6 +2040,7 @@ class VoiceSessionOrchestrator:
                                 proposal_error = None
 
                                 if not missing:
+                                    gate.mark_checking_availability()
                                     proposal_error = (
                                         self._validate_booking_proposal(
                                             call_args
@@ -1850,17 +2080,41 @@ class VoiceSessionOrchestrator:
                                         )
                                     )
                                     call_args["conversation_id"] = self.session_id
+                                    already_awaiting = (
+                                        gate.pending is not None
+                                        and gate.state == "AWAITING_CONFIRMATION"
+                                        and gate.confirmation_asked
+                                        and not gate.expired()
+                                        and str(gate.pending.get("project_id") or "") == str(call_args.get("project_id") or "")
+                                        and str(gate.pending.get("visit_date") or "") == str(call_args.get("visit_date") or "")
+                                        and str(gate.pending.get("visit_time") or "") == str(call_args.get("visit_time") or "")
+                                    )
                                     gate.prepare(
                                         call_args,
                                         self._active_turn_id,
                                     )
+                                    logger.warning(
+                                        "[BookingDiag] proposal_prepared session=%s turn_id=%s proposal_id=%s "
+                                        "state=%s project_id=%s date=%s time=%s",
+                                        self.session_id,
+                                        self._active_turn_id,
+                                        gate.proposal_id,
+                                        gate.state,
+                                        call_args.get("project_id"),
+                                        call_args.get("visit_date"),
+                                        call_args.get("visit_time"),
+                                    )
 
                                     summary = (
-                                        f"Your requested visit is to "
-                                        f"{call_args['property_name']} "
-                                        f"on {call_args['visit_date']} "
-                                        f"at {call_args['visit_time']}. "
-                                        "Shall I confirm your appointment?"
+                                        "Please say 'Yes' or 'Confirmed' to finalize your visit."
+                                        if already_awaiting
+                                        else (
+                                            f"Your requested visit is to "
+                                            f"{call_args['property_name']} "
+                                            f"on {call_args['visit_date']} "
+                                            f"at {call_args['visit_time']}. "
+                                            "Shall I confirm your appointment?"
+                                        )
                                     )
 
                                     tool_resp = AgentToolResponse(
@@ -1935,16 +2189,24 @@ class VoiceSessionOrchestrator:
                             except Exception as parse_err:
                                 logger.warning(f"Could not update session state requirements: {parse_err}")
 
-                        elif tool_req.tool_name == "search_properties":
-                            self.session_state.last_search_criteria = tool_req.arguments
-                            props = tool_resp.data.get("properties") or tool_resp.data.get("exact_matches") or []
-                            if props:
-                                top_3 = props[:3]
-                                self.session_state.set_recommended_properties(top_3)
-                                for p in top_3:
-                                    dpid = str(p.get("project_id") or p.get("Project_ID") or "").strip()
-                                    if dpid and dpid not in self.session_state.displayed_property_ids:
-                                        self.session_state.displayed_property_ids.append(dpid)
+                        elif tool_req.tool_name in {"search_properties", "query_active_dataset", "query_business_dataset"}:
+                            props = tool_resp.data.get("properties") or tool_resp.data.get("exact_matches") or tool_resp.data.get("records") or []
+                            top_3 = props[:3]
+                            if props or tool_resp.data.get("total_matches") == 0 or tool_req.tool_name == "search_properties":
+                                all_matches = tool_resp.data.get("all_matches") or props
+                                price_summary = tool_resp.data.get("price_summary")
+                                total_matches = tool_resp.data.get("total_matches")
+                                self.session_state.set_search_context(
+                                    criteria=tool_req.arguments,
+                                    recommended=top_3,
+                                    all_matches=all_matches,
+                                    price_summary=price_summary,
+                                    total_matches=total_matches,
+                                )
+                            for p in top_3:
+                                dpid = str(p.get("project_id") or p.get("Project_ID") or "").strip()
+                                if dpid and dpid not in self.session_state.displayed_property_ids:
+                                    self.session_state.displayed_property_ids.append(dpid)
                             for p in props:
                                 uid_str = p.get("unit_id") or p.get("project_id")
                                 if uid_str:
@@ -2029,6 +2291,9 @@ class VoiceSessionOrchestrator:
                     )
 
                 elif evt.event_type == VoiceEventType.INTERRUPTED:
+                    self._pending_user_transcript = ""
+                    self._pending_user_turn_id = None
+                    self._pending_provider_user_turn_id = None
                     self.booking_confirmation.clear()
                     await send_text(json.dumps({"type": "interrupted"}))
 

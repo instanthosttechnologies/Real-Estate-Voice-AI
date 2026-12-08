@@ -320,13 +320,47 @@ async def voice_websocket_endpoint(
         audio_frames_received = 0
 
         # 4. Bidirectional Ingestion Loop
+        client_disconnected = False
         while True:
             if not orchestrator.is_active or (pipeline_task.done() and not pipeline_task.cancelled()):
                 logger.info(f"[VoiceWS] Session {session_id[:8]}... is no longer active. Halting audio ingestion.")
+                try:
+                    await websocket.send_text(json.dumps({
+                        "type": "session_ended",
+                        "session_id": session_id,
+                        "recoverable": True,
+                        "reason": "Voice stream ended.",
+                    }))
+                except Exception:
+                    pass
                 break
 
-            msg = await websocket.receive()
+            receive_task = asyncio.create_task(websocket.receive())
+            done, pending = await asyncio.wait(
+                {receive_task, pipeline_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if pipeline_task in done and receive_task not in done:
+                receive_task.cancel()
+                try:
+                    await receive_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+                logger.info(f"[VoiceWS] Pipeline ended for session {session_id[:8]}... notifying client.")
+                try:
+                    await websocket.send_text(json.dumps({
+                        "type": "session_ended",
+                        "session_id": session_id,
+                        "recoverable": True,
+                        "reason": "Voice stream ended.",
+                    }))
+                except Exception:
+                    pass
+                break
+
+            msg = receive_task.result()
             if msg.get("type") == "websocket.disconnect":
+                client_disconnected = True
                 logger.info(
                     f"[VoiceWS] Client disconnected from session {session_id[:8]}... "
                     f"Total audio frames received: {audio_frames_received}"
@@ -426,6 +460,11 @@ async def voice_websocket_endpoint(
         except Exception as e:
             logger.warning(f"Error closing orchestrator for {session_id}: {e}")
         finally:
+            if not locals().get("client_disconnected", False):
+                try:
+                    await websocket.close(code=1000, reason="Voice session ended")
+                except Exception:
+                    pass
             if hasattr(driver, "release_session"):
                 driver.release_session(session_id)
             db.close()

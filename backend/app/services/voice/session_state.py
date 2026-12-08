@@ -30,6 +30,9 @@ class SessionState(BaseModel):
     viewed_properties: List[uuid.UUID] = Field(default_factory=list)
     compared_properties: List[uuid.UUID] = Field(default_factory=list)
     last_search_criteria: Optional[Dict[str, Any]] = None
+    last_search_all_matches: List[Dict[str, Any]] = Field(default_factory=list)
+    last_search_price_summary: Optional[Dict[str, Any]] = None
+    last_search_total_matches: int = 0
     recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     displayed_property_ids: List[str] = Field(default_factory=list)
     rejected_property_ids: List[str] = Field(default_factory=list)
@@ -41,6 +44,63 @@ class SessionState(BaseModel):
     is_active: bool = True
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     last_updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def set_search_context(
+        self,
+        *,
+        criteria: Optional[Dict[str, Any]],
+        recommended: List[Dict[str, Any]],
+        all_matches: Optional[List[Dict[str, Any]]] = None,
+        price_summary: Optional[Dict[str, Any]] = None,
+        total_matches: Optional[int] = None,
+    ) -> None:
+        """Persist complete filtered search context independently of displayed cards."""
+        self.last_search_criteria = dict(criteria or {})
+        self.last_search_all_matches = list(all_matches or [])
+        self.last_search_price_summary = dict(price_summary) if price_summary else None
+        self.last_search_total_matches = (
+            int(total_matches)
+            if total_matches is not None
+            else len(self.last_search_all_matches or recommended)
+        )
+        self.recommended_properties = list(recommended[:3])
+        if self.last_search_total_matches == 0:
+            self.selected_property = None
+        elif self.recommended_properties:
+            if not self.selected_property:
+                self.selected_property = self.recommended_properties[0]
+            else:
+                sel_id = str(
+                    self.selected_property.get("project_id")
+                    or self.selected_property.get("unit_id")
+                    or ""
+                ).strip().lower()
+                match_ids = {
+                    str(p.get("project_id") or p.get("unit_id") or "").strip().lower()
+                    for p in (self.last_search_all_matches or self.recommended_properties)
+                }
+                if sel_id and sel_id not in match_ids:
+                    self.selected_property = self.recommended_properties[0]
+        self.last_updated_at = datetime.now(timezone.utc)
+
+    def resolve_price_extremum(self, kind: str) -> Optional[Dict[str, Any]]:
+        """Resolve highest or lowest priced property from full filtered inventory and select it."""
+        if not self.last_search_price_summary:
+            return None
+        key = "highest_price" if kind == "highest" else "lowest_price"
+        target = self.last_search_price_summary.get(key)
+        if not target:
+            return None
+        target_id = str(target.get("project_id") or "").strip().lower()
+        for prop in self.last_search_all_matches or self.recommended_properties:
+            pid = str(prop.get("project_id") or prop.get("unit_id") or "").strip().lower()
+            if target_id and pid == target_id:
+                self.selected_property = prop
+                self.last_updated_at = datetime.now(timezone.utc)
+                return prop
+        self.selected_property = dict(target)
+        self.last_updated_at = datetime.now(timezone.utc)
+        return self.selected_property
 
     def set_recommended_properties(self, props: List[Dict[str, Any]]) -> None:
         """Stores up to 3 recommended properties for quick ordinal and checkbox selection."""
@@ -63,12 +123,18 @@ class SessionState(BaseModel):
         return None
 
     def select_property_by_id(self, project_id: str) -> Optional[Dict[str, Any]]:
-        """Selects a property by Project_ID or matching name."""
+        """Selects a property by Project_ID or matching name across recommended and full search matches."""
         pid_clean = str(project_id).strip().lower()
-        for prop in self.recommended_properties:
+        seen: set[int] = set()
+        candidates: List[Dict[str, Any]] = []
+        for prop in list(self.recommended_properties) + list(self.last_search_all_matches):
+            if id(prop) not in seen:
+                seen.add(id(prop))
+                candidates.append(prop)
+        for prop in candidates:
             cur_id = str(prop.get("project_id") or prop.get("unit_id") or "").strip().lower()
             cur_name = str(prop.get("project_name") or prop.get("property_name") or "").strip().lower()
-            if pid_clean == cur_id or pid_clean == cur_name or pid_clean in cur_name:
+            if pid_clean == cur_id or pid_clean == cur_name or (pid_clean and pid_clean in cur_name):
                 self.selected_property = prop
                 self.last_updated_at = datetime.now(timezone.utc)
                 return prop

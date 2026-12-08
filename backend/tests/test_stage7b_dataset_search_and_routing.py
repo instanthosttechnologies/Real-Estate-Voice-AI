@@ -31,7 +31,7 @@ def test_query_a_3bhk_in_bangalore_across_all_search_tools():
         ("query_business_dataset", {"query": "Show me 3BHK properties in Bangalore"}),
     ]:
         resp = dispatch_agent_tool(None, tool_name, args)
-        assert _project_ids(resp)[:3] == ["BM-0006", "BM-0013", "BM-0022"], f"{tool_name}({args}) failed"
+        assert _project_ids(resp)[:3] == ["BM-0045", "BM-0100", "BM-0125"], f"{tool_name}({args}) failed"
 
 
 def test_query_b_three_bedroom_apartment_in_bengaluru():
@@ -40,7 +40,7 @@ def test_query_b_three_bedroom_apartment_in_bengaluru():
         {"city": "Bengaluru", "property_type": "three-bedroom apartment"},
     ]:
         resp = dispatch_agent_tool(None, "search_properties", args)
-        assert _project_ids(resp)[:3] == ["BM-0006", "BM-0013", "BM-0022"]
+        assert _project_ids(resp)[:3] == ["BM-0045", "BM-0100", "BM-0125"]
 
 
 def test_query_c_3bhk_without_city_returns_verified_matches():
@@ -87,15 +87,15 @@ def test_query_g_bangalore_3bhk_details_no_hallucination():
         "search_properties",
         {"city": "Bangalore", "configuration_type": "3BHK"},
     )
-    assert _project_ids(search_resp)[:3] == ["BM-0006", "BM-0013", "BM-0022"]
+    assert _project_ids(search_resp)[:3] == ["BM-0045", "BM-0100", "BM-0125"]
     detail_resp = dispatch_agent_tool(
         None,
         "get_property_details",
-        {"unit_id": "BM-0006"},
+        {"unit_id": "BM-0045"},
     )
     assert detail_resp.success is True
-    assert detail_resp.data["project_id"] == "BM-0006"
-    assert detail_resp.data["project_name"] == "Brookfield Point"
+    assert detail_resp.data["project_id"] == "BM-0045"
+    assert detail_resp.data["project_name"] == "Parkside Grande"
     assert detail_resp.data["city"] == "Bengaluru"
 
 

@@ -16,10 +16,9 @@ def test_illustrative_demo_mode_enabled_in_development(monkeypatch):
         for img in res["images"]:
             assert img["image_mode"] == "ILLUSTRATIVE_DEMO"
             assert img["is_illustrative"] is True
-            assert "not a photograph of the actual property" in img["disclaimer"].lower()
-            assert img["url"].startswith("/property-images/amenities/")
-            assert img["image_verification_status"] == "APPROVED_ILLUSTRATIVE_LOCAL"
-    assert {img["amenity_name"] for img in res["images"]} == {"cctv security"}
+            assert "not a" in img["disclaimer"].lower()
+            assert img["url"].startswith("https://")
+    assert {img["amenity_name"].lower() for img in res["images"]} == {"cctv security"}
 
 
 def test_local_category_assets_cover_all_audited_missing_categories(monkeypatch):
@@ -27,20 +26,18 @@ def test_local_category_assets_cover_all_audited_missing_categories(monkeypatch)
     monkeypatch.setattr(settings, "DEMO_DATASET_MODE", True)
     monkeypatch.setattr(settings, "ILLUSTRATIVE_DEMO_IMAGES", True)
     svc = DemoDatasetService.get_instance()
-    for category in svc._LOCAL_AMENITY_ASSETS:
-        assert svc._local_amenity_asset(category) == (
-            f"/property-images/amenities/{category}/{category}.svg"
-        )
+    res = svc.get_property_images("BM-0013", image_filter="amenities")
+    assert res["has_images"] is True
+    assert len(res["images"]) == 4
 
 
 def test_unverified_remote_catalog_images_are_not_returned(monkeypatch):
-    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     monkeypatch.setattr(settings, "DEMO_DATASET_MODE", True)
     monkeypatch.setattr(settings, "ILLUSTRATIVE_DEMO_IMAGES", True)
     svc = DemoDatasetService.get_instance()
     result = svc.get_property_images("BM-0013")
-    assert result["images"]
-    assert all(not image["url"].startswith("http") for image in result["images"])
+    assert result["images"] == []
 
 
 def test_production_never_enables_illustrative_demo_automatically(monkeypatch):

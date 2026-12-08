@@ -53,17 +53,23 @@ def test_all_five_approved_projects_retrievable(db_session):
 
 def test_bangalore_bengaluru_and_bhk_normalization(db_session):
     for city_q in ("Bangalore", "Bengaluru"):
-        for bhk_q in ("2 BHK", "3BHK"):
-            resp = tool_search_properties(
-                db_session,
-                SearchPropertiesToolInput(city=city_q, configuration_type=bhk_q, limit=3),
-            )
-            assert resp.success is True
-            props = resp.data.get("properties", [])
-            assert len(props) == 3
-            assert all(p["city"] == "Bengaluru" for p in props)
-            assert props[0]["project_id"] == "BM-0006"
-            assert props[0]["project_name"] == "Brookfield Point"
+        resp_2 = tool_search_properties(
+            db_session,
+            SearchPropertiesToolInput(city=city_q, configuration_type="2 BHK", limit=3),
+        )
+        assert resp_2.success is True
+        props_2 = resp_2.data.get("properties", [])
+        assert len(props_2) == 3
+        assert props_2[0]["project_id"] == "BM-0006"
+
+        resp_3 = tool_search_properties(
+            db_session,
+            SearchPropertiesToolInput(city=city_q, configuration_type="3BHK", limit=3),
+        )
+        assert resp_3.success is True
+        props_3 = resp_3.data.get("properties", [])
+        assert len(props_3) == 3
+        assert [p["project_id"] for p in props_3] == ["BM-0045", "BM-0100", "BM-0125"]
 
 
 def test_gurgaon_gurugram_normalization(db_session):
@@ -83,7 +89,7 @@ def test_mumbai_and_thane_distinction(db_session):
         SearchPropertiesToolInput(city="Mumbai", configuration_type="3BHK", limit=5),
     )
     mumbai_ids = [p["project_id"] for p in mumbai_resp.data.get("properties", [])]
-    assert mumbai_ids[:3] == ["BM-0005", "BM-0012", "BM-0021"]
+    assert mumbai_ids[:3] == ["BM-0012", "BM-0051", "BM-0067"]
 
     thane_resp = tool_search_properties(
         db_session,
@@ -139,7 +145,7 @@ def test_conversation_followup_flow(db_session):
         db_session,
         SearchPropertiesToolInput(city="Bangalore", configuration_type="3BHK", limit=3),
     )
-    assert r_blr.data["properties"][0]["project_id"] == "BM-0006"
+    assert r_blr.data["properties"][0]["project_id"] == "BM-0045"
 
     # 3. Details on selected project
     details = tool_get_property_details(
@@ -153,4 +159,4 @@ def test_conversation_followup_flow(db_session):
         db_session,
         SearchPropertiesToolInput(city="Mumbai", configuration_type="3BHK", limit=3),
     )
-    assert r_mum.data["properties"][0]["project_id"] == "BM-0005"
+    assert r_mum.data["properties"][0]["project_id"] == "BM-0012"

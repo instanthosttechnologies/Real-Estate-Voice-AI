@@ -1513,6 +1513,13 @@ class DemoDatasetService:
                 "success": False,
                 "error": f"Property '{ident}' was not found in the active catalog.",
             }
+        is_prod = str(getattr(settings, "ENVIRONMENT", "")).strip().lower() == "production"
+        is_synthetic = str(proj.get("Record_Type") or "").strip().lower() == "synthetic_development"
+        if (is_prod or is_synthetic) and not self._is_publishable_project(proj) and not self._development_preview_enabled():
+            return {
+                "success": False,
+                "error": f"Property '{ident}' is not available in the published catalog.",
+            }
 
         pid = str(proj.get("Project_ID") or ident).strip()
         pname = str(proj.get("Project_Name") or pid).strip()
@@ -1619,8 +1626,13 @@ class DemoDatasetService:
             return "FRONT_ELEVATION"
         if "all property images" in f_low or f_low in {"all", "all images", "all photos", "all available photos", "all_images_explicit"}:
             return "ALL_IMAGES_EXPLICIT"
-        if ("exterior" in f_low and "interior" in f_low) or f_low == "exterior_interior":
+        has_ext = any(tok in f_low for tok in ("exterior", "exteriors", "outside"))
+        has_int = any(tok in f_low for tok in ("interior", "interiors", "inside"))
+        has_fe = "front elevation" in f_low or "front_elevation" in f_low
+        if (has_ext and has_int) or f_low == "exterior_interior":
             return "EXTERIOR_AND_INTERIOR"
+        if has_fe and has_int:
+            return "FRONT_ELEVATION_AND_INTERIOR"
         if "swimming pool" in f_low or f_low == "pool":
             return "SWIMMING_POOL"
         if "gym" in f_low or "fitness" in f_low:
@@ -1735,6 +1747,7 @@ class DemoDatasetService:
                 (
                     image_url,
                     str(image.get("Image_Category") or "").lower(),
+                    str(image.get("Image_Role") or "").lower(),
                     str(image.get("Amenity_Name") or "").lower()
                     if str(image.get("Image_Category") or "").lower() == "amenity"
                     else "",
@@ -1845,6 +1858,8 @@ class DemoDatasetService:
                 pass  # Return all available verified categories
             elif image_intent == "EXTERIOR_AND_INTERIOR":
                 image_items = [item for item in image_items if item.get("category") in {"exterior", "interior"}]
+            elif image_intent == "FRONT_ELEVATION_AND_INTERIOR":
+                image_items = [item for item in image_items if item.get("category") in {"front_elevation", "interior"}]
             elif image_intent == "EXTERIOR":
                 image_items = [item for item in image_items if item.get("category") == "exterior"]
             elif image_intent == "INTERIOR":
@@ -1895,6 +1910,8 @@ class DemoDatasetService:
                 image_items = filtered
 
         urls_only = [item["url"] for item in image_items]
+        unique_url_count = len(set(urls_only))
+        reference_count = len(image_items)
         unavailable_amenities = [
             str(image.get("Amenity_Name") or image.get("Image_Role") or "").strip()
             for image in self.project_images.get(proj_id, [])
@@ -1929,7 +1946,9 @@ class DemoDatasetService:
             "developer_name": developer,
             "city": city,
             "locality": locality,
-            "total_images": len(image_items),
+            "total_images": reference_count,
+            "reference_count": reference_count,
+            "unique_url_count": unique_url_count,
             "images": image_items,
             "image_urls": urls_only,
             "missing_photo_project_ids": [] if image_items else [proj_id],
@@ -1944,9 +1963,13 @@ class DemoDatasetService:
             "official_url": official_url,
             "message": (
                 (
-                    f"Showing {len(image_items)} illustrative reference pictures for {project_name}."
+                    (
+                        f"Showing {reference_count} reference photos ({unique_url_count} unique) for {project_name}."
+                        if reference_count != unique_url_count
+                        else f"Showing {reference_count} reference photos for {project_name}."
+                    )
                     if is_updated
-                    else f"Displaying {len(image_items)} verified official photographs for {project_name}."
+                    else f"Displaying {reference_count} verified official photographs for {project_name}."
                 )
                 if image_items else (unavailable_reason or f"Photos unavailable for property ID {proj_id} ({project_name}).")
             ),

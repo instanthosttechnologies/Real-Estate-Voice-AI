@@ -1,13 +1,14 @@
 import copy
 import re
+import uuid
 from time import monotonic
 from typing import Any, Optional
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
 class BookingConfirmationGate:
-    """Session-scoped approval for one immutable appointment request."""
+    """Session-scoped approval state machine for one immutable appointment request."""
 
     CONFIRMATION_QUESTION = "Shall I confirm your appointment?"
 
@@ -19,8 +20,12 @@ class BookingConfirmationGate:
         "ok",
         "confirm",
         "confirmed",
+        "yeah confirmed",
+        "yes confirmed",
         "please confirm",
+        "perfect confirm it",
         "yes confirm",
+        "yeah confirm",
         "yes please confirm",
         "confirm it",
         "yes confirm it",
@@ -35,6 +40,9 @@ class BookingConfirmationGate:
         "yes please book it",
         "yes that is correct",
         "yeah confirm book this",
+        "yeah book this confirm",
+        "yes book this confirm",
+        "book this confirm",
         "yes book this",
         "yes please book this",
         "yeah book this",
@@ -55,16 +63,24 @@ class BookingConfirmationGate:
     NEGATIVE_OR_CHANGE = re.compile(
         r"\b(?:no|not|never|wait|hold on|cancel|stop|change|changed|"
         r"move|reschedule|different|another|instead|think|later|maybe|"
-        r"what if|but)\b"
+        r"what if|but|cannot|cant|dont|wont|didnt|wouldnt|shouldnt|couldnt|isnt|arent)\b"
     )
 
     def __init__(self):
+        self.state: str = "IDLE"
+        self.proposal_id: Optional[str] = None
         self.pending: Optional[dict[str, Any]] = None
         self.created_at = 0.0
+        self.created_at_utc: Optional[datetime] = None
+        self.expires_at_utc: Optional[datetime] = None
         self.proposed_turn = None
         self.confirmation_asked = False
         self.approved_turn = None
+        self._assistant_buffers: dict[str, str] = {}
         self.max_age_seconds = 180
+        self.last_rejection_reason: Optional[str] = None
+        self.last_classification: Optional[str] = None
+        self.last_normalized_text: Optional[str] = None
 
     @staticmethod
     def normalize(text: str) -> str:
@@ -72,6 +88,20 @@ class BookingConfirmationGate:
 
         value = re.sub(r"\bit's\b", "it is", value)
         value = re.sub(r"\bthat's\b", "that is", value)
+        value = re.sub(r"\bdon't\b", "do not", value)
+        value = re.sub(r"\bwon't\b", "will not", value)
+        value = re.sub(r"\bcan't\b", "cannot", value)
+        value = re.sub(r"\bdidn't\b", "did not", value)
+        value = re.sub(r"\bwouldn't\b", "would not", value)
+        value = re.sub(r"\bshouldn't\b", "should not", value)
+        value = re.sub(r"\bcouldn't\b", "could not", value)
+        value = re.sub(r"\bisn't\b", "is not", value)
+        value = re.sub(r"\baren't\b", "are not", value)
+        value = re.sub(r"\bhaven't\b", "have not", value)
+        value = re.sub(r"\bhasn't\b", "has not", value)
+
+        # Collapse accidental spaces around colons in clock times (e.g., "04: 00 PM" -> "04:00 PM").
+        value = re.sub(r"\b(\d{1,2})\s*:\s*(\d{2})\b", r"\1:\2", value)
 
         # Nova Sonic may transcribe AM/PM as separate letters.
         value = re.sub(
@@ -194,11 +224,37 @@ class BookingConfirmationGate:
         return date_was_read_back and time_was_read_back
 
     def clear(self) -> None:
+        self.state = "IDLE"
+        self.proposal_id = None
         self.pending = None
         self.created_at = 0.0
+        self.created_at_utc = None
+        self.expires_at_utc = None
         self.proposed_turn = None
         self.confirmation_asked = False
         self.approved_turn = None
+        self._assistant_buffers.clear()
+
+    def mark_checking_availability(self) -> None:
+        if self.state in {"IDLE", "FAILED", "CANCELLED", "CONFIRMED"}:
+            self.state = "CHECKING_AVAILABILITY"
+
+    def mark_confirmed(self) -> None:
+        self.state = "CONFIRMED"
+        self.pending = None
+        self.confirmation_asked = False
+
+    def mark_failed(self) -> None:
+        self.state = "FAILED"
+        self.pending = None
+        self.confirmation_asked = False
+
+    def mark_cancelled(self) -> None:
+        self.state = "CANCELLED"
+        self.pending = None
+        self.confirmation_asked = False
+        self.approved_turn = None
+        self._assistant_buffers.clear()
 
     def expired(self) -> bool:
         return (
@@ -208,21 +264,64 @@ class BookingConfirmationGate:
         )
 
     def prepare(self, arguments, turn_id):
+        if self.state in {"COMMITTING", "CONFIRMED"} or self.approved_turn is not None:
+            return
+        # Do not overwrite an identical active proposal that is already awaiting confirmation.
+        if (
+            self.pending is not None
+            and self.state == "AWAITING_CONFIRMATION"
+            and not self.expired()
+            and str(self.pending.get("project_id") or "") == str(arguments.get("project_id") or "")
+            and str(self.pending.get("visit_date") or "") == str(arguments.get("visit_date") or "")
+            and str(self.pending.get("visit_time") or "") == str(arguments.get("visit_time") or "")
+        ):
+            self.proposed_turn = turn_id
+            return
         self.clear()
 
+        self.state = "AWAITING_CONFIRMATION"
+        self.proposal_id = uuid.uuid4().hex[:12]
+        now_utc = datetime.now(timezone.utc)
+        self.created_at_utc = now_utc
+        self.expires_at_utc = now_utc + timedelta(seconds=self.max_age_seconds)
         self.pending = copy.deepcopy(arguments)
+        self.pending["proposal_id"] = self.proposal_id
+        self.pending["created_at"] = now_utc.isoformat()
+        self.pending["expires_at"] = self.expires_at_utc.isoformat()
+        self.pending["execution_status"] = self.state
+        if " - " in str(self.pending.get("visit_time") or ""):
+            parts = [p.strip() for p in str(self.pending["visit_time"]).split("-", 1)]
+            self.pending.setdefault("start_time", parts[0])
+            self.pending.setdefault("end_time", parts[1])
         self.created_at = monotonic()
         self.proposed_turn = turn_id
+        self.last_rejection_reason = None
 
     def observe_assistant(self, text, turn_id):
         if self.expired():
             self.clear()
 
-        if self.pending is None:
+        if self.pending is None or self.state != "AWAITING_CONFIRMATION":
             return
 
         if turn_id != self.proposed_turn:
             return
+
+        chunk = str(text or "").strip()
+        if not chunk:
+            return
+
+        turn_key = str(turn_id or "")
+        prev = self._assistant_buffers.get(turn_key, "")
+        if not prev:
+            combined = chunk
+        elif chunk.startswith(prev):
+            combined = chunk
+        elif prev.endswith(chunk) or chunk in prev:
+            combined = prev
+        else:
+            combined = f"{prev} {chunk}"
+        self._assistant_buffers[turn_key] = combined
 
         question = self.normalize(
             self.pending.get(
@@ -231,7 +330,7 @@ class BookingConfirmationGate:
             )
         )
 
-        normalized = self.normalize(text)
+        normalized = self.normalize(combined)
 
         original_read_back = True
         original = self.pending.get("original_appointment")
@@ -249,22 +348,29 @@ class BookingConfirmationGate:
             self.confirmation_asked = True
 
     def observe_customer(self, text, turn_id) -> bool:
+        self.last_rejection_reason = None
+        self.last_classification = None
         if self.expired():
+            self.last_rejection_reason = "proposal_expired"
             self.clear()
 
         if self.pending is None:
+            self.last_rejection_reason = self.last_rejection_reason or "no_pending_proposal"
             return False
 
         if not self.confirmation_asked:
+            self.last_rejection_reason = "confirmation_not_asked"
             self.clear()
             return False
 
         if turn_id == self.proposed_turn:
+            self.last_rejection_reason = "same_turn_as_proposal"
             return False
 
         normalized = " ".join(
             self.normalize(text).split()
         )
+        self.last_normalized_text = normalized
 
         raw_text = str(text or "").strip().lower()
         action = self.pending.get("action")
@@ -299,11 +405,38 @@ class BookingConfirmationGate:
         )
 
         if explicit_approval and not self.NEGATIVE_OR_CHANGE.search(normalized) and "?" not in raw_text:
+            self.last_classification = "positive"
+            self.last_rejection_reason = None
             self.approved_turn = turn_id
             return True
 
+        # Non-negative soft acknowledgements (e.g. "Perfect.", "Alright.", "Sounds good.")
+        # must not approve a booking, nor should they destroy an active pending proposal.
+        soft_ack = normalized in {
+            "perfect",
+            "alright",
+            "all right",
+            "sounds good",
+            "great",
+            "fine",
+            "good",
+            "nice",
+        }
+        if soft_ack and not self.NEGATIVE_OR_CHANGE.search(normalized) and "?" not in raw_text:
+            self.last_classification = "soft_ack"
+            self.last_rejection_reason = "soft_acknowledgement_only"
+            return False
+
+        if self.NEGATIVE_OR_CHANGE.search(normalized):
+            self.last_classification = "negative_or_change"
+            self.last_rejection_reason = "negative_or_change"
+            self.mark_cancelled()
+            return False
+
         # Any correction, rejection or unrelated response
         # invalidates the previous request.
+        self.last_classification = "other"
+        self.last_rejection_reason = "not_explicit_approval"
         self.clear()
         return False
 
@@ -321,7 +454,8 @@ class BookingConfirmationGate:
 
         approved = copy.deepcopy(self.pending)
 
-        # Approval is single-use.
+        # Approval is single-use; transition to COMMITTING until persistence settles.
         self.clear()
+        self.state = "COMMITTING"
 
         return approved

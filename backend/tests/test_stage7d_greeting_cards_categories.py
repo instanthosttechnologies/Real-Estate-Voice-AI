@@ -83,7 +83,7 @@ def test_unapproved_representative_images_rejected_for_prj_056():
 def test_bangalore_3bhk_identifies_prj_056():
     resp = dispatch_agent_tool(None, "search_properties", {"city": "Bangalore", "configuration_type": "3BHK"})
     assert resp.success is True
-    assert [p["project_id"] for p in resp.data["properties"]][:3] == ["BM-0006", "BM-0013", "BM-0022"]
+    assert [p["project_id"] for p in resp.data["properties"]][:3] == ["BM-0045", "BM-0100", "BM-0125"]
 
 
 def test_property_categories_derived_from_dataset_without_invention():
