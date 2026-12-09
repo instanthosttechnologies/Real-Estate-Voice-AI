@@ -1,0 +1,7 @@
+# Known Limitations
+
+1. **Reminder Delivery Channel:** `dispatch_due_reminders()` in `backend/app/services/real_estate/appointment_booking_service.py` processes 24-hour and 1-hour reminders and records internal SQLite delivery status/audit logs. External SMS, email, or WhatsApp reminder delivery is **not** implemented or enabled in this build.
+2. **PostgreSQL Live Tests Skipped:** 7 tests in `backend/tests/test_postgresql_live.py` are skipped because no local PostgreSQL service is running; Development uses the persistent SQLite database.
+3. **Offline Browser Automation:** Neither Python Playwright nor Node Playwright is installed in this environment, so live DOM/browser PDF rendering and microphone audio latency remain pending manual live acceptance (`LIVE_ACCEPTANCE_CHECKLIST.md`).
+4. **Synthetic Demo Inventory & Reference Photos:** `BrainMagic_RealEstate_Updated.xlsx` contains 200 synthetic Development properties and 1,776 reference image slots (including shared exterior URLs such as `BM-0013` Southpoint Court's 2 exterior slots sharing 1 URL). These must not be misrepresented as independently verified real-world listings.
+5. **Strict Voice-Only Customer Portal:** By architectural design (`frontend/test/frontend_verification.mjs`), `customer/page.tsx` prohibits `<input type="text|email|search|password">` and `<textarea>` elements; reschedule/cancel modals use `<input type="date">` and `<select>` controls.
