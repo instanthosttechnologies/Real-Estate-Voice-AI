@@ -393,3 +393,22 @@ runTest("VoiceClient maintains continuous audio capture without speaking-duratio
   assert.strictEqual(transmittedBuffers.length, 750, "All audio frames must reach the duplex transmission buffer");
 });
 
+// ----------------------------------------------------------------------------
+// TEST 7 & 8: Session Expiration & Text-Without-Audio Error Stay Out of CONNECTING
+// ----------------------------------------------------------------------------
+runTest("VoiceClient closes with 1000 on session_completed and never auto-reconnects from completed or error", () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const src = fs.readFileSync(path.join(__dirname, "../src/lib/voice-client.ts"), "utf8");
+  assert(src.includes("this.sessionCompleted = true;"), "session_completed must mark sessionCompleted");
+  assert(src.includes('this.ws.close(1000, "Session completed")'), "session_completed must close WS with code 1000");
+  assert(
+    /!this\.sessionCompleted\s*&&\s*this\.state\s*!==\s*"completed"\s*&&\s*this\.state\s*!==\s*"error"/.test(src),
+    "ws.onclose must not reconnect after session_completed or error state",
+  );
+  assert(
+    src.includes("Assistant text arrived without audio output") &&
+      /this\.manualStop\s*=\s*true;\s*this\.setState\("error"\);/.test(src),
+    "Text-without-audio watchdog must set manualStop and remain in error state",
+  );
+});
+

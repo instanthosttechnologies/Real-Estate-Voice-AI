@@ -368,6 +368,13 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
   });
 
   // Handle Token Expiration and Rotation
+  if (response.status === 401 && !session?.refreshToken) {
+    clearStoredSession();
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    }
+    return response;
+  }
   if (response.status === 401 && session?.refreshToken) {
     if (!isRefreshing) {
       isRefreshing = true;

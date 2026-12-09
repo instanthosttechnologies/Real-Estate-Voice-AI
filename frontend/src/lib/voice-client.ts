@@ -30,6 +30,9 @@ export interface VoiceClientOptions {
   onDriverModeChange?: (mode: "mock" | "nova_sonic") => void;
   language?: string;
   voiceId?: string;
+  echoGracePeriodMs?: number;
+  bargeInRmsThreshold?: number;
+  bargeInConsecutiveFrames?: number;
 }
 
 export class VoiceClient {
@@ -68,6 +71,21 @@ export class VoiceClient {
   private silenceFramesSentCount = 0;
   private lastErrorCode: string | null = null;
   private lifecyclePhase: "idle" | "connecting" | "streaming" | "completed" | "error" = "idle";
+  private echoGracePeriodMs = 800;
+  private bargeInRmsThreshold = 0.15;
+  private bargeInConsecutiveFrames = 3;
+  private audioChunksReceived = 0;
+  private audioBytesReceived = 0;
+  private audioBuffersScheduled = 0;
+  private audioBuffersCompleted = 0;
+  private audioBuffersCancelled = 0;
+  private scheduledPlaybackDurationSec = 0;
+  private audioDecodeFailures = 0;
+  private localBargeInTriggers = 0;
+  private providerInterruptTriggers = 0;
+  private lastStopPlaybackReason: string | null = null;
+  private lastWsCloseCode: number | null = null;
+  private lastWsCloseReason: string | null = null;
 
   private sessionId: string;
   private accessToken: string;
@@ -92,6 +110,7 @@ export class VoiceClient {
   private manualStop: boolean = false;
   private reconnectAttempts: number = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private sessionCompleted: boolean = false;
 
   constructor(options: VoiceClientOptions) {
     this.sessionId = options.sessionId;
@@ -112,6 +131,9 @@ export class VoiceClient {
     this.onDriverModeChange = options.onDriverModeChange;
     if (options.language) this.language = options.language;
     if (options.voiceId) this.voiceId = options.voiceId;
+    if (typeof options.echoGracePeriodMs === "number") this.echoGracePeriodMs = options.echoGracePeriodMs;
+    if (typeof options.bargeInRmsThreshold === "number") this.bargeInRmsThreshold = options.bargeInRmsThreshold;
+    if (typeof options.bargeInConsecutiveFrames === "number") this.bargeInConsecutiveFrames = options.bargeInConsecutiveFrames;
   }
 
   private setState(state: VoiceState) {
@@ -237,6 +259,9 @@ export class VoiceClient {
       this.reconnectTimer = null;
     }
     this.manualStop = false;
+    this.sessionCompleted = false;
+    this.assistantTextSeenInTurn = false;
+    this.assistantAudioSeen = false;
     this.conversationStartPerf = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.setState("connecting");
 
@@ -275,22 +300,31 @@ export class VoiceClient {
 
     const targetUrl = `${this.wsUrl}/${this.sessionId}`;
     console.info(`[VoiceStartDiag] voice_client_start_called websocket_open_attempted url=${targetUrl}`);
-    this.ws = new WebSocket(targetUrl);
-    this.ws.binaryType = "arraybuffer";
-    this.ws.onopen = () => {
+    const socket = new WebSocket(targetUrl);
+    this.ws = socket;
+    socket.binaryType = "arraybuffer";
+    socket.onopen = () => {
+      if (this.ws !== socket) return;
       console.info(`[VoiceStartDiag] websocket_connected url=${targetUrl}`);
-      this.ws?.send(JSON.stringify({
+      socket.send(JSON.stringify({
         type: "auth", token: this.accessToken, language: this.language, voice_id: this.voiceId,
       }));
     };
-    this.ws.onmessage = async (event) => {
+    socket.onmessage = async (event) => {
+      if (this.ws !== socket) return;
       if (event.data instanceof ArrayBuffer) {
         this.playAudioChunk(event.data);
         return;
       }
+      if (typeof Blob !== "undefined" && event.data instanceof Blob) {
+        const buf = await event.data.arrayBuffer();
+        this.playAudioChunk(buf);
+        return;
+      }
       try { this.handleControlMessage(JSON.parse(event.data)); } catch { /* ignore malformed frames */ }
     };
-    this.ws.onerror = () => {
+    socket.onerror = () => {
+      if (this.ws !== socket) return;
       console.error(`[VoiceStartDiag] websocket_error url=${targetUrl}`);
       if (this.initTimeoutTimer) clearTimeout(this.initTimeoutTimer);
       this.initTimeoutTimer = null;
@@ -298,7 +332,10 @@ export class VoiceClient {
       this.setState("error");
       this.onError?.(`Voice server unreachable: Could not connect to WebSocket at ${targetUrl}.`);
     };
-    this.ws.onclose = (event) => {
+    socket.onclose = (event) => {
+      if (this.ws !== socket) return;
+      this.lastWsCloseCode = event.code;
+      this.lastWsCloseReason = event.reason || null;
       console.warn(`[VoiceStartDiag] websocket_closed code=${event.code} clean=${event.wasClean}`);
       if (this.initTimeoutTimer) clearTimeout(this.initTimeoutTimer);
       this.initTimeoutTimer = null;
@@ -311,6 +348,9 @@ export class VoiceClient {
         event.code !== 1000 &&
         this.wasEverConnected &&
         !this.manualStop &&
+        !this.sessionCompleted &&
+        this.state !== "completed" &&
+        this.state !== "error" &&
         this.reconnectAttempts < 2
       ) {
         this.reconnectAttempts += 1;
@@ -460,6 +500,11 @@ export class VoiceClient {
               this.responseAudioTimer = setTimeout(() => {
                 this.responseAudioTimer = null;
                 if (this.isConnected && this.assistantTextSeenInTurn && !this.assistantAudioSeen && this.state !== "completed") {
+                  if (this.reconnectTimer) {
+                    clearTimeout(this.reconnectTimer);
+                    this.reconnectTimer = null;
+                  }
+                  this.manualStop = true;
                   this.setState("error");
                   this.onError?.("Assistant text arrived without audio output. Check the speaker output and reconnect; the voice response was not played.");
                 }
@@ -483,8 +528,9 @@ export class VoiceClient {
         break;
 
       case "interrupted":
-        this.stopAudioPlayback();
-        this.setState("listening");
+        this.providerInterruptTriggers++;
+        this.stopAudioPlayback("provider_interrupted");
+        this.setReadyState();
         break;
 
       case "session_warning":
@@ -492,12 +538,22 @@ export class VoiceClient {
         break;
 
       case "session_completed":
+        this.sessionCompleted = true;
+        this.manualStop = true;
         this.isConnected = false;
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        if (this.responseAudioTimer) {
+          clearTimeout(this.responseAudioTimer);
+          this.responseAudioTimer = null;
+        }
         this.setState("completed");
         this.teardownAudio();
         if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
           try {
-            this.ws.close();
+            this.ws.close(1000, "Session completed");
           } catch (e) {
             // ignore
           }
@@ -651,11 +707,10 @@ export class VoiceClient {
           }
           const rms = Math.sqrt(sumSquares / channelData.length);
 
-          // Grace period: during first 400ms of speech, the browser's acoustic echo cancellation filter
-          // is adapting to speaker output; ignore transient echo spikes unless overwhelmingly loud (RMS > 0.20)
+          // Grace period: allow browser AEC filter to adapt to speaker output before checking barge-in
           const timeSincePlaybackStart = Date.now() - this.playbackStartTime;
-          const isGracePeriod = timeSincePlaybackStart < 400;
-          const bargeInThreshold = isGracePeriod ? 0.20 : 0.08;
+          const isGracePeriod = timeSincePlaybackStart < this.echoGracePeriodMs;
+          const bargeInThreshold = isGracePeriod ? Math.max(0.24, this.bargeInRmsThreshold + 0.08) : this.bargeInRmsThreshold;
 
           if (rms > bargeInThreshold) {
             this.vocalBargeInFrames++;
@@ -663,10 +718,12 @@ export class VoiceClient {
             this.vocalBargeInFrames = 0;
           }
 
-          // Require 2 consecutive frames (~340ms) of sustained vocal energy to confirm real customer barge-in
-          if (this.vocalBargeInFrames >= 2) {
+          // Require sustained vocal energy across consecutive frames to confirm real customer barge-in
+          if (this.vocalBargeInFrames >= this.bargeInConsecutiveFrames) {
             console.log(`[VoiceClient] Natural customer barge-in confirmed (RMS=${rms.toFixed(3)}). Interrupting assistant playback.`);
+            this.localBargeInTriggers++;
             this.vocalBargeInFrames = 0;
+            this.lastStopPlaybackReason = "local_barge_in";
             this.interrupt();
             // Allow this frame to fall through and be streamed to the backend as customer speech
           } else {
@@ -714,6 +771,8 @@ export class VoiceClient {
     // Mock PCM consists of synthetic tones, not spoken language. Browser TTS speaks
     // the mock assistant transcript instead, keeping offline mode clearly distinct.
     if (this.driverMode === "mock") return;
+    this.audioChunksReceived++;
+    this.audioBytesReceived += arrayBuffer.byteLength;
     this.assistantAudioSeen = true;
     if (this.firstAudioPerf === 0 && typeof performance !== "undefined") {
       this.firstAudioPerf = performance.now();
@@ -768,12 +827,27 @@ export class VoiceClient {
 
       source.start(startTime);
       this.scheduledEndTime = startTime + audioBuffer.duration;
+      this.audioBuffersScheduled++;
+      this.scheduledPlaybackDurationSec += audioBuffer.duration;
       this.activeSources.push(source);
 
       source.onended = () => {
         const idx = this.activeSources.indexOf(source);
         if (idx !== -1) {
           this.activeSources.splice(idx, 1);
+          this.audioBuffersCompleted++;
+        }
+        if (
+          this.activeSources.length === 0 &&
+          this.audioContext &&
+          this.audioContext.currentTime >= this.scheduledEndTime - 0.08
+        ) {
+          this.isPlaying = false;
+          this.vocalBargeInFrames = 0;
+          this.lipSyncEngine.reset();
+          if (this.isConnected && this.state !== "completed" && this.state !== "error") {
+            this.setState("listening");
+          }
         }
       };
 
@@ -789,7 +863,10 @@ export class VoiceClient {
 
       const remainingMs = Math.max(0, (this.scheduledEndTime - currentTime) * 1000);
       this.playbackEndTimer = setTimeout(() => {
-        if (this.audioContext && this.audioContext.currentTime >= this.scheduledEndTime - 0.04) {
+        if (
+          this.activeSources.length === 0 ||
+          (this.audioContext && this.audioContext.currentTime >= this.scheduledEndTime - 0.08)
+        ) {
           this.isPlaying = false;
           this.vocalBargeInFrames = 0;
           this.lipSyncEngine.reset();
@@ -799,21 +876,50 @@ export class VoiceClient {
         }
       }, remainingMs + 100);
     } catch (err) {
+      this.audioDecodeFailures++;
       console.error("Error decoding PCM audio frame:", err);
       this.setState("error");
       this.onError?.("Assistant audio could not be decoded for playback. Check the browser audio output and reconnect.");
     }
   }
 
-  private stopAudioPlayback() {
+  public getAudioDiagnostics() {
+    return {
+      audioChunksReceived: this.audioChunksReceived,
+      audioBytesReceived: this.audioBytesReceived,
+      audioBuffersScheduled: this.audioBuffersScheduled,
+      audioBuffersCompleted: this.audioBuffersCompleted,
+      audioBuffersCancelled: this.audioBuffersCancelled,
+      scheduledPlaybackDurationSec: Number(this.scheduledPlaybackDurationSec.toFixed(3)),
+      audioContextState: this.audioContext ? this.audioContext.state : "uninitialized",
+      audioDecodeFailures: this.audioDecodeFailures,
+      localBargeInTriggers: this.localBargeInTriggers,
+      providerInterruptTriggers: this.providerInterruptTriggers,
+      lastStopPlaybackReason: this.lastStopPlaybackReason,
+      lastWsCloseCode: this.lastWsCloseCode,
+      lastWsCloseReason: this.lastWsCloseReason,
+    };
+  }
+
+  private stopAudioPlayback(reason?: string) {
+    if (reason) {
+      this.lastStopPlaybackReason = reason;
+    } else if (!this.lastStopPlaybackReason) {
+      this.lastStopPlaybackReason = "explicit_interrupt";
+    }
     if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
     this.previewUtterance = null;
     if (this.playbackEndTimer) {
       clearTimeout(this.playbackEndTimer);
       this.playbackEndTimer = null;
     }
+    const cancelledNow = this.activeSources.length;
+    if (cancelledNow > 0) {
+      this.audioBuffersCancelled += cancelledNow;
+    }
     for (const src of this.activeSources) {
       try {
+        src.onended = null;
         src.stop();
         src.disconnect();
       } catch (e) {
@@ -826,6 +932,11 @@ export class VoiceClient {
     this.isPlaying = false;
     this.vocalBargeInFrames = 0;
     this.lipSyncEngine.reset();
+    console.info(
+      `[AudioDiag] stop reason=${this.lastStopPlaybackReason} rx_chunks=${this.audioChunksReceived} rx_bytes=${this.audioBytesReceived} ` +
+      `scheduled=${this.audioBuffersScheduled} completed=${this.audioBuffersCompleted} cancelled=${this.audioBuffersCancelled} ` +
+      `ctx=${this.audioContext ? this.audioContext.state : "none"}`,
+    );
   }
 
   public interrupt() {

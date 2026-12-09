@@ -88,6 +88,7 @@ class DemoDatasetService:
         
         # Alias and name lookups
         self.project_name_index: Dict[str, str] = {}  # normalized name -> project_id
+        self.alias_index: Any = None
         self.sheet_counts: Dict[str, int] = {}
         self.is_updated_catalog: bool = False
         
@@ -417,6 +418,8 @@ class DemoDatasetService:
                         })
                 self.sheet_counts[sheet_name] = sheet_count
 
+            from app.services.real_estate.property_resolver import PropertyAliasIndex
+            self.alias_index = PropertyAliasIndex(self.projects)
             self.is_loaded = True
             logger.info(
                 "[DemoDataset] Loaded updated 3-sheet catalog: %d unique projects (%s)",
@@ -615,6 +618,8 @@ class DemoDatasetService:
                     continue
                 self.project_images.setdefault(project_id, []).append(image_record)
 
+        from app.services.real_estate.property_resolver import PropertyAliasIndex
+        self.alias_index = PropertyAliasIndex(self.projects)
         self.is_loaded = True
         logger.info(
             f"[DemoDataset] Successfully loaded: {len(self.projects)} projects, "
@@ -708,6 +713,10 @@ class DemoDatasetService:
         bhk: Optional[int] = None,
         min_budget: Optional[float] = None,
         max_budget: Optional[float] = None,
+        min_area_sqft: Optional[int] = None,
+        max_area_sqft: Optional[int] = None,
+        property_status: Optional[str] = None,
+        furnishing: Optional[str] = None,
         amenities: Optional[List[str]] = None,
         exclude_project_ids: Optional[List[str]] = None,
         limit: int = 5,
@@ -803,6 +812,28 @@ class DemoDatasetService:
             if property_type:
                 target_type = property_type.lower().strip()
                 if not self._matches_property_type_filter(target_type, effective_categories, combined_type, pconfig_raw):
+                    continue
+
+            if min_area_sqft is not None or max_area_sqft is not None:
+                try:
+                    area_val = float(proj.get("Area_Sqft") or 0)
+                except (TypeError, ValueError):
+                    area_val = 0.0
+                if min_area_sqft is not None and area_val < float(min_area_sqft):
+                    continue
+                if max_area_sqft is not None and area_val > float(max_area_sqft):
+                    continue
+
+            if property_status:
+                req_status = property_status.strip().lower().replace("-", " ")
+                cur_status = str(proj.get("Property_Status") or "").strip().lower().replace("-", " ")
+                if req_status and req_status not in cur_status:
+                    continue
+
+            if furnishing:
+                req_furn = furnishing.strip().lower().replace("-", " ")
+                cur_furn = str(proj.get("Furnishing") or "").strip().lower().replace("-", " ")
+                if req_furn and req_furn not in cur_furn:
                     continue
 
             if proj.get("is_updated_catalog") and bhk is not None:
@@ -1187,32 +1218,47 @@ class DemoDatasetService:
             return str(raw_range)
         return self._format_numeric_price_range(self._valid_configured_price_range(minimum, maximum))
 
+    def resolve_property_with_confidence(
+        self, identifier: Any, context_ids: Optional[set[str]] = None
+    ) -> Dict[str, Any]:
+        """Resolve an identifier/spoken name across all projects with confidence and ambiguity metadata."""
+        raw = str(identifier or "").strip()
+        if raw in self.demo_apartments:
+            apt = self.demo_apartments[raw]
+            pid = apt.get("Project_ID")
+            proj = self.projects.get(pid, {})
+            return {
+                "status": "resolved",
+                "project_id": pid,
+                "project_name": proj.get("Project_Name") or pid,
+                "confidence": 1.0,
+                "match_type": "demo_apartment_id",
+                "candidates": [],
+            }
+        if self.alias_index is not None:
+            return self.alias_index.resolve(raw, context_ids=context_ids)
+        return {"status": "unresolved", "project_id": None, "project_name": None, "confidence": 0.0, "match_type": "no_index", "candidates": []}
+
+    def _resolve_project_record(self, identifier: Any) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+        """Resolve a project by exact ID, demo apartment ID, exact name, spoken numbers, or high-confidence match."""
+        raw = str(identifier or "").strip()
+        if not raw:
+            return None, None
+        if raw in self.demo_apartments:
+            apt = self.demo_apartments[raw]
+            pid = apt.get("Project_ID")
+            return pid, self.projects.get(pid, {})
+        res = self.resolve_property_with_confidence(raw)
+        if res.get("status") == "resolved" and res.get("project_id"):
+            pid = res["project_id"]
+            return pid, self.projects.get(pid)
+        return None, None
+
     def get_property_details(self, identifier: str) -> Optional[Dict[str, Any]]:
         """
         Retrieves complete details for a project_id, demo_apartment_id, or project name.
         """
-        # 1. By Project_ID
-        if identifier in self.projects:
-            proj = self.projects[identifier]
-            proj_id = identifier
-        # 2. By Demo_Apartment_ID
-        elif identifier in self.demo_apartments:
-            apt = self.demo_apartments[identifier]
-            proj_id = apt.get("Project_ID")
-            proj = self.projects.get(proj_id, {})
-        # 3. By Project Name lookup
-        elif identifier.lower() in self.project_name_index:
-            proj_id = self.project_name_index[identifier.lower()]
-            proj = self.projects[proj_id]
-        else:
-            # Fuzzy match project name
-            proj_id = None
-            proj = None
-            for p_name, p_id in self.project_name_index.items():
-                if identifier.lower() in p_name or p_name in identifier.lower():
-                    proj_id = p_id
-                    proj = self.projects[p_id]
-                    break
+        proj_id, proj = self._resolve_project_record(identifier)
 
         if not proj:
             return None
@@ -1276,6 +1322,16 @@ class DemoDatasetService:
             "furnishing": proj.get("Furnishing"),
             "facing": proj.get("Facing"),
             "pincode": proj.get("Pincode"),
+            "quoted_rate_inr_per_sqft": proj.get("Quoted_Rate_INR_per_Sqft"),
+            "market_reference_rate_psf": proj.get("Market_Reference_Rate_PSF"),
+            "price_reference_date": proj.get("Price_Reference_Date"),
+            "units_or_plots": proj.get("Units_or_Plots"),
+            "amenity_highlights": proj.get("Amenity_Highlights") if is_publishable else None,
+            "calculated_rate_inr_per_sqft": (
+                round(float(proj["price"]) / float(proj["Area_Sqft"]), 2)
+                if is_updated and proj.get("price") and proj.get("Area_Sqft") and str(proj.get("Area_Sqft")).replace(".", "", 1).isdigit() and float(proj["Area_Sqft"]) > 0
+                else None
+            ),
             "front_elevation_url": proj.get("Front_Elevation_URL"),
             "data_status": proj.get("Data_Status"),
             "image_status": proj.get("Image_Status"),
@@ -1426,26 +1482,57 @@ class DemoDatasetService:
         }
 
     def compare_properties(self, identifiers: List[str]) -> Dict[str, Any]:
-        """Compares 2 to 5 properties side-by-side."""
+        """Compares 2 to 5 properties side-by-side with complete customer-safe attributes and arithmetic differences."""
         items = []
         for ident in identifiers[:5]:
             det = self.get_property_details(ident)
             if det:
                 items.append({
+                    "project_id": det["project_id"],
                     "project_name": det["project_name"],
                     "developer": det["developer_name"],
                     "city": det["city"],
                     "locality": det["locality"],
-                    "possession_status": det["possession_status"],
+                    "project_type": det.get("project_type"),
+                    "configurations": [c.get("bhk") for c in (det.get("configurations") or []) if c.get("bhk")],
+                    "featured_bhk": det.get("featured_bhk"),
+                    "area_sqft": det.get("area_sqft"),
+                    "floor_number": det.get("floor_number"),
+                    "available_units": det.get("available_units"),
+                    "units_or_plots": det.get("units_or_plots"),
+                    "property_status": det.get("property_status") or det.get("possession_status"),
+                    "possession_status": det.get("possession_status") or det.get("property_status"),
+                    "furnishing": det.get("furnishing"),
+                    "exact_price_inr": det.get("exact_price_inr"),
                     "estimated_price_range": det["estimated_price_range"],
                     "spoken_price": det["spoken_demo_price"],
-                    "amenities": det["amenities"][:120] if det["amenities"] else "N/A",
+                    "quoted_rate_inr_per_sqft": det.get("quoted_rate_inr_per_sqft"),
+                    "key_features": det.get("key_features"),
+                    "amenity_highlights": det.get("amenity_highlights"),
+                    "amenities": det["amenities"] if det["amenities"] else "N/A",
                 })
+
+        differences: Dict[str, Any] = {}
+        priced = [i for i in items if isinstance(i.get("exact_price_inr"), (int, float)) and i["exact_price_inr"] > 0]
+        sized = [i for i in items if isinstance(i.get("area_sqft"), (int, float)) and i["area_sqft"] > 0]
+        if len(priced) >= 2:
+            cheapest = min(priced, key=lambda x: x["exact_price_inr"])
+            priciest = max(priced, key=lambda x: x["exact_price_inr"])
+            differences["lowest_price_property"] = cheapest["project_name"]
+            differences["highest_price_property"] = priciest["project_name"]
+            differences["price_spread_inr"] = round(float(priciest["exact_price_inr"]) - float(cheapest["exact_price_inr"]), 2)
+        if len(sized) >= 2:
+            largest = max(sized, key=lambda x: x["area_sqft"])
+            smallest = min(sized, key=lambda x: x["area_sqft"])
+            differences["largest_area_property"] = largest["project_name"]
+            differences["smallest_area_property"] = smallest["project_name"]
+            differences["area_spread_sqft"] = round(float(largest["area_sqft"]) - float(smallest["area_sqft"]), 2)
 
         return {
             "success": len(items) >= 2,
             "comparison_count": len(items),
             "properties": items,
+            "comparison_differences": differences,
             "is_demo_mode": True,
         }
 
@@ -1624,15 +1711,24 @@ class DemoDatasetService:
             "apartment pictures", "show apartment pictures", "pictures", "photos", "pics", "images", "default",
         }:
             return "FRONT_ELEVATION"
-        if "all property images" in f_low or f_low in {"all", "all images", "all photos", "all available photos", "all_images_explicit"}:
+        if "all property" in f_low or f_low in {"all", "all images", "all photos", "all pictures", "all available photos", "all_images_explicit"}:
             return "ALL_IMAGES_EXPLICIT"
         has_ext = any(tok in f_low for tok in ("exterior", "exteriors", "outside"))
         has_int = any(tok in f_low for tok in ("interior", "interiors", "inside"))
         has_fe = "front elevation" in f_low or "front_elevation" in f_low
+        has_amen = any(tok in f_low for tok in ("amenit", "facilit"))
         if (has_ext and has_int) or f_low == "exterior_interior":
             return "EXTERIOR_AND_INTERIOR"
         if has_fe and has_int:
             return "FRONT_ELEVATION_AND_INTERIOR"
+        if has_fe and has_ext:
+            return "FRONT_ELEVATION_AND_EXTERIOR"
+        if has_ext and has_amen:
+            return "EXTERIOR_AND_AMENITIES"
+        if has_fe and has_amen:
+            return "FRONT_ELEVATION_AND_AMENITIES"
+        if has_int and has_amen:
+            return "INTERIOR_AND_AMENITIES"
         if "swimming pool" in f_low or f_low == "pool":
             return "SWIMMING_POOL"
         if "gym" in f_low or "fitness" in f_low:
@@ -1658,15 +1754,21 @@ class DemoDatasetService:
         return "OTHER_AMENITY"
 
     def get_property_images(self, identifier: str, image_filter: Optional[str] = None) -> Dict[str, Any]:
-        """Return project-matched image records linked to the exact project ID."""
-        proj_id = str(identifier or "").strip()
-        proj = self.projects.get(proj_id) or self.all_projects.get(proj_id)
+        """Return project-matched image records linked to the exact project ID or resolved project name."""
+        raw_id = str(identifier or "").strip()
+        proj = self.projects.get(raw_id) or self.all_projects.get(raw_id)
+        proj_id = raw_id
+        if not proj:
+            resolved_id, resolved_proj = self._resolve_project_record(raw_id)
+            if resolved_id and resolved_proj:
+                proj_id = resolved_id
+                proj = resolved_proj
         if not proj or str(proj.get("Project_ID") or "").strip() != proj_id:
             return {
                 "success": False,
                 "has_images": False,
-                "project_name": proj_id,
-                "error": f"Property ID '{proj_id}' not found in active dataset.",
+                "project_name": raw_id,
+                "error": f"Property ID '{raw_id}' not found in active dataset.",
                 "images": [],
                 "official_url": None,
                 "message": "This property ID is not available in the active listing set.",
@@ -1831,7 +1933,10 @@ class DemoDatasetService:
                         "covered-parking", "truck-parking"
                     })
 
-            if f_low.startswith("multi_amenity:") or requested_categories:
+            if f_low.startswith("multi_category:"):
+                cats = {c.strip() for c in f_low.split(":", 1)[1].split(",") if c.strip()}
+                image_items = [item for item in image_items if item.get("category") in cats]
+            elif f_low.startswith("multi_amenity:") or requested_categories:
 
                 accepted_names = {
                     normalize_amenity(alias)
@@ -1860,6 +1965,14 @@ class DemoDatasetService:
                 image_items = [item for item in image_items if item.get("category") in {"exterior", "interior"}]
             elif image_intent == "FRONT_ELEVATION_AND_INTERIOR":
                 image_items = [item for item in image_items if item.get("category") in {"front_elevation", "interior"}]
+            elif image_intent == "FRONT_ELEVATION_AND_EXTERIOR":
+                image_items = [item for item in image_items if item.get("category") in {"front_elevation", "exterior"}]
+            elif image_intent == "EXTERIOR_AND_AMENITIES":
+                image_items = [item for item in image_items if item.get("category") in {"exterior", "amenity"}]
+            elif image_intent == "FRONT_ELEVATION_AND_AMENITIES":
+                image_items = [item for item in image_items if item.get("category") in {"front_elevation", "amenity"}]
+            elif image_intent == "INTERIOR_AND_AMENITIES":
+                image_items = [item for item in image_items if item.get("category") in {"interior", "amenity"}]
             elif image_intent == "EXTERIOR":
                 image_items = [item for item in image_items if item.get("category") == "exterior"]
             elif image_intent == "INTERIOR":
@@ -1911,7 +2024,23 @@ class DemoDatasetService:
 
         urls_only = [item["url"] for item in image_items]
         unique_url_count = len(set(urls_only))
+        missing_requested_amenities: List[str] = []
+        matched_requested_amenities: List[str] = []
         reference_count = len(image_items)
+        if requested_categories:
+            matched_cat_set: set[str] = set()
+            for item in image_items:
+                am_norm = normalize_amenity(item.get("amenity_name"))
+                for cat in requested_categories:
+                    cat_aliases = {normalize_amenity(a) for a in self._LOCAL_AMENITY_ASSETS.get(cat, [])}
+                    if am_norm in cat_aliases:
+                        matched_cat_set.add(cat)
+            for cat in sorted(requested_categories):
+                pretty_cat = cat.replace("-", " ").title()
+                if cat in matched_cat_set:
+                    matched_requested_amenities.append(pretty_cat)
+                else:
+                    missing_requested_amenities.append(pretty_cat)
         unavailable_amenities = [
             str(image.get("Amenity_Name") or image.get("Image_Role") or "").strip()
             for image in self.project_images.get(proj_id, [])
@@ -1921,7 +2050,12 @@ class DemoDatasetService:
         unavailable_reason = None
         if not image_items:
             logger.warning("No verified official photographs are linked to property ID %s", proj_id)
-            if is_updated and image_intent == "FRONT_ELEVATION":
+            if is_updated and missing_requested_amenities:
+                unavailable_reason = (
+                    f"{', '.join(missing_requested_amenities)} "
+                    f"{'is' if len(missing_requested_amenities) == 1 else 'are'} not listed for {project_name}."
+                )
+            elif is_updated and image_intent == "FRONT_ELEVATION":
                 unavailable_reason = f"No verified front elevation photograph is currently available for {project_name}."
             elif is_updated and image_intent in {"BEDROOM", "LIVING_ROOM", "KITCHEN", "BATHROOM"}:
                 room_label = image_intent.lower().replace("_", " ")
@@ -1956,6 +2090,8 @@ class DemoDatasetService:
             "image_intent": image_intent,
             "image_filter": image_filter,
             "unavailable_amenities": unavailable_amenities,
+            "matched_amenities": matched_requested_amenities,
+            "missing_requested_amenities": missing_requested_amenities,
             "unavailable_reason": unavailable_reason,
             "image_mode": image_items[0].get("image_mode") if image_items else None,
             "image_verification_status": image_items[0].get("image_verification_status") if image_items else None,
@@ -1964,9 +2100,17 @@ class DemoDatasetService:
             "message": (
                 (
                     (
-                        f"Showing {reference_count} reference photos ({unique_url_count} unique) for {project_name}."
-                        if reference_count != unique_url_count
-                        else f"Showing {reference_count} reference photos for {project_name}."
+                        (
+                            f"Here {'is' if reference_count == 1 else 'are'} the {', '.join(matched_requested_amenities)} reference "
+                            f"{'photo' if reference_count == 1 else 'photos'} for {project_name}. "
+                            f"{', '.join(missing_requested_amenities)} {'is' if len(missing_requested_amenities) == 1 else 'are'} not listed for this property."
+                        )
+                        if matched_requested_amenities and missing_requested_amenities
+                        else (
+                            f"Showing {reference_count} reference photos ({unique_url_count} unique) for {project_name}."
+                            if reference_count != unique_url_count
+                            else f"Showing {reference_count} reference photos for {project_name}."
+                        )
                     )
                     if is_updated
                     else f"Displaying {reference_count} verified official photographs for {project_name}."
@@ -2097,10 +2241,16 @@ class DemoDatasetService:
             return "floor" in combined_type
         if "township" in t or "integrated city" in t:
             return "township" in combined_type or "integrated city" in combined_type
-        if t in {"office", "offices", "commercial office", "commercial offices"}:
+        if t in {"office", "offices", "office space", "office building", "commercial office", "commercial offices", "business centre", "business center"}:
             return "office" in combined_type or "business centre" in combined_type
-        if t in {"retail", "mall", "shopping mall", "shopping malls"}:
+        if t in {"retail", "retail space", "mall", "shopping mall", "shopping malls", "high street retail", "high-street retail"}:
             return "retail" in combined_type or "mall" in combined_type
+        if t in {"warehouse", "warehouses", "warehouse park", "logistics", "logistics hub"}:
+            return "warehouse" in combined_type or "logistics" in combined_type
+        if t in {"industrial shed", "industrial sheds", "shed", "sheds", "manufacturing", "manufacturing facility", "factory"}:
+            return "shed" in combined_type or "industrial business hub" in combined_type or "industrial + logistics" in combined_type
+        if t in {"industrial plot", "industrial plots"}:
+            return "industrial plot" in combined_type
         if "penthouse" in t:
             return "penthouse" in combined_type or "penthouse" in config_raw
         return t in combined_type

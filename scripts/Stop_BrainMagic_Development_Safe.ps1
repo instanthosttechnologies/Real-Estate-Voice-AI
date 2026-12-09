@@ -130,6 +130,10 @@ try {
         exit 0
     }
     $storedManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    if (-not $storedManifest) {
+        Write-Host "[INFO] Ownership record is empty. Nothing was stopped."
+        exit 0
+    }
     if ([string]$storedManifest.ProjectRoot -ine $root) {
         throw "The process ownership record belongs to another project path. Nothing was stopped."
     }

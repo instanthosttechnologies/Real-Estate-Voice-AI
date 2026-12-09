@@ -34,9 +34,14 @@ class SessionState(BaseModel):
     last_search_price_summary: Optional[Dict[str, Any]] = None
     last_search_total_matches: int = 0
     recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
+    previous_recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     displayed_property_ids: List[str] = Field(default_factory=list)
     rejected_property_ids: List[str] = Field(default_factory=list)
-    selected_property: Optional[Dict[str, Any]] = None  # Active property context for follow-up questions
+    selected_property: Optional[Dict[str, Any]] = None
+    explicitly_selected_property_id: Optional[str] = None  # Active property context for follow-up questions
+    pending_image_request: Optional[Dict[str, Any]] = None
+    pending_read_intent: Optional[Dict[str, Any]] = None
+    last_image_filter: Optional[str] = None
     booked_visit_id: Optional[uuid.UUID] = None
     clarification_questions_count: int = 0
     turn_count: int = 0
@@ -63,12 +68,16 @@ class SessionState(BaseModel):
             if total_matches is not None
             else len(self.last_search_all_matches or recommended)
         )
+        if self.recommended_properties:
+            self.previous_recommended_properties = list(self.recommended_properties)
         self.recommended_properties = list(recommended[:3])
         if self.last_search_total_matches == 0:
             self.selected_property = None
+            self.explicitly_selected_property_id = None
         elif self.recommended_properties:
             if not self.selected_property:
                 self.selected_property = self.recommended_properties[0]
+                self.explicitly_selected_property_id = None
             else:
                 sel_id = str(
                     self.selected_property.get("project_id")
@@ -81,6 +90,7 @@ class SessionState(BaseModel):
                 }
                 if sel_id and sel_id not in match_ids:
                     self.selected_property = self.recommended_properties[0]
+                    self.explicitly_selected_property_id = None
         self.last_updated_at = datetime.now(timezone.utc)
 
     def resolve_price_extremum(self, kind: str) -> Optional[Dict[str, Any]]:
@@ -124,7 +134,9 @@ class SessionState(BaseModel):
 
     def select_property_by_id(self, project_id: str) -> Optional[Dict[str, Any]]:
         """Selects a property by Project_ID or matching name across recommended and full search matches."""
+        import re as _re
         pid_clean = str(project_id).strip().lower()
+        pid_compact = _re.sub(r"[^a-z0-9]+", "", pid_clean)
         seen: set[int] = set()
         candidates: List[Dict[str, Any]] = []
         for prop in list(self.recommended_properties) + list(self.last_search_all_matches):
@@ -134,15 +146,25 @@ class SessionState(BaseModel):
         for prop in candidates:
             cur_id = str(prop.get("project_id") or prop.get("unit_id") or "").strip().lower()
             cur_name = str(prop.get("project_name") or prop.get("property_name") or "").strip().lower()
-            if pid_clean == cur_id or pid_clean == cur_name or (pid_clean and pid_clean in cur_name):
+            cur_compact = _re.sub(r"[^a-z0-9]+", "", cur_name)
+            if (
+                pid_clean == cur_id
+                or pid_clean == cur_name
+                or (pid_clean and pid_clean in cur_name)
+                or (pid_compact and cur_compact and (pid_compact == cur_compact or pid_compact in cur_compact))
+            ):
                 self.selected_property = prop
                 self.last_updated_at = datetime.now(timezone.utc)
                 return prop
         return None
 
-    def set_selected_property(self, property_data: Dict[str, Any]) -> None:
+    def set_selected_property(self, property_data: Dict[str, Any], explicit: bool = True) -> None:
         """Sets the active focused property for seamless follow-up questions."""
         self.selected_property = property_data
+        if explicit and isinstance(property_data, dict):
+            self.explicitly_selected_property_id = str(
+                property_data.get("project_id") or property_data.get("unit_id") or ""
+            ).strip() or None
         self.last_updated_at = datetime.now(timezone.utc)
 
     def get_selected_property(self) -> Optional[Dict[str, Any]]:

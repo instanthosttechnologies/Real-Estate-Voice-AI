@@ -465,9 +465,37 @@ class BedrockNovaSonicParser:
         """
         event_dict = raw_event.get("event", raw_event)
 
+        if "userSpeechStart" in event_dict:
+            if content_roles is not None:
+                content_roles["__user_speaking__"] = "1"
+                content_roles.pop("__user_speech_ended__", None)
+            return None
+
+        if "userSpeechEnd" in event_dict:
+            if content_roles is not None:
+                content_roles.pop("__user_speaking__", None)
+                content_roles["__user_speech_ended__"] = "1"
+            if transcript_buffers is not None:
+                buffered_user = str(transcript_buffers.pop("__user_utterance__", "") or "").strip()
+                if buffered_user:
+                    if content_roles is not None:
+                        content_roles.pop("__user_speech_ended__", None)
+                    return VoiceServerEvent(
+                        event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                        session_id=session_id,
+                        transcript_payload=TranscriptDeltaPayload(
+                            role="user",
+                            delta=buffered_user,
+                            is_final=True,
+                            turn_id=None,
+                        ),
+                    )
+            return None
+
         if "contentStart" in event_dict:
             content = event_dict.get("contentStart") or {}
             name = str(content.get("contentName") or "")
+            buffer_key = name or "__active__"
             role = str(content.get("role") or "").lower()
             extra = content.get("additionalModelFields")
             gen_stage = ""
@@ -478,7 +506,7 @@ class BedrockNovaSonicParser:
                     extra = {}
             if isinstance(extra, dict):
                 gen_stage = str(extra.get("generationStage") or "").strip().upper()
-            if name and role and content_roles is not None:
+            if role and content_roles is not None:
                 content_type = str(
                     content.get("type") or ""
                 ).strip().upper()
@@ -491,15 +519,15 @@ class BedrockNovaSonicParser:
                     )
                 )
 
-                content_roles[name] = (
+                content_roles[buffer_key] = (
                     "__speculative__" if ignored else role
                 )
 
                 if transcript_buffers is not None:
-                    transcript_buffers.pop(name, None)
+                    transcript_buffers.pop(buffer_key, None)
 
                     if not ignored:
-                        transcript_buffers[name] = ""
+                        transcript_buffers[buffer_key] = ""
 
             return None
 
@@ -528,7 +556,8 @@ class BedrockNovaSonicParser:
         if "textOutput" in event_dict:
             text_info = event_dict["textOutput"]
             content_name = str(text_info.get("contentName") or "")
-            mapped_role = (content_roles or {}).get(content_name)
+            buffer_key = content_name or "__active__"
+            mapped_role = (content_roles or {}).get(buffer_key)
             if mapped_role == "__speculative__":
                 return None
             raw_role = text_info.get("role") or mapped_role or "ASSISTANT"
@@ -551,14 +580,20 @@ class BedrockNovaSonicParser:
                 except json.JSONDecodeError:
                     pass
             if transcript_buffers is not None:
-                if content_name:
-                    if content_roles is not None and content_name not in content_roles:
-                        content_roles[content_name] = role
-                    if content_name not in transcript_buffers:
-                        transcript_buffers[content_name] = ""
-                    transcript_buffers[content_name] += str(
-                        content or ""
-                    )
+                if content_roles is not None and buffer_key not in content_roles:
+                    content_roles[buffer_key] = role
+                if buffer_key not in transcript_buffers:
+                    transcript_buffers[buffer_key] = ""
+                transcript_buffers[buffer_key] += str(content or "")
+                if role == "user" and not content_name:
+                    prev_u = str(transcript_buffers.get("__user_utterance__", "") or "")
+                    chunk_u = str(content or "")
+                    if not prev_u:
+                        transcript_buffers["__user_utterance__"] = chunk_u
+                    elif chunk_u.startswith(prev_u):
+                        transcript_buffers["__user_utterance__"] = chunk_u
+                    elif not prev_u.endswith(chunk_u):
+                        transcript_buffers["__user_utterance__"] = f"{prev_u.rstrip()} {chunk_u.lstrip()}".strip()
 
             return VoiceServerEvent(
                 event_type=VoiceEventType.TRANSCRIPT_DELTA,
@@ -602,13 +637,17 @@ class BedrockNovaSonicParser:
         # 4. Turn Completion / Content End
         if "contentEnd" in event_dict:
             content_end = event_dict.get("contentEnd") or {}
+            content_type = str(content_end.get("type") or "").strip().upper()
+            if content_type and content_type != "TEXT":
+                return None
             content_name = str(content_end.get("contentName") or "")
+            buffer_key = content_name or "__active__"
             role = (content_roles or {}).pop(
-                content_name, None
+                buffer_key, None
             )
 
             completed_text = (
-                transcript_buffers.pop(content_name, "")
+                transcript_buffers.pop(buffer_key, "")
                 if transcript_buffers is not None
                 else ""
             )
@@ -626,7 +665,18 @@ class BedrockNovaSonicParser:
             ).strip().upper()
 
             if "INTERRUPT" in stop_reason:
+                if role in {"user", "customer"} and transcript_buffers is not None:
+                    transcript_buffers.pop("__user_utterance__", None)
                 return None
+
+            if role in {"user", "customer"} and content_roles is not None:
+                if content_roles.get("__user_speaking__") == "1" and "PARTIAL" in stop_reason:
+                    return None
+                content_roles.pop("__user_speech_ended__", None)
+                if transcript_buffers is not None:
+                    buffered_u = str(transcript_buffers.pop("__user_utterance__", "") or "").strip()
+                    if buffered_u and not content_name:
+                        completed_text = buffered_u
 
             if (
                 transcript_buffers is not None

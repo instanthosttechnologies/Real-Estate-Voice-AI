@@ -339,9 +339,14 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
             project_name=args.project_name,
             developer=args.company_name,
             property_type=clean_property_type,
+            property_category=getattr(args, "property_category", None),
             bhk=bhk_val,
             min_budget=float(args.min_budget) if args.min_budget else None,
             max_budget=float(args.max_budget) if args.max_budget else None,
+            min_area_sqft=int(args.min_carpet_area) if args.min_carpet_area else None,
+            max_area_sqft=int(args.max_carpet_area) if args.max_carpet_area else None,
+            property_status=getattr(args, "property_status", None),
+            furnishing=getattr(args, "furnishing", None),
             amenities=args.required_amenities,
             exclude_project_ids=getattr(args, "exclude_project_ids", None),
             limit=len(demo_svc.projects),
@@ -433,27 +438,93 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 ),
             )
         else:
-            # Polite explanation when listings for the requested category/city are missing in verified publishable set
-            missing_category = clean_property_type or args.property_type or "property"
+            # Deterministically identify which constraint(s) caused 0 matches without inventing inventory
+            limiting_constraints: List[str] = []
+            relax_checks = []
+            if args.max_budget:
+                relax_checks.append(("budget", {"max_budget": None}))
+            if args.min_carpet_area:
+                relax_checks.append(("minimum floor area", {"min_area_sqft": None}))
+            if args.required_amenities:
+                relax_checks.append(("amenities", {"amenities": None}))
+            if clean_locality:
+                relax_checks.append(("locality", {"locality": None}))
+            if getattr(args, "property_status", None):
+                relax_checks.append(("property status", {"property_status": None}))
+            if bhk_val is not None:
+                relax_checks.append(("BHK configuration", {"bhk": None}))
+
+            base_kwargs = dict(
+                city=clean_city,
+                locality=clean_locality,
+                project_name=args.project_name,
+                developer=args.company_name,
+                property_type=clean_property_type,
+                property_category=getattr(args, "property_category", None),
+                bhk=bhk_val,
+                min_budget=float(args.min_budget) if args.min_budget else None,
+                max_budget=float(args.max_budget) if args.max_budget else None,
+                min_area_sqft=int(args.min_carpet_area) if args.min_carpet_area else None,
+                max_area_sqft=int(args.max_carpet_area) if args.max_carpet_area else None,
+                property_status=getattr(args, "property_status", None),
+                furnishing=getattr(args, "furnishing", None),
+                amenities=args.required_amenities,
+                exclude_project_ids=getattr(args, "exclude_project_ids", None),
+                limit=len(demo_svc.projects),
+                include_unverified_preview=demo_svc._development_preview_enabled(),
+            )
+            alternative_counts: Dict[str, int] = {}
+            alternative_notes: List[str] = []
+            for label, override in relax_checks:
+                relaxed = demo_svc.search_properties(**{**base_kwargs, **override})
+                if relaxed:
+                    limiting_constraints.append(label)
+                    alternative_counts[label] = len(relaxed)
+                    if label == "budget":
+                        priced = [r for r in relaxed if r.get("price")]
+                        if priced:
+                            cheapest = min(priced, key=lambda r: float(r["price"]))
+                            c_price = cheapest.get("price_formatted") or f"INR {int(float(cheapest['price'])):,}"
+                            alternative_notes.append(
+                                f"{len(relaxed)} option{'s' if len(relaxed) != 1 else ''} if budget is increased (starting at {c_price}, e.g. {cheapest.get('project_name')})"
+                            )
+                    elif label == "BHK configuration":
+                        priced = [r for r in relaxed if r.get("price")]
+                        if priced:
+                            cheapest = min(priced, key=lambda r: float(r["price"]))
+                            c_price = cheapest.get("price_formatted") or f"INR {int(float(cheapest['price'])):,}"
+                            alternative_notes.append(
+                                f"{len(relaxed)} option{'s' if len(relaxed) != 1 else ''} in other BHK configurations within budget (starting at {c_price}, e.g. {cheapest.get('project_name')})"
+                            )
+
+            missing_category = clean_property_type or getattr(args, "property_category", None) or args.property_type or "property"
             city_str = f" in {clean_city}" if clean_city else ""
             catalog_category_count = (
                 demo_svc.count_catalog_category_matches(missing_category)
                 if (clean_property_type or args.property_type)
                 else 0
             )
-            if catalog_category_count > 0:
+            if limiting_constraints:
+                joined = ", ".join(limiting_constraints)
+                alt_detail = f" Available alternatives: {'; '.join(alternative_notes[:2])}." if alternative_notes else ""
                 grounding_text = (
-                    f"We cover {missing_category} developments in our broader portfolio, "
-                    f"but I don't currently have any published, verified {missing_category} listings{city_str} ready to recommend. "
-                    "Availability and project details for those require confirmation. "
-                    "Would you like to explore our verified apartment listings or share a preferred city?"
+                    f"I couldn't find any {missing_category} listings{city_str} matching all of those filters, "
+                    f"mainly due to the {joined} constraint.{alt_detail} "
+                    f"Would you like me to relax {limiting_constraints[0]} or adjust your criteria?"
                 )
             else:
-                grounding_text = (
-                    f"I don't currently have any published, verified {missing_category} listings{city_str}. "
-                    "Our active catalog covers Bengaluru, Chennai, Coimbatore, Hyderabad, Mumbai, New Delhi, and Pune. "
-                    "Would you like to search in one of those cities?"
-                )
+                if catalog_category_count > 0:
+                    grounding_text = (
+                        f"We cover {missing_category} developments in our broader portfolio, "
+                        f"but I don't currently have any published, verified {missing_category} listings{city_str} ready to recommend. "
+                        "Would you like to explore our verified listings in another city?"
+                    )
+                else:
+                    grounding_text = (
+                        f"I don't currently have any published, verified {missing_category} listings{city_str}. "
+                        "Our active catalog covers Bengaluru, Chennai, Coimbatore, Hyderabad, Mumbai, New Delhi, and Pune. "
+                        "Would you like to search in one of those cities?"
+                    )
             return AgentToolResponse(
                 tool_name="search_properties",
                 success=True,
@@ -463,6 +534,8 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     "dataset_name": "BrainMagic_RealEstate_Updated",
                     "total_matches": 0,
                     "total_exact_matches": 0,
+                    "limiting_constraints": limiting_constraints,
+                    "alternative_counts": alternative_counts,
                     "exact_matches": [],
                     "properties": [],
                     "all_matches": [],
@@ -803,6 +876,50 @@ def tool_get_property_details(db: Session, args: GetPropertyDetailsToolInput) ->
                     "Describe only published, verified fields returned in data. Use the indicative/demo label for demo pricing. "
                     "If price or features are missing, say they are unavailable or unconfirmed; never invent details."
                 ),
+            )
+        conf = demo_svc.resolve_property_with_confidence(str(args.unit_id))
+        candidates = conf.get("candidates") or []
+        if candidates:
+            top = candidates[0]
+            top_proj = demo_svc.projects.get(top.get("project_id") or "", {})
+            loc = ", ".join(p for p in [top_proj.get("Locality"), top_proj.get("City")] if p)
+            if len(candidates) == 1 or (top.get("confidence", 0) >= 0.72):
+                clarify_msg = (
+                    f"Did you mean {top['project_name']}"
+                    + (f" in {loc}?" if loc else "?")
+                )
+            else:
+                names = ", ".join(c["project_name"] for c in candidates[:3] if c.get("project_name"))
+                clarify_msg = f"Multiple properties match '{args.unit_id}': {names}. Please clarify which property you mean."
+            candidate_details = [
+                det for det in (
+                    demo_svc.get_property_details(str(c["project_id"]))
+                    for c in candidates[:3]
+                    if c.get("project_id")
+                )
+                if det
+            ]
+            return AgentToolResponse(
+                tool_name="get_property_details",
+                success=False,
+                error_message=clarify_msg,
+                data={
+                    "clarification_required": True,
+                    "candidates": candidates[:3],
+                    "properties": candidate_details,
+                },
+            )
+        is_uuid_arg = False
+        try:
+            uuid.UUID(str(args.unit_id))
+            is_uuid_arg = True
+        except (ValueError, TypeError):
+            is_uuid_arg = False
+        if not is_uuid_arg:
+            return AgentToolResponse(
+                tool_name="get_property_details",
+                success=False,
+                error_message=f"Could not find a matching property for '{args.unit_id}'. Please check the property name or city.",
             )
 
     try:
@@ -1484,14 +1601,21 @@ def tool_show_property_images(db: Session, args: ShowPropertyImagesToolInput) ->
         return AgentToolResponse(tool_name="show_property_images", success=False,
                                  error_message="Please select a property ID before requesting photographs.")
     if ident not in demo_svc.projects:
-        low_ident = ident.lower()
-        if low_ident in demo_svc.project_name_index:
-            ident = demo_svc.project_name_index[low_ident]
-        else:
-            for pname, pid in demo_svc.project_name_index.items():
-                if low_ident in pname or pname in low_ident:
-                    ident = pid
-                    break
+        conf = demo_svc.resolve_property_with_confidence(ident)
+        if conf.get("status") == "resolved" and conf.get("project_id"):
+            ident = conf["project_id"]
+        elif conf.get("status") == "ambiguous":
+            cand_names = [c["project_name"] for c in (conf.get("candidates") or [])[:3] if c.get("project_name")]
+            return AgentToolResponse(
+                tool_name="show_property_images",
+                success=False,
+                error_message=(
+                    f"Multiple properties match '{ident}': {', '.join(cand_names)}. "
+                    "Please clarify which property you mean."
+                    if cand_names
+                    else f"Multiple properties match '{ident}'. Please clarify the exact property name."
+                ),
+            )
     res = demo_svc.get_property_images(ident, image_filter=getattr(args, "image_filter", None))
     if not res.get("success"):
         return AgentToolResponse(tool_name="show_property_images", success=False,
@@ -1512,15 +1636,23 @@ def tool_show_property_images(db: Session, args: ShowPropertyImagesToolInput) ->
     spoken_map = {
         "EXTERIOR": "Here are the exterior views.",
         "INTERIOR": "Here are the interior views.",
-        "EXTERIOR_AND_INTERIOR": "Here are the interior and exterior photos.",
+        "EXTERIOR_AND_INTERIOR": "Here are the interior and exterior reference photos.",
         "FRONT_ELEVATION_AND_INTERIOR": "Here are the front elevation and interior photos.",
-        "OTHER_AMENITY": "Here are the amenity photos.",
-        "SWIMMING_POOL": "Here are the amenity photos.",
-        "GYM": "Here are the amenity photos.",
-        "PARKING": "Here are the amenity photos.",
-        "CLUBHOUSE": "Here are the amenity photos.",
+        "FRONT_ELEVATION_AND_EXTERIOR": "Here are the front elevation and exterior photos.",
+        "EXTERIOR_AND_AMENITIES": "Here are the exterior and amenity photos.",
+        "FRONT_ELEVATION_AND_AMENITIES": "Here are the front elevation and amenity photos.",
+        "INTERIOR_AND_AMENITIES": "Here are the interior and amenity photos.",
+        "ALL_IMAGES_EXPLICIT": "Here are all the available reference photos.",
+        "OTHER_AMENITY": "Here are the available amenity photos.",
+        "SWIMMING_POOL": "Here are the available amenity photos.",
+        "GYM": "Here are the available amenity photos.",
+        "PARKING": "Here are the available amenity photos.",
+        "CLUBHOUSE": "Here are the available amenity photos.",
     }
-    spoken_line = spoken_map.get(intent_code, "Here are the reference photos.")
+    if res.get("missing_requested_amenities") and res.get("message"):
+        spoken_line = str(res["message"])
+    else:
+        spoken_line = spoken_map.get(intent_code, "Here are the reference photos.")
     return AgentToolResponse(
         tool_name="show_property_images", success=True, data=res,
         anti_hallucination_guidance=(

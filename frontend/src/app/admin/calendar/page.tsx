@@ -158,8 +158,8 @@ export default function AdminCalendarPage() {
   };
 
   const handleToday = () => {
-    setCurrentDate(new Date(2026, 10, 26)); // Fixed demo baseline
-    setSelectedDate(null);
+    setCurrentDate(new Date());
+    setSelectedDate(getTodayDateString());
   };
 
   // Reschedule handler

@@ -68,9 +68,23 @@ export function buildConversationPdf({
     return `${name}${facts ? ` (${facts})` : ""}`;
   };
 
+  const sanitizePdfText = (raw: string): string =>
+    raw
+      .replace(/Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/gi, "[REDACTED]")
+      .replace(/\beyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\b/g, "[REDACTED]")
+      .replace(/\[(Tool Call Result|BookingDiag|TranscriptDiag|NovaEventDiag|PerfDiag)[^\]]*\]/gi, "")
+      .trim();
+
   for (const entry of messages) {
+    const cleanBody = sanitizePdfText(entry.text);
+    if (!cleanBody) continue;
+    // Keep timestamp header together with at least the first line of the message body
+    if (y + 11 > pageHeight - margin) {
+      doc.addPage();
+      y = 16;
+    }
     write(`${entry.timestamp} — ${entry.speaker}`, "bold");
-    write(entry.text);
+    write(cleanBody);
     for (const part of entry.richParts || []) {
       if (part.kind === "catalogue") {
         write("Property recommendations discussed:", "bold");

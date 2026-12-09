@@ -1219,6 +1219,63 @@ def test_mock_voice_driver_audible_pcm_waveform_generation():
     assert energy > 500.0, f"Generated audio energy ({energy}) must be audible (>500 RMS)"
 
 
+def test_nova_sonic_post_interruption_audio_not_dropped_before_text():
+    """
+    Regression test for P0 voice bug:
+    After driver.interrupt(session_id), Nova Sonic sends completionStart +
+    contentStart(ASSISTANT, AUDIO) + audioOutput BEFORE any assistant textOutput.
+    The driver must NOT drop the new turn's audioOutput while waiting for text.
+    """
+    import base64
+
+    async def _run():
+        mock_transport = MockBedrockStreamTransport()
+        driver = AmazonNovaSonicDriver(
+            model_id="amazon.nova-2-5-sonic",
+            region_name="ap-northeast-1",
+            transport=mock_transport,
+        )
+        session_id = "offline_interrupt_audio_recovery"
+        await driver.start_session(session_id, "Preamble", get_agent_tools_spec())
+        mock_conn = mock_transport.active_connections[session_id]
+        queue = driver._session_queues[session_id]
+
+        # Drain SESSION_STARTED
+        first_evt = await queue.get()
+        assert first_evt.event_type == VoiceEventType.SESSION_STARTED
+
+        # Simulate interruption during opening turn
+        await driver.interrupt(session_id)
+        interrupted_evt = await queue.get()
+        assert interrupted_evt.event_type == VoiceEventType.INTERRUPTED
+        assert driver._active_sessions[session_id]["is_interrupted"] is True
+
+        # Stale audio from old interrupted turn should still be dropped
+        sample_pcm = b"\x01\x02" * 160
+        b64_pcm = base64.b64encode(sample_pcm).decode("ascii")
+        await mock_conn.inbound_queue.put({"event": {"audioOutput": {"content": b64_pcm}}})
+        await asyncio.sleep(0.05)
+        assert queue.empty(), "Stale audio before new completionStart/contentStart must be dropped"
+
+        # New turn begins: completionStart -> contentStart(ASSISTANT, AUDIO) -> audioOutput (NO text yet)
+        await mock_conn.inbound_queue.put({"event": {"completionStart": {"sessionId": session_id}}})
+        await mock_conn.inbound_queue.put(
+            {"event": {"contentStart": {"role": "ASSISTANT", "type": "AUDIO"}}}
+        )
+        await mock_conn.inbound_queue.put({"event": {"audioOutput": {"content": b64_pcm}}})
+        await asyncio.sleep(0.05)
+
+        audio_evt = await asyncio.wait_for(queue.get(), timeout=1.0)
+        assert audio_evt.event_type == VoiceEventType.AUDIO_OUTPUT
+        assert audio_evt.audio_payload is not None
+        assert audio_evt.audio_payload.audio_bytes == sample_pcm
+
+        await driver.end_session(session_id)
+
+    asyncio.run(_run())
+
+
+
 
 
 

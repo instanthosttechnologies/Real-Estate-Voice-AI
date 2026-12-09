@@ -7,16 +7,24 @@ from app.services.real_estate.utterance import normalize_property_terms, repair_
 
 class ExtractedCustomerRequirements(BaseModel):
     intent_type: str = Field(default="buy", description="'buy', 'rent', or 'invest'")
+    property_category: Optional[str] = None  # 'residential', 'commercial', 'industrial'
     preferred_city: Optional[str] = None
     preferred_location: Optional[str] = None
     configuration_type: Optional[str] = None  # '1BHK', '2BHK', '3BHK', etc.
-    property_type: Optional[str] = None  # 'apartment', 'villa', 'commercial'
+    property_type: Optional[str] = None  # subtype e.g. 'apartment', 'villa', 'warehouse', 'office'
+    min_area_sqft: Optional[int] = None
+    max_area_sqft: Optional[int] = None
+    property_status: Optional[str] = None  # 'Ready to Move', 'Under Construction'
+    furnishing: Optional[str] = None  # 'Fully furnished', 'Semi-furnished', 'Unfurnished'
     budget_min: Optional[Decimal] = None
     budget_max: Optional[Decimal] = None
     currency: str = Field(default="INR", description="ISO 4217 currency code. Defaults to 'INR' for Indian real estate.")
     is_budget_scale_ambiguous: bool = False
     ambiguous_budget_value: Optional[int] = None
     desired_amenities: List[str] = Field(default_factory=list)
+    asked_fields: List[str] = Field(default_factory=list)
+    skipped_fields: List[str] = Field(default_factory=list)
+    no_preference_fields: List[str] = Field(default_factory=list)
     purchase_timeline: Optional[str] = None  # 'immediate', '1_month', '1_3_months', 'exploring'
     is_complete: bool = False
     missing_fields: List[str] = Field(default_factory=list)
@@ -90,6 +98,18 @@ def parse_numeric_budget(text: str) -> Optional[Decimal]:
     # 3. Hindi word numbers
     for word, num in HINDI_NUMBER_WORD_MAP.items():
         text = text.replace(word, num)
+
+    # Compound Indian Crore + Lakh match: e.g. "1 crore 20 lakh", "one crore twenty lakh"
+    compound_cr_lakh = re.search(
+        r"(\d+(?:\.\d+)?)\s*(?:cr|crore|crores|करोड़|करोड)\s*(?:and\s*)?(\d+(?:\.\d+)?)\s*(?:lakh|lakhs|lac|lacs|l|लाख)(?=\s|[.,!?]|$)",
+        text,
+        re.IGNORECASE,
+    )
+    if compound_cr_lakh:
+        return (
+            Decimal(compound_cr_lakh.group(1)) * Decimal(10_000_000)
+            + Decimal(compound_cr_lakh.group(2)) * Decimal(100_000)
+        )
 
     # Indian Crore match: e.g. 1.5 cr, 2 crore, 3 crores, 2Cr, 1.5Cr, डेढ़ करोड़, दो करोड़
     cr_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:cr|crore|crores|करोड़|करोड)(?=\s|[.,!?]|$)", text, re.IGNORECASE)

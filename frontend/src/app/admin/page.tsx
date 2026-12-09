@@ -49,6 +49,7 @@ export default function AdminDashboard() {
   // =========================================================================
   const [summary, setSummary] = useState<AdminDashboardSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState<boolean>(true);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
 
   // =========================================================================
   // Appointment Tickets State (Feature 4 - Real DB Appointments)
@@ -101,8 +102,10 @@ export default function AdminDashboard() {
       });
       setRegisteredCustomers(res.items || []);
       setRegTotal(res.total || 0);
-    } catch (err) {
+      setDashboardError(null);
+    } catch (err: any) {
       console.error("Error loading All Registered Customers:", err);
+      setDashboardError(err?.message || "Failed to load admin customer data. Please sign in again.");
     } finally {
       setRegLoading(false);
     }
@@ -134,8 +137,10 @@ export default function AdminDashboard() {
     try {
       const data = await api.admin.getDashboardSummary();
       setSummary(data);
-    } catch (err) {
+      setDashboardError(null);
+    } catch (err: any) {
       console.error("Error loading dashboard summary:", err);
+      setDashboardError(err?.message || "Failed to load admin dashboard summary. Please sign in again.");
     } finally {
       setSummaryLoading(false);
     }
@@ -150,8 +155,10 @@ export default function AdminDashboard() {
         limit: 12,
       });
       setAppointments(res.items || []);
-    } catch (err) {
+      setDashboardError(null);
+    } catch (err: any) {
       console.error("Error loading appointment tickets:", err);
+      setDashboardError(err?.message || "Failed to load appointment tickets. Please sign in again.");
     } finally {
       setApptLoading(false);
     }
@@ -262,6 +269,16 @@ export default function AdminDashboard() {
           </div>
         </div>
 
+        {/* Error Banner when Admin API fails (e.g. 401/403/500) instead of silently showing 0 */}
+        {dashboardError && (
+          <div role="alert" className="mb-6 flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+            <span>{dashboardError}</span>
+            <Link href="/login" className="ml-4 font-semibold underline hover:text-rose-950">
+              Sign in again
+            </Link>
+          </div>
+        )}
+
         {/* Feature 5: Professional Summary Metric Cards (PostgreSQL DB counts) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
           {/* Card 1: Total Registered Customers */}
@@ -276,7 +293,7 @@ export default function AdminDashboard() {
             </div>
             <div className="mt-3 flex items-baseline">
               <span className="text-2xl sm:text-3xl font-black text-slate-900">
-                {summaryLoading ? "..." : summary?.total_registered_customers ?? regTotal}
+                {summaryLoading ? "..." : dashboardError ? "—" : summary?.total_registered_customers ?? regTotal}
               </span>
               <span className="ml-2 text-xs font-medium text-slate-500">Registered</span>
             </div>
@@ -294,7 +311,7 @@ export default function AdminDashboard() {
             </div>
             <div className="mt-3 flex items-baseline">
               <span className="text-2xl sm:text-3xl font-black text-slate-900">
-                {summaryLoading ? "..." : summary?.total_appointments ?? appointments.length}
+                {summaryLoading ? "..." : dashboardError ? "—" : summary?.total_appointments ?? appointments.length}
               </span>
               <span className="ml-2 text-xs font-medium text-slate-500">Total Booked</span>
             </div>
@@ -312,7 +329,7 @@ export default function AdminDashboard() {
             </div>
             <div className="mt-3 flex items-baseline">
               <span className="text-2xl sm:text-3xl font-black text-sky-700">
-                {summaryLoading ? "..." : summary?.upcoming_appointments ?? 0}
+                {summaryLoading ? "..." : dashboardError ? "—" : summary?.upcoming_appointments ?? 0}
               </span>
               <span className="ml-2 text-xs font-medium text-slate-500">Upcoming</span>
             </div>
@@ -330,7 +347,7 @@ export default function AdminDashboard() {
             </div>
             <div className="mt-3 flex items-baseline">
               <span className="text-2xl sm:text-3xl font-black text-amber-600">
-                {summaryLoading ? "..." : summary?.pending_appointments ?? 0}
+                {summaryLoading ? "..." : dashboardError ? "—" : summary?.pending_appointments ?? 0}
               </span>
               <span className="ml-2 text-xs font-medium text-slate-500">Action Required</span>
             </div>

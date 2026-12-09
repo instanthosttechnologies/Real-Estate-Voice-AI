@@ -1063,6 +1063,16 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     stream_transcript_buffers,
                 )
                 raw_inner = raw_event.get("event", raw_event) if isinstance(raw_event, dict) else {}
+                if isinstance(raw_inner, dict):
+                    if "completionStart" in raw_inner:
+                        session_meta["is_interrupted"] = False
+                    elif "contentStart" in raw_inner:
+                        cs = raw_inner.get("contentStart") or {}
+                        if (
+                            str(cs.get("role") or "").upper() == "ASSISTANT"
+                            and str(cs.get("type") or "").upper() == "AUDIO"
+                        ):
+                            session_meta["is_interrupted"] = False
                 if isinstance(raw_inner, dict) and set(raw_inner.keys()) - {"audioOutput"}:
                     ev_keys = sorted(k for k in raw_inner.keys() if k != "audioOutput")
                     ev_body = raw_inner.get(ev_keys[0]) if ev_keys and isinstance(raw_inner.get(ev_keys[0]), dict) else {}
@@ -1095,7 +1105,9 @@ class AmazonNovaSonicDriver(VoiceDriver):
                             f"[TranscriptDiag] driver_parsed session={session_id} role={parsed_event.transcript_payload.role} "
                             f"is_final={parsed_event.transcript_payload.is_final} chars={len(parsed_event.transcript_payload.delta or '')}"
                         )
-                        if parsed_event.transcript_payload.role == "assistant":
+                        if parsed_event.transcript_payload.role in {"user", "customer"} and parsed_event.transcript_payload.is_final:
+                            session_meta["is_interrupted"] = False
+                        elif parsed_event.transcript_payload.role == "assistant":
                             session_meta["is_interrupted"] = False
                             if parsed_event.transcript_payload.is_final:
                                 session_meta["is_in_turn"] = False

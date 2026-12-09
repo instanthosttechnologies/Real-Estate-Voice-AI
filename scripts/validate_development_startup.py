@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import os
 import sqlite3
 import sys
@@ -7,6 +8,8 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_ROOT = PROJECT_ROOT / "backend"
+EXPECTED_EXCEL_NAME = "BrainMagic_RealEstate_Updated.xlsx"
+EXPECTED_EXCEL_SHA256 = "b30cc7d2a59ed9b4a67ee66ca7b2263458c142d72059630b297e158706ea8272"
 sys.path.insert(0, str(BACKEND_ROOT))
 
 
@@ -120,6 +123,15 @@ def validate_runtime(database_path: Path) -> None:
     ).resolve()
     if expected_project != PROJECT_ROOT.resolve():
         raise RuntimeError("Expected Development project root is not configured correctly.")
+
+    excel_path = PROJECT_ROOT / EXPECTED_EXCEL_NAME
+    if not excel_path.is_file():
+        raise RuntimeError(f"Approved master Excel workbook is missing: {excel_path}")
+    actual_sha256 = hashlib.sha256(excel_path.read_bytes()).hexdigest().lower()
+    if actual_sha256 != EXPECTED_EXCEL_SHA256:
+        raise RuntimeError(
+            f"Master Excel SHA-256 mismatch: expected {EXPECTED_EXCEL_SHA256}, got {actual_sha256}."
+        )
 
     import app.main  # noqa: F401
 

@@ -148,14 +148,62 @@ export default function CustomerPortal() {
   const [siteVisitBooking, setSiteVisitBooking] = useState<any | null>(null);
   const [propertyLocation, setPropertyLocation] = useState<any | null>(null);
   const [myPropertyVisits, setMyPropertyVisits] = useState<any[]>([]);
+  const [visitsLoading, setVisitsLoading] = useState<boolean>(false);
+  const [visitsError, setVisitsError] = useState<string | null>(null);
+  const [rescheduleVisit, setRescheduleVisit] = useState<any | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>("");
+  const [rescheduleTime, setRescheduleTime] = useState<string>("11:00 AM - 12:00 PM");
+  const [rescheduleReason, setRescheduleReason] = useState<string>("");
+  const [cancelVisit, setCancelVisit] = useState<any | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>("");
+  const [visitActionLoading, setVisitActionLoading] = useState<boolean>(false);
+  const [visitActionError, setVisitActionError] = useState<string | null>(null);
   const loadMyPropertyVisits = useCallback(async () => {
+    setVisitsLoading(true);
+    setVisitsError(null);
     try {
       const list = await api.customer.getMyAppointments();
       setMyPropertyVisits(Array.isArray(list) ? list : []);
-    } catch {
-      // ignore if not verified or offline
+    } catch (err: any) {
+      setVisitsError(err?.message || "Unable to load your property visits right now. Please refresh.");
+    } finally {
+      setVisitsLoading(false);
     }
   }, []);
+  const handleCustomerReschedule = useCallback(async () => {
+    if (!rescheduleVisit?.id || !rescheduleDate || !rescheduleTime) return;
+    setVisitActionLoading(true);
+    setVisitActionError(null);
+    try {
+      await api.appointments.reschedule(rescheduleVisit.id, {
+        new_visit_date: rescheduleDate,
+        new_visit_time: rescheduleTime,
+        reschedule_reason: rescheduleReason.trim() || undefined,
+      });
+      setRescheduleVisit(null);
+      setRescheduleReason("");
+      await loadMyPropertyVisits();
+    } catch (err: any) {
+      setVisitActionError(err?.message || "Failed to reschedule appointment.");
+    } finally {
+      setVisitActionLoading(false);
+    }
+  }, [rescheduleVisit, rescheduleDate, rescheduleTime, rescheduleReason, loadMyPropertyVisits]);
+  const handleCustomerCancel = useCallback(async () => {
+    if (!cancelVisit?.id) return;
+    setVisitActionLoading(true);
+    setVisitActionError(null);
+    try {
+      await api.appointments.cancel(cancelVisit.id, cancelReason.trim() || undefined);
+      setCancelVisit(null);
+      setCancelReason("");
+      await loadMyPropertyVisits();
+    } catch (err: any) {
+      setVisitActionError(err?.message || "Failed to cancel appointment.");
+    } finally {
+      setVisitActionLoading(false);
+    }
+  }, [cancelVisit, cancelReason, loadMyPropertyVisits]);
   useEffect(() => {
     void loadMyPropertyVisits();
   }, [loadMyPropertyVisits]);
@@ -371,6 +419,15 @@ export default function CustomerPortal() {
     }
     console.info("[VoiceStartDiag] authentication_check_passed");
 
+    if (voiceClientRef.current) {
+      try {
+        voiceClientRef.current.stop();
+      } catch {
+        // ignore cleanup error
+      }
+      voiceClientRef.current = null;
+    }
+
     setConversationStarted(true);
     setErrorMessage(null);
     setSessionWarning(null);
@@ -406,6 +463,9 @@ export default function CustomerPortal() {
       accessToken: validToken,
       language: "en-US",
       voiceId: "matthew",
+      echoGracePeriodMs: 300,
+      bargeInRmsThreshold: 0.05,
+      bargeInConsecutiveFrames: 2,
       onSessionStarted: (serverCustomerName) => {
         if (initWatchdogRef.current) {
           clearTimeout(initWatchdogRef.current);
@@ -535,6 +595,16 @@ export default function CustomerPortal() {
           }
         }
         if ((toolName === "show_property_images" || toolName === "get_property_details") && data) {
+          if (data.clarification_required && Array.isArray(data.properties)) {
+            const candidateCatalogue = normalizeActualProjectRecommendations(data.properties, false);
+            recommendedPropertiesRef.current = candidateCatalogue;
+            setRecommendedProperties(candidateCatalogue);
+            setVisiblePropertyCount(9);
+            setSelectedPropertyIds(new Set());
+            setPrimarySelectedProperty(null);
+            setActiveGallery(null);
+            setActiveOffers([]);
+          }
           const gallery = (data.images?.length || data.has_images === false || data.unavailable_reason)
             ? data
             : (data.gallery?.images?.length || data.gallery?.has_images === false || data.gallery?.unavailable_reason)
@@ -1482,13 +1552,170 @@ export default function CustomerPortal() {
               Refresh
             </button>
           </div>
-          {myPropertyVisits.length === 0 ? (
+          {visitsError ? (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+              {visitsError}
+            </div>
+          ) : visitsLoading && myPropertyVisits.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4">Loading your property visits...</p>
+          ) : myPropertyVisits.length === 0 ? (
             <p className="text-sm text-slate-500 py-4">No scheduled property visits yet. Ask the AI advisor to book a site visit anytime.</p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {myPropertyVisits.map((visit) => (
-                <VisitorPass key={visit.id} booking={visit} />
-              ))}
+              {myPropertyVisits.map((visit) => {
+                const statusLower = String(visit.booking_status || "").toLowerCase();
+                const canModify = statusLower === "confirmed" || statusLower === "rescheduled";
+                return (
+                  <div key={visit.id} className="space-y-2">
+                    <VisitorPass booking={visit} />
+                    {canModify && (
+                      <div className="flex items-center justify-end gap-2 px-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVisitActionError(null);
+                            setRescheduleVisit(visit);
+                            setRescheduleDate(String(visit.visit_date || ""));
+                            setRescheduleTime(String(visit.visit_time || "11:00 AM - 12:00 PM"));
+                            setRescheduleReason("");
+                          }}
+                          className="text-xs font-semibold text-amber-700 hover:text-amber-800 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors"
+                        >
+                          Reschedule
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVisitActionError(null);
+                            setCancelVisit(visit);
+                            setCancelReason("");
+                          }}
+                          className="text-xs font-semibold text-rose-700 hover:text-rose-800 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors"
+                        >
+                          Cancel Visit
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {rescheduleVisit && (
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+              <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-4">
+                <h4 className="text-base font-bold text-slate-900">Reschedule Property Visit</h4>
+                <p className="text-xs text-slate-600">
+                  {rescheduleVisit.property_name} ({rescheduleVisit.visiting_id})
+                </p>
+                {visitActionError && (
+                  <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+                    {visitActionError}
+                  </div>
+                )}
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">New Visit Date</label>
+                    <input
+                      type="date"
+                      value={rescheduleDate}
+                      onChange={(e) => setRescheduleDate(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">New Time Slot</label>
+                    <select
+                      value={rescheduleTime}
+                      onChange={(e) => setRescheduleTime(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    >
+                      <option value="10:00 AM - 11:00 AM">10:00 AM - 11:00 AM</option>
+                      <option value="11:00 AM - 12:00 PM">11:00 AM - 12:00 PM</option>
+                      <option value="02:00 PM - 03:00 PM">02:00 PM - 03:00 PM</option>
+                      <option value="04:00 PM - 05:00 PM">04:00 PM - 05:00 PM</option>
+                      <option value="05:00 PM - 06:00 PM">05:00 PM - 06:00 PM</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Reason (Optional)</label>
+                    <select
+                      value={rescheduleReason}
+                      onChange={(e) => setRescheduleReason(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    >
+                      <option value="">No specific reason</option>
+                      <option value="Schedule conflict">Schedule conflict</option>
+                      <option value="Travel delay">Travel delay</option>
+                      <option value="Prefer a different time slot">Prefer a different time slot</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={visitActionLoading}
+                    onClick={() => setRescheduleVisit(null)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={visitActionLoading || !rescheduleDate}
+                    onClick={() => void handleCustomerReschedule()}
+                    className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {visitActionLoading ? "Saving..." : "Confirm Reschedule"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+          {cancelVisit && (
+            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+              <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-4">
+                <h4 className="text-base font-bold text-slate-900">Cancel Property Visit</h4>
+                <p className="text-xs text-slate-600">
+                  Are you sure you want to cancel your visit to <strong>{cancelVisit.property_name}</strong> ({cancelVisit.visiting_id})?
+                </p>
+                {visitActionError && (
+                  <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+                    {visitActionError}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Cancellation Reason (Optional)</label>
+                  <select
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                  >
+                    <option value="">No specific reason</option>
+                    <option value="Plans changed">Plans changed</option>
+                    <option value="Considering other properties">Considering other properties</option>
+                    <option value="Will rebook later">Will rebook later</option>
+                  </select>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={visitActionLoading}
+                    onClick={() => setCancelVisit(null)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                  >
+                    Keep Visit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={visitActionLoading}
+                    onClick={() => void handleCustomerCancel()}
+                    className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50"
+                  >
+                    {visitActionLoading ? "Cancelling..." : "Confirm Cancellation"}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
         </div>

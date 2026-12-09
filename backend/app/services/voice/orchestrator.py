@@ -3,6 +3,7 @@ import copy
 import json
 import logging
 import re
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Coroutine, Dict, List, Optional
@@ -134,6 +135,19 @@ class VoiceSessionOrchestrator:
         self._pending_user_transcript: str = ""
         self._pending_provider_user_turn_id: Optional[str] = None
         self._processed_tool_use_ids: set[str] = set()
+        self._turn_readonly_cache: Dict[tuple[str, str, str], AgentToolResponse] = {}
+        self._turn_readonly_resolution: Optional[Dict[str, Any]] = None
+        self._turn_property_lookup_settled: bool = False
+        self._perf_marks: Dict[str, Any] = {}
+        self.performance_metrics: Dict[str, Any] = {
+            "tool_calls": 0,
+            "tool_cache_hits": 0,
+            "tool_latencies_ms": [],
+            "first_assistant_text_ms": [],
+            "first_assistant_audio_ms": [],
+            "assistant_complete_ms": [],
+            "interruptions": 0,
+        }
         self._audio_queue: asyncio.Queue = asyncio.Queue(maxsize=100)  # Bounded backpressure queue
         self.customer_name: Optional[str] = None
         self.has_greeted: bool = False
@@ -580,6 +594,180 @@ class VoiceSessionOrchestrator:
             }, default=str))
 
     @staticmethod
+    def _resolve_image_filter_from_text(text: str) -> Optional[str]:
+        low = str(text or "").strip().lower()
+        if not low:
+            return None
+        if re.search(r"\b(?:all\s+(?:property\s+)?(?:images|photos|pictures|available\s+photos))\b", low):
+            return "ALL_IMAGES_EXPLICIT"
+        wants_exterior = bool(re.search(r"\b(exteriors?|outside)\b", low))
+        wants_interior = bool(re.search(r"\b(interiors?|inside)\b", low))
+        wants_front_elevation = bool(re.search(r"\bfront\s+elevations?\b", low))
+        wants_amenities = bool(re.search(r"\b(amenities|amenity|facilities)\b", low))
+
+        if wants_exterior and wants_interior:
+            return "EXTERIOR_AND_INTERIOR"
+        if wants_front_elevation and wants_interior:
+            return "FRONT_ELEVATION_AND_INTERIOR"
+        if wants_front_elevation and wants_exterior:
+            return "FRONT_ELEVATION_AND_EXTERIOR"
+        if wants_exterior and wants_amenities:
+            return "EXTERIOR_AND_AMENITIES"
+        if wants_front_elevation and wants_amenities:
+            return "FRONT_ELEVATION_AND_AMENITIES"
+        if wants_interior and wants_amenities:
+            return "INTERIOR_AND_AMENITIES"
+
+        amenity_patterns = {
+            "clubhouse": r"\bclub\s*house\b",
+            "jogging-track": r"\bjogging\s+tracks?\b",
+            "yoga-studio": r"\byoga(?:\s+studio)?\b",
+            "cctv-security": r"\bcctv(?:\s+security)?\b",
+            "covered-parking": r"\bcovered\s+parking\b",
+            "truck-parking": r"\btruck\s+parking\b",
+            "loading-dock": r"\bloading\s+docks?\b",
+            "power-backup": r"\bpower\s+backup\b",
+            "co-working-lounge": r"\bco[\s-]?working\s+lounge\b",
+            "conference-hall": r"\bconference\s+hall\b",
+            "swimming-pool": r"\bswimming\s+pools?\b",
+            "children-play-area": r"\bchildren(?:'s)?\s+play\s+area\b|\bkids\s+play\s+area\b",
+            "fire-safety": r"\bfire\s+safety\b",
+            "food-court": r"\bfood\s+court\b",
+            "green-buffer": r"\bgreen\s+buffer\b",
+            "gym": r"\bgym(?:nasium)?\b",
+            "landscaped-garden": r"\blandscaped\s+gardens?\b",
+        }
+        requested_amenities = [
+            cat for cat, pat in amenity_patterns.items()
+            if re.search(pat, low, re.IGNORECASE)
+        ]
+        if len(requested_amenities) > 1:
+            return "multi_amenity:" + ",".join(requested_amenities)
+        if len(requested_amenities) == 1:
+            return requested_amenities[0]
+        if wants_front_elevation:
+            return "FRONT_ELEVATION"
+        if wants_exterior:
+            return "EXTERIOR"
+        if wants_interior:
+            return "INTERIOR"
+        if wants_amenities:
+            return "amenities"
+        return None
+
+    @staticmethod
+    def _is_generic_image_request(text: str) -> bool:
+        """True when the customer asks for pictures/photos/images without specifying a category or amenity."""
+        low = str(text or "").strip().lower()
+        if not low:
+            return False
+        if VoiceSessionOrchestrator._resolve_image_filter_from_text(low) is not None:
+            return False
+        if re.search(r"\b(?:same\s+(?:pictures|photos|images|views)|same\s+for)\b", low):
+            return False
+        return bool(
+            re.search(
+                r"\b(?:show|see|view|display|send|share|open)\b.*\b(?:pictures?|photos?|pics?|images?)\b"
+                r"|\b(?:pictures?|photos?|pics?|images?)\s+(?:of|for)\b"
+                r"|\b(?:how\s+does\s+(?:the\s+)?(?:building|property)\s+look)\b",
+                low,
+            )
+        )
+
+    @staticmethod
+    def _extract_explicit_property_query(text: str) -> Optional[str]:
+        """Extract an explicit named property candidate from a natural read-only customer utterance."""
+        raw = str(text or "").strip()
+        if not raw:
+            return None
+        # Strip trailing image/detail nouns and leading conversational request phrases
+        cleaned = re.sub(
+            r"^\s*(?:okay\s*,?\s*|fine\s*,?\s*|now\s+|please\s+|forget\s+[^.?!]*[.?!]\s*)*"
+            r"(?:can\s+you\s+|could\s+you\s+|would\s+you\s+)?"
+            r"(?:tell\s+me\s+(?:everything\s+)?about\s+|tell\s+me\s+the\s+(?:price|area|amenities|details)(?:\s*,\s*(?:area|amenities|price|availability))*\s+(?:of|for)\s+|"
+            r"how\s+much\s+(?:does|is)\s+|what\s+is\s+the\s+price\s+of\s+|does\s+|"
+            r"show\s+(?:me\s+)?(?:the\s+)?|see\s+(?:the\s+)?|view\s+(?:the\s+)?|details\s+(?:of|for)\s+|about\s+)",
+            "",
+            raw,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(
+            r"\s+(?:pictures?|photos?|pics?|images?|cost|price|details|have\s+a\s+.*)\s*[?.!]*$",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        ).strip(" ?.!,")
+        if not cleaned or len(cleaned) < 4:
+            return None
+        low = cleaned.lower()
+        generic_phrases = {
+            "this", "it", "that", "that one", "this property", "the property", "available interiors and exteriors",
+            "interiors and exteriors", "clubhouse and jogging track", "amenities", "facilities", "all images",
+            "all photos", "all pictures", "exteriors", "interiors", "front elevation",
+        }
+        if low in generic_phrases:
+            return None
+        return cleaned
+
+    def resolve_readonly_turn_context(self, complete_user_text: str) -> Optional[Dict[str, Any]]:
+        """Resolve explicit or clarified property context deterministically for read-only turns."""
+        from app.services.real_estate.demo_dataset import DemoDatasetService
+
+        ds = DemoDatasetService.get_instance()
+        low = str(complete_user_text or "").strip().lower()
+        if re.search(r"\b(?:book|booking|appointment|site\s+visit|schedule|reschedule|cancel)\b", low):
+            return None
+        # Handle pending read-only clarification (e.g., "Yes, that one" or "South Point Court")
+        pending_read = self.session_state.pending_read_intent
+        if pending_read and low in {"yes", "yes that one", "that one", "yes please", "the first one"}:
+            cands = pending_read.get("candidates") or []
+            if cands:
+                pid = cands[0].get("project_id")
+                det = ds.get_property_details(str(pid)) if pid else None
+                if det:
+                    self.session_state.set_selected_property(det, explicit=True)
+                    self.session_state.pending_read_intent = None
+                    return {"action": pending_read.get("tool_name") or "get_property_details", "property": det, "status": "resolved"}
+
+        candidate_query = self._extract_explicit_property_query(complete_user_text)
+        if not candidate_query:
+            return None
+        # Do not treat pure category search sentences as a named property lookup
+        if re.search(r"\b(?:bhk|lakhs?|crores?|budget|looking\s+for|need\s+a|want\s+a|compare|difference\s+between)\b", candidate_query.lower()):
+            return None
+
+        conf = ds.resolve_property_with_confidence(candidate_query)
+        if conf.get("status") == "resolved" and conf.get("project_id"):
+            det = ds.get_property_details(str(conf["project_id"]))
+            if det:
+                self.session_state.set_selected_property(det, explicit=True)
+                self.session_state.pending_read_intent = None
+                img_filter = self._resolve_image_filter_from_text(complete_user_text)
+                if not img_filter and self._is_generic_image_request(complete_user_text):
+                    img_filter = "ALL_IMAGES_EXPLICIT"
+                action = "show_property_images" if img_filter else "get_property_details"
+                return {"action": action, "property": det, "image_filter": img_filter, "status": "resolved"}
+        elif conf.get("status") == "ambiguous":
+            # Clear stale selected_property so we never silently show another property's details/images
+            self.session_state.selected_property = None
+            self.session_state.explicitly_selected_property_id = None
+            img_filter = self._resolve_image_filter_from_text(complete_user_text)
+            if not img_filter and self._is_generic_image_request(complete_user_text):
+                img_filter = "ALL_IMAGES_EXPLICIT"
+            self.session_state.pending_read_intent = {
+                "tool_name": "show_property_images" if img_filter else "get_property_details",
+                "candidates": conf.get("candidates") or [],
+                "image_filter": img_filter,
+            }
+            return {"action": "clarify", "candidates": conf.get("candidates") or [], "status": "ambiguous"}
+        elif len(candidate_query.split()) >= 2 and not re.search(r"\b(?:here|there|me|please|more|about|options)\b", candidate_query.lower()):
+            # Explicit unknown property name: clear stale selected_property so no unrelated property is substituted
+            self.session_state.selected_property = None
+            self.session_state.explicitly_selected_property_id = None
+            return {"action": "unresolved", "query": candidate_query, "status": "unresolved"}
+        return None
+
+    @staticmethod
     def _extract_first_name(raw_name: Optional[str]) -> Optional[str]:
         if not raw_name:
             return None
@@ -716,14 +904,19 @@ class VoiceSessionOrchestrator:
                 f"{role_desc}\n\n"
                 "CONCISE, CUSTOMER-LED VOICE STRATEGY & CONVERSATIONAL GUIDELINES:\n"
                 f"1. Initial Greeting: Always say exactly: '{named_greeting}' Do not add another introduction.\n"
-                "2. Dynamic Property Type & Location Inquiries (Max Two Initial Clarification Questions):\n"
-                "   - If a customer says 'I'm looking for a property' or expresses broad interest without naming a type, ask immediately:\n"
-                "     'Are you looking for residential, commercial, or industrial property?'\n"
-                "   - Next, ask for the customer's preferred city or area (e.g., 'Which city or area do you prefer?').\n"
-                "   - Ask at most TWO necessary initial clarification questions before presenting useful results.\n"
-                "   - Understand buying, renting, and leasing as separate preferences, and ask about transaction type ONLY when needed (e.g. if the customer has not indicated whether they want to buy, rent, or lease).\n"
-                "   - Do NOT repeat information already given: If the customer specifies their property type, city, area, BHK, or budget, search and present matching properties without re-asking.\n"
-                "   - Never force customers through a fixed questionnaire. Ask only what is strictly necessary.\n"
+                "2. Category-Aware Property Discovery & Dynamic Questions:\n"
+                "   - Understand three major categories: Residential, Commercial, and Industrial.\n"
+                "   - If a customer says 'I'm looking for a property' without naming a category, ask immediately: "
+                "'Are you looking for residential, commercial, or industrial property?', then ask 'Which city or area do you prefer?' when city is missing.\n"
+                "   - RESIDENTIAL: Ask only relevant questions (city, subtype such as apartment/villa/plot, BHK only for apartments/villas—NEVER for plots—budget, locality, status/amenities).\n"
+                "   - COMMERCIAL: Ask only commercial questions (office space/retail space/business centre, city/business location, floor area in sq ft, budget, parking/conference hall/co-working lounge/power backup/fire safety). NEVER ask BHK, bedrooms, or children's play area.\n"
+                "   - INDUSTRIAL: Ask only industrial questions (warehouse/industrial shed/logistics hub/industrial plot, city/industrial zone, floor area in sq ft, truck parking/loading dock/power backup/fire safety). NEVER ask BHK, bedrooms, swimming pool, or family amenities.\n"
+                "   - Multi-Attribute Extraction & Immediate Search: Do NOT repeat information already given: when the customer gives multiple requirements in one sentence (e.g. '2 BHK apartment in Whitefield, Bangalore below 80 lakh with swimming pool and gym'), extract all of them and search immediately without re-asking any supplied field.\n"
+                "   - Flexible / Skip Support: Accept 'any location', 'any budget', 'no preference', 'I'm flexible', 'skip this', or 'just show me the options'—never treat skipped fields as mandatory filters and never repeat an answered or skipped question.\n"
+                "   - Category Switching: When the customer switches category (e.g. 'Actually I want commercial property now'), clear incompatible category fields (like BHK or residential-only amenities) and continue in the new category.\n"
+                "   - Direct Property / Booking Priority: If the customer asks about a specific property or requests a site visit, answer directly or follow the booking flow without forcing a discovery questionnaire.\n"
+                "   - Understand buying, renting, and leasing as separate preferences, and ask about transaction type ONLY when needed.\n"
+                "   - Never force customers through a fixed questionnaire. Ask strictly ONE useful question at a time.\n"
                 "3. Property Recommendations & Missing Category Handling:\n"
                 "   - Search available properties and display up to THREE matching properties with bold names and selection controls:\n"
                 "     â˜ **Property 1 â€” Actual Project Name**\n"
@@ -758,7 +951,7 @@ class VoiceSessionOrchestrator:
                 "6. Conversational Efficiency & Target Duration:\n"
                 "   - Target an efficient 3 to 4 minute property discovery flow.\n"
                 "   - This is an efficiency goal, NOT a hard session timeout: never disconnect if a customer needs longer, asks follow-up questions, or is completing a booking.\n"
-                "   - Keep responses concise, usually 1 to 2 sentences. Speak one complete answer only. Do not repeat a sentence, property name list, price summary, or confirmation question within the same response.\n"
+                "   - Understand the customer's requirements and explain clearly why the matching properties fit their needs in a warm, natural, conversational tone—typically 2 to 4 helpful sentences when presenting or explaining properties, and 1 to 2 sentences for quick factual answers. Speak one complete answer only. Do not repeat a sentence, property name list, price summary, or confirmation question within the same response.\n"
                 "7. Natural Listening & Continuous Ingestion:\n"
                 "   - Preserve uninterrupted customer listening without fixed 15-, 20-, or 30-second speech cutoffs.\n"
                 "   - Support long answers, natural pauses, and customer follow-up speech.\n"
@@ -768,6 +961,8 @@ class VoiceSessionOrchestrator:
                 "   - Ask strictly ONE question at a time.\n"
                 "   - Avoid unnecessary or circular clarification. Do not apologize routinely. If information or images are unavailable, state the limitation directly in one short sentence. Never repeat an apology or explain the same limitation twice.\n"
                 "   - Do NOT repeat the initial greeting or re-introduce yourself when continuing or renewing a conversation.\n"
+                "   - Avoid mechanical filler phrases such as 'Thank you for your interest', 'Certainly, I would be happy to assist you', 'Would you like to know more?', 'Would you like to schedule a site visit?', or 'Is there anything else I can help you with?'.\n"
+                "   - Do not repeat the customer's name or property name in every response. Explain property highlights, pricing, and suitability clearly and naturally when helping the customer compare or decide, and answer simple factual questions directly.\n"
                 "   - Give direct, crisp answers when the request is specific.\n"
                 "   - Maintain a natural, warm, friendly Indian English sales-assistant tone.\n"
                 "   - Avoid abrupt topic changes, hard-sell pressure, or aggressive sales language.\n"
@@ -793,11 +988,13 @@ class VoiceSessionOrchestrator:
                 "4. Human handoff creates a priority callback ticket; never claim an active phone transfer is ringing.\n"
                 "5. Speak concisely in a natural, friendly tone suitable for voice conversations.\n"
                 "6. Customer-facing identity and privacy: You are only the Property Assistant. Never mention dataset or workbook names, databases, spreadsheets, PostgreSQL, internal tools, APIs, technical architecture, synchronization, or source record counts. If asked about these, politely redirect to property assistance.\n"
-                "7. Search response grounding: When a search_properties result includes voice_summary, speak that exact sentence once. Do not repeat it, provide a second list of property names, or mention any property outside that result. Cards are generated from those exact result records.\n"
+                "7. Search response grounding: When a search_properties result includes voice_summary, speak that exact sentence once without adding extra search results outside that list. Whenever the customer adds or changes a budget, amenity, area, or location filter after a search, ALWAYS call search_properties again to refresh the matching listings. Whenever the customer asks about ANY named property (even one outside the current search results or in another category), ALWAYS call get_property_details, get_property_price, or show_property_images globally across all listings—never say a named property is unavailable without first calling a lookup tool.\n"
                 "8. Pricing & Image Honesty: Never imply a 1BHK or 2BHK featured price is the 3BHK price—if the requested BHK price is not recorded, state both the featured BHK price and that the requested BHK price is not recorded. For images, say 'Here are illustrative reference pictures for this property' (never claim they are verified official photographs); if images are unavailable (such as verified front elevation or specific room photos), explain that clearly without substituting another category or claiming images were displayed.\n"
-                "9. Natural Follow-ups & No Repetition: Never repeat the same recommendation list or tool summary twice in one turn, and never invent subjective luxury rankings without supporting criteria. Support follow-ups like 'Show another', 'These don't look good', 'What about villas?', 'Change to New Delhi', and 'Show that property's amenities' using the active context.\n"
-                "10. Strict Customer-Intent Response Control: Answer ONLY what the customer asks. If they ask 'What is the price?', give only the verified price for the active property/BHK without dumping all amenities. If they ask 'Does this apartment have parking?', answer only the verified parking question and do NOT call show_property_images unless images were requested. If they ask for a specific area like '3BHK in Whitefield', pass both city and location_query='Whitefield' and never return unrelated localities.\n"
-                "11. Property Location, Address & Nearby Facilities: When the customer asks 'Where is this apartment?', 'Show me the address', 'How can I reach there?', 'Show the location on the map', or 'Is there a school nearby?', call get_property_location for the active Project_ID (pass include_nearby_query=True if they ask about nearby schools, hospitals, transport, or landmarks). Speak only the recorded City, Locality, and Full_Address. If no property is selected, ask which property they mean. Never invent addresses, coordinates, nearby facility names, or distances."
+                "9. Natural Follow-ups & No Repetition: Never repeat the same recommendation list or tool summary twice in one turn, and never invent subjective luxury rankings without supporting criteria. Support follow-ups like 'Show another', 'These don't look good', 'What about villas?', 'Change to New Delhi', and 'Show that property's amenities' using the active context. IMPORTANT: If the customer asks for a specific or narrower image category (such as 'only interiors and exteriors') after seeing 'all' pictures, ALWAYS call show_property_images with that filter rather than saying those pictures were already shown.\n"
+                "10. Strict Customer-Intent Response Control: Answer ONLY what the customer asks. If they ask 'What is the price?', give only the verified price for the active property/BHK without dumping all amenities. If they ask 'Tell me everything about this property', provide a complete, well-structured summary including property type, configuration, location, price, area, floor, available units, construction status, furnishing, pricing type, amenities, and recorded specifications. If they ask 'Does this apartment have parking?', answer only the verified parking question and do NOT call show_property_images unless images were requested. If they ask for a specific area like '3BHK in Whitefield', pass both city and location_query='Whitefield' and never return unrelated localities.\n"
+                "11. Property Location, Address & Nearby Facilities: When the customer asks 'Where is this apartment?', 'Show me the address', 'How can I reach there?', 'Show the location on the map', or 'Is there a school nearby?', call get_property_location for the active Project_ID (pass include_nearby_query=True if they ask about nearby schools, hospitals, transport, or landmarks). Speak only the recorded City, Locality, and Full_Address. If no property is selected, ask which property they mean. Never invent addresses, coordinates, nearby facility names, or distances.\n"
+                "12. Spoken Property Names & Visual Requests: Customers may speak property numbers as words (e.g. 'one nine zero' or 'one ninety' for '190') or with slight spacing/pronunciation differences. Always call get_property_details or show_property_images with the spoken property name rather than assuming it is unavailable. When a customer asks for pictures or photos of a property without naming a specific category, pass image_filter='ALL_IMAGES_EXPLICIT' to show all applicable reference photos.\n"
+                "13. Indian Real Estate & RERA Accuracy: When explaining Carpet Area under Section 2(k) of the Real Estate (Regulation and Development) Act, 2016 (RERA), state that it is the net usable floor area of an apartment, including internal partition walls, and excluding external walls, service shafts, exclusive balconies or verandahs, and exclusive open terraces. Distinguish the RERA Act (2016) from the state Real Estate Regulatory Authority, and note under Section 4 that 70% of amounts realized from allottees must be deposited in a separate scheduled-bank account for construction and land costs. Always note that project-specific approvals, title, RERA registration, and occupancy certificates require independent verification, and never claim demo properties have verified real-world approvals."
             )
         if getattr(settings, "DRY_RUN_TEST_MODE", False) or self.user_role == "local_tester":
             preamble += (
@@ -912,6 +1109,15 @@ class VoiceSessionOrchestrator:
                     return f"मुझे {city} में आपकी शर्तों से मेल खाती कोई प्रकाशित प्रॉपर्टी नहीं मिली। क्या आप कोई दूसरी जगह देखना चाहेंगे?"
                 return "मुझे आपकी शर्तों से मेल खाती कोई प्रकाशित प्रॉपर्टी नहीं मिली। क्या आप अपनी पसंद बदलना या कोई शहर चुनना चाहेंगे?"
             if city:
+                constraints = []
+                if arguments.get("max_budget"):
+                    constraints.append("budget")
+                if arguments.get("min_carpet_area"):
+                    constraints.append("floor area")
+                if arguments.get("required_amenities"):
+                    constraints.append("amenities")
+                if constraints:
+                    return f"No matching properties were found in {city} for that {' and '.join(constraints)}. You can relax any of those filters or check another location."
                 return f"I couldn't find published property matches in {city}. Would you like to try another area?"
             return "I couldn't find published property matches for those preferences. Would you like to adjust your criteria or specify a city?"
 
@@ -970,19 +1176,56 @@ class VoiceSessionOrchestrator:
             return value
 
         safe_result = clean(result)
-        if result.get("tool_name") not in {
+        tool_name = result.get("tool_name")
+        safe_data = safe_result.get("data") if isinstance(safe_result, dict) else None
+        if isinstance(safe_data, dict):
+            # Trim large UI-only payloads from the voice model context; full data already went to frontend.
+            safe_data.pop("all_matches", None)
+            if tool_name == "show_property_images" and isinstance(safe_data.get("images"), list):
+                safe_data["images"] = [
+                    {
+                        "label": img.get("label"),
+                        "category": img.get("category"),
+                        "amenity_name": img.get("amenity_name"),
+                    }
+                    for img in safe_data["images"]
+                    if isinstance(img, dict)
+                ]
+            elif tool_name == "search_properties":
+                for list_key in ("properties", "exact_matches", "records"):
+                    if isinstance(safe_data.get(list_key), list):
+                        for item in safe_data[list_key]:
+                            if isinstance(item, dict):
+                                item.pop("raw_attributes", None)
+        if tool_name not in {
             "search_properties",
             "book_site_visit",
             "check_visit_slots",
             "reschedule_site_visit",
             "cancel_site_visit",
         }:
-            safe_data = safe_result.get("data") if isinstance(safe_result, dict) else None
             if isinstance(safe_data, dict):
                 safe_data.pop("voice_summary", None)
         if isinstance(safe_result, dict):
             if safe_result.get("error_message"):
-                safe_result["error_message"] = "That information is temporarily unavailable."
+                raw_err = str(safe_result["error_message"]).strip()
+                safe_prefixes = (
+                    "Did you mean ",
+                    "Multiple properties match ",
+                    "Could not find a matching property",
+                    "Please clarify",
+                    "Please select",
+                    "No matching",
+                    "No photos found",
+                    "Pictures are unavailable",
+                    "This property ID is not available",
+                )
+                has_internal_leak = any(
+                    tok in raw_err.lower()
+                    for tok in ("traceback", "sqlite", "postgres", "sqlalchemy", "exception", "stack", "jwt", "token", "secret", "password", "\\")
+                )
+                if not (raw_err.startswith(safe_prefixes) and not has_internal_leak):
+                    safe_result["error_message"] = "That information is temporarily unavailable."
             safe_result["anti_hallucination_guidance"] = (
                 "Use only the returned property facts. Answer naturally and concisely. "
                 "Never mention internal information sources, system details, or source record totals. "
@@ -1404,8 +1647,23 @@ class VoiceSessionOrchestrator:
                     )
 
                 elif evt.event_type == VoiceEventType.AUDIO_OUTPUT and evt.audio_payload:
+                    chunk_bytes = evt.audio_payload.audio_bytes
+                    self.performance_metrics["audio_chunks_rx"] = self.performance_metrics.get("audio_chunks_rx", 0) + 1
+                    self.performance_metrics["audio_bytes_rx"] = self.performance_metrics.get("audio_bytes_rx", 0) + len(chunk_bytes)
+                    if "user_finalized_at" in self._perf_marks and not self._perf_marks.get("first_audio_logged"):
+                        audio_ms = round((time.monotonic() - self._perf_marks["user_finalized_at"]) * 1000.0, 2)
+                        self._perf_marks["first_audio_logged"] = True
+                        self.performance_metrics["first_assistant_audio_ms"].append(audio_ms)
+                        logger.warning(
+                            "[PerfDiag] first_assistant_audio session=%s turn_id=%s elapsed_ms=%.2f",
+                            self.session_id,
+                            self._active_turn_id,
+                            audio_ms,
+                        )
                     # Stream raw audio bytes to client
-                    await send_bytes(evt.audio_payload.audio_bytes)
+                    await send_bytes(chunk_bytes)
+                    self.performance_metrics["audio_chunks_tx"] = self.performance_metrics.get("audio_chunks_tx", 0) + 1
+                    self.performance_metrics["audio_bytes_tx"] = self.performance_metrics.get("audio_bytes_tx", 0) + len(chunk_bytes)
 
                 elif evt.event_type == VoiceEventType.TRANSCRIPT_DELTA and evt.transcript_payload:
                     payload = evt.transcript_payload
@@ -1436,12 +1694,46 @@ class VoiceSessionOrchestrator:
                         self._pending_user_turn_id = None
                         self._pending_user_transcript = ""
                         self._pending_provider_user_turn_id = None
+                        self._turn_readonly_cache.clear()
+                        self._turn_readonly_resolution = None
+                        self._turn_property_lookup_settled = False
+                        self._perf_marks["user_finalized_at"] = time.monotonic()
+                        self._perf_marks["first_text_logged"] = False
+                        self._perf_marks["first_audio_logged"] = False
                         if not self.english_only:
                             requested_language = detect_explicit_language_switch(complete_user_text)
                             if requested_language and requested_language != self.language:
                                 await self.set_language(requested_language)
                     approved_action = None
                     if payload.role == "assistant" and payload.delta.strip():
+                        if "user_finalized_at" in self._perf_marks and not self._perf_marks.get("first_text_logged"):
+                            text_ms = round((time.monotonic() - self._perf_marks["user_finalized_at"]) * 1000.0, 2)
+                            self._perf_marks["first_text_logged"] = True
+                            self.performance_metrics["first_assistant_text_ms"].append(text_ms)
+                            logger.warning(
+                                "[PerfDiag] first_assistant_text session=%s turn_id=%s elapsed_ms=%.2f",
+                                self.session_id,
+                                turn_id,
+                                text_ms,
+                            )
+                        if payload.is_final and "user_finalized_at" in self._perf_marks:
+                            complete_ms = round((time.monotonic() - self._perf_marks["user_finalized_at"]) * 1000.0, 2)
+                            self.performance_metrics["assistant_complete_ms"].append(complete_ms)
+                            logger.warning(
+                                "[PerfDiag] assistant_complete session=%s turn_id=%s elapsed_ms=%.2f",
+                                self.session_id,
+                                turn_id,
+                                complete_ms,
+                            )
+                            logger.warning(
+                                "[AudioDiag] turn_audio session=%s turn_id=%s chunks_rx=%d bytes_rx=%d chunks_tx=%d bytes_tx=%d",
+                                self.session_id,
+                                turn_id,
+                                self.performance_metrics.get("audio_chunks_rx", 0),
+                                self.performance_metrics.get("audio_bytes_rx", 0),
+                                self.performance_metrics.get("audio_chunks_tx", 0),
+                                self.performance_metrics.get("audio_bytes_tx", 0),
+                            )
                         was_asked = self.booking_confirmation.confirmation_asked
                         self.booking_confirmation.observe_assistant(
                             payload.delta, turn_id
@@ -1472,6 +1764,104 @@ class VoiceSessionOrchestrator:
                             )
                             if approved_turn:
                                 approved_action = self.booking_confirmation.consume(turn_id)
+                            elif self.booking_confirmation.state != "AWAITING_CONFIRMATION":
+                                from app.services.real_estate.conversation_engine import (
+                                    extract_multi_attribute_requirements,
+                                )
+                                ext_info = extract_multi_attribute_requirements(
+                                    complete_user_text,
+                                    self.session_state,
+                                    booking_confirmation=self.booking_confirmation,
+                                )
+                                self._turn_readonly_resolution = self.resolve_readonly_turn_context(complete_user_text)
+                                # If customer refined search filters (e.g., budget/amenities) after a prior search, refresh search context immediately
+                                filter_fields = {
+                                    "budget_max", "budget_min", "desired_amenities", "preferred_city",
+                                    "preferred_location", "property_type", "configuration_type",
+                                    "min_area_sqft", "max_area_sqft", "property_status", "furnishing",
+                                }
+                                if (
+                                    self._turn_readonly_resolution is None
+                                    and self.session_state.last_search_criteria is not None
+                                    and any(f in filter_fields for f in (ext_info.get("updated_fields") or []))
+                                ):
+                                    req_obj = self.session_state.requirements
+                                    ref_args: Dict[str, Any] = {}
+                                    if req_obj.preferred_city:
+                                        ref_args["city"] = req_obj.preferred_city
+                                    if req_obj.preferred_location and "preferred_location" not in req_obj.no_preference_fields:
+                                        ref_args["location_query"] = req_obj.preferred_location
+                                    if req_obj.property_category:
+                                        ref_args["property_category"] = req_obj.property_category
+                                    if req_obj.property_type:
+                                        ref_args["property_type"] = req_obj.property_type
+                                    if req_obj.configuration_type:
+                                        ref_args["configuration_type"] = req_obj.configuration_type
+                                    if req_obj.budget_max and "budget_max" not in req_obj.no_preference_fields:
+                                        ref_args["max_budget"] = float(req_obj.budget_max)
+                                    if req_obj.budget_min:
+                                        ref_args["min_budget"] = float(req_obj.budget_min)
+                                    if req_obj.desired_amenities:
+                                        ref_args["required_amenities"] = list(req_obj.desired_amenities)
+                                    if req_obj.min_area_sqft:
+                                        ref_args["min_carpet_area"] = req_obj.min_area_sqft
+                                    if req_obj.property_status:
+                                        ref_args["property_status"] = req_obj.property_status
+                                    if req_obj.furnishing:
+                                        ref_args["furnishing"] = req_obj.furnishing
+                                    ref_resp = dispatch_agent_tool(
+                                        db=self.db,
+                                        tool_name="search_properties",
+                                        raw_arguments=ref_args,
+                                    )
+                                    if ref_resp.success and isinstance(ref_resp.data, dict):
+                                        r_props = ref_resp.data.get("properties") or ref_resp.data.get("exact_matches") or ref_resp.data.get("records") or []
+                                        r_all = ref_resp.data.get("all_matches") or r_props
+                                        self.session_state.set_search_context(
+                                            criteria=ref_args,
+                                            recommended=r_props[:3],
+                                            all_matches=r_all,
+                                            price_summary=ref_resp.data.get("price_summary"),
+                                            total_matches=ref_resp.data.get("total_matches"),
+                                        )
+                                        try:
+                                            r_key = (self._active_turn_id, "search_properties", json.dumps(ref_args, sort_keys=True, default=str))
+                                            self._turn_readonly_cache[r_key] = copy.deepcopy(ref_resp)
+                                        except Exception:
+                                            pass
+                                        await send_text(
+                                            json.dumps({
+                                                "type": "tool_call_complete",
+                                                "tool_name": "search_properties",
+                                                "success": True,
+                                                "data": ref_resp.data,
+                                            })
+                                        )
+                                if ext_info.get("category_switched"):
+                                    self.session_state.pending_image_request = None
+                                    self.session_state.last_image_filter = None
+                                resolved_img_filter = self._resolve_image_filter_from_text(complete_user_text)
+                                if self._is_generic_image_request(complete_user_text):
+                                    # New generic image request overrides any stale pending category/amenity request
+                                    self.session_state.pending_image_request = None
+                                elif resolved_img_filter and re.search(
+                                    r"\b(?:show|see|view|display|photos?|pictures?|pics?|images?|interiors?|exteriors?|inside|outside|front\s+elevation|amenities)\b",
+                                    complete_user_text,
+                                    re.IGNORECASE,
+                                ):
+                                    has_explicit_prop = bool(self.session_state.explicitly_selected_property_id)
+                                    named_in_text = any(
+                                        str(p.get("project_name") or "").strip().lower() in complete_user_text.lower()
+                                        for p in (self.session_state.last_search_all_matches or self.session_state.recommended_properties)
+                                        if p.get("project_name")
+                                    )
+                                    if not has_explicit_prop and not named_in_text:
+                                        self.session_state.pending_image_request = {
+                                            "image_filter": resolved_img_filter,
+                                            "property_resolved": False,
+                                            "turn_id": turn_id,
+                                            "status": "pending_property",
+                                        }
 
                         self.transcript_entries.append(f"[{role_label}]: {complete_user_text}")
 
@@ -1511,15 +1901,18 @@ class VoiceSessionOrchestrator:
                         continue
                     logger.info(f"Voice session {self.session_id} executing tool: {tool_req.tool_name}")
 
-                    def _resolve_target_property(raw_val: Any) -> Optional[Dict[str, Any]]:
+                    def _resolve_target_property(raw_val: Any, allow_fallback: bool = True) -> Optional[Dict[str, Any]]:
                         v = str(raw_val or "").strip().lower()
-                        last_user_utterance = next(
-                            (
-                                t.lower()
-                                for t in reversed(self.transcript_entries)
-                                if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))
-                            ),
-                            "",
+                        last_user_utterance = (
+                            self._latest_user_utterance
+                            or next(
+                                (
+                                    t.lower()
+                                    for t in reversed(self.transcript_entries)
+                                    if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))
+                                ),
+                                "",
+                            )
                         )
                         extremum_probe = v if v and v not in {"this", "it", "the property", "that one", "selected", "none"} else f"{v} {last_user_utterance}".strip()
                         if any(w in extremum_probe for w in ("highest price", "highest-priced", "highest priced", "most expensive", "costliest", "priciest", "maximum price", "max price")):
@@ -1537,8 +1930,26 @@ class VoiceSessionOrchestrator:
                         elif any(w in v for w in ["third", "3rd", "property 3", "three", "तीसरा", "तीसरी", "तीसरे"]):
                             return self.session_state.select_property_by_ordinal(3)
                         elif not v or v in ["this", "it", "the property", "that one", "selected", "none"]:
+                            if last_user_utterance:
+                                for cand in list(self.session_state.recommended_properties) + list(self.session_state.last_search_all_matches):
+                                    cname = str(cand.get("project_name") or cand.get("property_name") or "").strip().lower()
+                                    cid = str(cand.get("project_id") or "").strip().lower()
+                                    if (cname and cname in last_user_utterance) or (cid and cid in last_user_utterance):
+                                        self.session_state.set_selected_property(cand)
+                                        return cand
                             return self.session_state.get_selected_property()
-                        return self.session_state.select_property_by_id(v) or self.session_state.get_selected_property()
+                        matched = self.session_state.select_property_by_id(v)
+                        if matched:
+                            return matched
+                        from app.services.real_estate.demo_dataset import DemoDatasetService
+                        direct = DemoDatasetService.get_instance().get_property_details(str(raw_val).strip())
+                        if direct and str(direct.get("verification_status") or "").lower() == "verified" and direct.get("publish_to_ai") is True:
+                            self.session_state.set_selected_property(direct, explicit=True)
+                            return direct
+                        # Never silently fall back to a stale/other-category property when the customer named a specific property
+                        if v and v not in {"this", "it", "the property", "that one", "selected", "none"}:
+                            return None
+                        return self.session_state.get_selected_property() if allow_fallback else None
 
                     if tool_req.tool_name == "extract_requirements":
                         if not tool_req.arguments.get("existing_requirements"):
@@ -1561,17 +1972,56 @@ class VoiceSessionOrchestrator:
                             tool_req.arguments["city"] = active_req.preferred_city
 
                         req_ptype = str(tool_req.arguments.get("property_type") or "").strip().lower()
-                        if req_ptype in {"villa", "villas"}:
-                            # Switching to villas: do not silently carry apartment-specific BHK unless explicitly stated now
-                            if not re.search(r"\b\d+\s*bhk\b", last_user):
+                        non_bhk_types = {
+                            "plot", "plots",
+                            "residential plot", "residential plots",
+                            "villa plot", "villa plots",
+                            "industrial plot", "industrial plots",
+                            "commercial", "industrial",
+                        }
+                        explicit_bhk_in_utterance = bool(
+                            re.search(r"\b(?:\d+|one|two|three|four|five)\s*[- ]?bhk\b", last_user)
+                        )
+                        if req_ptype in non_bhk_types:
+                            if not explicit_bhk_in_utterance:
                                 tool_req.arguments.pop("configuration_type", None)
+                                active_req.configuration_type = None
+                            active_req.property_type = tool_req.arguments.get("property_type")
+                        elif req_ptype in {"villa", "villas"}:
+                            # Preserve explicit BHK for villas (e.g. "3 BHK villas" or "4 BHK villas"),
+                            # and only clear inherited apartment BHK when switching to villas without a BHK request.
+                            if not tool_req.arguments.get("configuration_type") and not explicit_bhk_in_utterance:
+                                active_req.configuration_type = None
+                            elif tool_req.arguments.get("configuration_type"):
+                                active_req.configuration_type = str(tool_req.arguments.get("configuration_type"))
+                            active_req.property_type = tool_req.arguments.get("property_type")
+                        elif req_ptype:
                             active_req.property_type = tool_req.arguments.get("property_type")
                         elif not req_ptype and active_req.property_type:
                             tool_req.arguments["property_type"] = active_req.property_type
 
-                        if not tool_req.arguments.get("configuration_type") and active_req.configuration_type and req_ptype not in {"villa", "villas"}:
+                        if not tool_req.arguments.get("property_category") and active_req.property_category:
+                            tool_req.arguments["property_category"] = active_req.property_category
+                        if not tool_req.arguments.get("location_query") and active_req.preferred_location and "preferred_location" not in active_req.no_preference_fields:
+                            tool_req.arguments["location_query"] = active_req.preferred_location
+                        if not tool_req.arguments.get("min_carpet_area") and active_req.min_area_sqft:
+                            tool_req.arguments["min_carpet_area"] = active_req.min_area_sqft
+                        if not tool_req.arguments.get("max_carpet_area") and active_req.max_area_sqft:
+                            tool_req.arguments["max_carpet_area"] = active_req.max_area_sqft
+                        if not tool_req.arguments.get("property_status") and active_req.property_status:
+                            tool_req.arguments["property_status"] = active_req.property_status
+                        if not tool_req.arguments.get("furnishing") and active_req.furnishing:
+                            tool_req.arguments["furnishing"] = active_req.furnishing
+
+                        effective_cat = str(tool_req.arguments.get("property_category") or active_req.property_category or "").strip().lower()
+                        if (
+                            not tool_req.arguments.get("configuration_type")
+                            and active_req.configuration_type
+                            and effective_cat not in {"commercial", "industrial"}
+                            and req_ptype not in {"villa", "villas", "plot", "plots", "residential plot", "residential plots", "villa plot", "villa plots", "commercial", "industrial"}
+                        ):
                             tool_req.arguments["configuration_type"] = active_req.configuration_type
-                        if not tool_req.arguments.get("max_budget") and active_req.budget_max:
+                        if not tool_req.arguments.get("max_budget") and active_req.budget_max and "budget_max" not in active_req.no_preference_fields:
                             tool_req.arguments["max_budget"] = float(active_req.budget_max)
                         if not tool_req.arguments.get("min_budget") and active_req.budget_min:
                             tool_req.arguments["min_budget"] = float(active_req.budget_min)
@@ -1598,8 +2048,21 @@ class VoiceSessionOrchestrator:
                             existing_ex = list(tool_req.arguments.get("exclude_project_ids") or [])
                             tool_req.arguments["exclude_project_ids"] = list(dict.fromkeys(existing_ex + excluded))
                     elif tool_req.tool_name == "show_property_images":
+                        turn_res = getattr(self, "_turn_readonly_resolution", None)
                         raw_name = tool_req.arguments.get("project_name") or tool_req.arguments.get("project_id")
-                        resolved = _resolve_target_property(raw_name)
+                        if turn_res and turn_res.get("status") == "resolved" and turn_res.get("property"):
+                            resolved = turn_res["property"]
+                        elif turn_res and turn_res.get("status") == "ambiguous":
+                            resolved = None
+                            if turn_res.get("query"):
+                                tool_req.arguments["project_name"] = turn_res["query"]
+                                tool_req.arguments.pop("project_id", None)
+                        elif turn_res and turn_res.get("status") == "unresolved":
+                            is_relative_ref = bool(re.search(r"\b(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|highest|lowest|cheapest|expensive|costliest|priciest|budget)\b", str(raw_name or "").lower()))
+                            resolved = _resolve_target_property(raw_name, allow_fallback=False) if is_relative_ref else None
+                        else:
+                            is_pronoun_or_empty = not raw_name or str(raw_name).strip().lower() in {"this", "it", "the property", "that one", "selected", "none"}
+                            resolved = _resolve_target_property(raw_name, allow_fallback=is_pronoun_or_empty)
                         if resolved:
                             tool_req.arguments["project_name"] = resolved.get("project_name") or raw_name
                             tool_req.arguments["project_id"] = resolved.get("project_id")
@@ -1611,111 +2074,94 @@ class VoiceSessionOrchestrator:
                                     "project_name": resolved.get("project_name"),
                                 })
                             )
-                        if not tool_req.arguments.get("image_filter") and self.transcript_entries:
-                            last_user = next(
-                                (t.lower() for t in reversed(self.transcript_entries) if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))),
-                                "",
-                            )
-                            for kw in (
-                                "all property images", "exterior and interior", "front elevation",
-                                "swimming pool", "jogging track", "yoga studio", "children play area",
-                                "clubhouse", "cctv security", "cctv", "gym", "landscaped garden",
-                                "covered parking", "truck parking", "loading dock", "power backup",
-                                "co-working lounge", "coworking lounge", "conference hall",
-                                "fire safety", "food court", "green buffer", "parking",
-                                "living room", "kitchen", "bathroom", "bedroom",
-                                "amenities", "amenity", "facilities", "interior", "interiors",
-                                "inside", "exterior", "exteriors", "outside", "apartment pictures",
-                            ):
-                                if kw in last_user:
-                                    tool_req.arguments["image_filter"] = kw
-                                    break
                         latest_image_request = getattr(self, "_latest_user_utterance", "") or next(
                             (
                                 t.lower()
                                 for t in reversed(self.transcript_entries)
-                                if t.startswith((
-                                    "User:", "Customer:",
-                                    "[User]:", "[Customer]:"
-                                ))
+                                if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))
                             ),
                             "",
                         )
+                        wants_same = bool(re.search(r"\b(?:same\s+(?:pictures|photos|images|views)|same\s+for)\b", latest_image_request))
+                        resolved_from_text = self._resolve_image_filter_from_text(latest_image_request)
+                        is_generic_img = self._is_generic_image_request(latest_image_request)
+                        pending_img = self.session_state.pending_image_request
+                        raw_filter = str(tool_req.arguments.get("image_filter") or "").strip()
 
-                        wants_exterior = bool(
-                            re.search(
-                                r"\b(exteriors?|outside)\b",
-                                latest_image_request,
-                            )
-                        )
+                        if wants_same and self.session_state.last_image_filter:
+                            tool_req.arguments["image_filter"] = self.session_state.last_image_filter
+                        elif resolved_from_text:
+                            tool_req.arguments["image_filter"] = resolved_from_text
+                            self.session_state.pending_image_request = None
+                        elif is_generic_img:
+                            # Case B: New generic image request discards stale pending amenity filters and shows all references
+                            tool_req.arguments["image_filter"] = "ALL_IMAGES_EXPLICIT"
+                            self.session_state.pending_image_request = None
+                        elif (
+                            pending_img
+                            and pending_img.get("status") == "pending_property"
+                            and (not raw_filter or raw_filter.lower() in {"front_elevation", "front elevation", "default", "pictures", "photos", "images"})
+                        ):
+                            tool_req.arguments["image_filter"] = pending_img["image_filter"]
+                            pending_img["status"] = "completed"
+                            pending_img["property_resolved"] = bool(resolved)
+                        elif not raw_filter or raw_filter.lower() in {"default", "pictures", "photos", "images"}:
+                            tool_req.arguments["image_filter"] = "ALL_IMAGES_EXPLICIT"
 
-                        wants_interior = bool(
-                            re.search(
-                                r"\b(interiors?|inside)\b",
-                                latest_image_request,
-                            )
-                        )
-
-                        wants_front_elevation = bool(
-                            re.search(
-                                r"\bfront\s+elevations?\b",
-                                latest_image_request,
-                            )
-                        )
-
-                        if wants_exterior and wants_interior:
-                            tool_req.arguments["image_filter"] = (
-                                "EXTERIOR_AND_INTERIOR"
-                            )
-                        elif wants_front_elevation and wants_interior:
-                            tool_req.arguments["image_filter"] = (
-                                "FRONT_ELEVATION_AND_INTERIOR"
-                            )
-
-                        elif latest_image_request:
-                            amenity_patterns = {
-                                "clubhouse": r"\bclub\s*house\b",
-                                "jogging-track": r"\bjogging\s+tracks?\b",
-                                "yoga-studio": r"\byoga(?:\s+studio)?\b",
-                                "cctv-security": r"\bcctv(?:\s+security)?\b",
-                                "covered-parking": r"\bcovered\s+parking\b",
-                                "truck-parking": r"\btruck\s+parking\b",
-                                "loading-dock": r"\bloading\s+docks?\b",
-                                "power-backup": r"\bpower\s+backup\b",
-                                "co-working-lounge": r"\bco[\s-]?working\s+lounge\b",
-                                "conference-hall": r"\bconference\s+hall\b",
-                                "swimming-pool": r"\bswimming\s+pools?\b",
-                                "children-play-area": r"\bchildren(?:'s)?\s+play\s+area\b|\bkids\s+play\s+area\b",
-                                "fire-safety": r"\bfire\s+safety\b",
-                                "food-court": r"\bfood\s+court\b",
-                                "green-buffer": r"\bgreen\s+buffer\b",
-                                "gym": r"\bgym(?:nasium)?\b",
-                                "landscaped-garden": r"\blandscaped\s+gardens?\b",
-                            }
-
-                            requested_amenities = [
-                                category
-                                for category, pattern
-                                in amenity_patterns.items()
-                                if re.search(
-                                    pattern,
-                                    latest_image_request,
-                                    re.IGNORECASE,
-                                )
-                            ]
-
-                            if len(requested_amenities) > 1:
-                                tool_req.arguments["image_filter"] = (
-                                    "multi_amenity:"
-                                    + ",".join(requested_amenities)
-                                )
-                            elif len(requested_amenities) == 1 and not tool_req.arguments.get("image_filter"):
-                                tool_req.arguments["image_filter"] = requested_amenities[0]
+                        if tool_req.arguments.get("image_filter"):
+                            self.session_state.last_image_filter = str(tool_req.arguments["image_filter"])
+                            if pending_img and pending_img.get("status") == "pending_property" and resolved:
+                                pending_img["status"] = "completed"
+                                pending_img["property_resolved"] = True
 
                     elif tool_req.tool_name in ["get_property_details", "get_property_price", "check_property_availability"]:
+                        turn_res = getattr(self, "_turn_readonly_resolution", None)
                         raw_uid = tool_req.arguments.get("unit_id") or tool_req.arguments.get("project_name")
-                        resolved = _resolve_target_property(raw_uid)
+                        if turn_res and turn_res.get("status") == "resolved" and turn_res.get("property"):
+                            resolved = turn_res["property"]
+                        elif turn_res and turn_res.get("status") == "ambiguous":
+                            resolved = None
+                            if turn_res.get("query"):
+                                raw_uid = turn_res["query"]
+                        elif turn_res and turn_res.get("status") == "unresolved":
+                            is_relative_ref = bool(re.search(r"\b(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|highest|lowest|cheapest|expensive|costliest|priciest|budget)\b", str(raw_uid or "").lower()))
+                            resolved = _resolve_target_property(raw_uid, allow_fallback=False) if is_relative_ref else None
+                            if not resolved and turn_res.get("query"):
+                                raw_uid = turn_res["query"]
+                        else:
+                            # Handle split numeric continuation (e.g., "Grandview Integrated Park one" followed by "Ninety")
+                            last_user_raw = str(getattr(self, "_latest_user_utterance", "") or "").strip()
+                            if (
+                                raw_uid
+                                and re.fullmatch(r"(?:ninety|eighty|seventy|sixty|fifty|forty|thirty|twenty|\d{1,3})", last_user_raw.lower())
+                                and len(self.transcript_entries) >= 2
+                            ):
+                                prev_cust = next(
+                                    (t.split(":", 1)[-1].strip() for t in reversed(self.transcript_entries[:-1]) if t.startswith(("[Customer]:", "Customer:", "User:", "[User]:"))),
+                                    "",
+                                )
+                                if prev_cust and any(w in prev_cust.lower() for w in ("one", "two", "park", "city", "district", "hub")):
+                                    combined_probe = f"{prev_cust} {last_user_raw}"
+                                    from app.services.real_estate.demo_dataset import DemoDatasetService
+                                    split_det = DemoDatasetService.get_instance().get_property_details(combined_probe)
+                                    if split_det:
+                                        raw_uid = split_det.get("project_id")
+                            # Resume pending read-only clarification if customer confirms ("Yes, that one")
+                            pending_read = self.session_state.pending_read_intent
+                            if (
+                                pending_read
+                                and self.booking_confirmation.state != "AWAITING_CONFIRMATION"
+                                and pending_read.get("candidates")
+                                and (not raw_uid or str(raw_uid).strip().lower() in {"this", "it", "that one", "yes", "yes that one"})
+                            ):
+                                raw_uid = pending_read["candidates"][0].get("project_id")
+                                self.session_state.pending_read_intent = None
+                            resolved = _resolve_target_property(raw_uid)
+                        if turn_res and turn_res.get("status") in {"ambiguous", "unresolved"} and not resolved:
+                            tool_req.arguments["unit_id"] = turn_res.get("query") or raw_uid
+                            tool_req.arguments["project_name"] = turn_res.get("query") or raw_uid
                         if resolved:
+                            self.session_state.pending_read_intent = None
                             tool_req.arguments["unit_id"] = resolved.get("project_id") or resolved.get("apartment_id") or resolved.get("project_name") or raw_uid
                             self.session_state.set_selected_property(resolved)
                             await send_text(
@@ -1741,7 +2187,24 @@ class VoiceSessionOrchestrator:
                             )
                     elif tool_req.tool_name == "book_site_visit":
                         raw_target = tool_req.arguments.get("property_name") or tool_req.arguments.get("project_id")
-                        resolved = _resolve_target_property(raw_target)
+                        explicit_prop = self.session_state.get_selected_property()
+                        explicit_id = self.session_state.explicitly_selected_property_id
+                        resolved = _resolve_target_property(raw_target, allow_fallback=False)
+                        utterance = (self._latest_user_utterance or "").lower()
+                        target_clean = str(raw_target or "").strip().lower()
+                        # If customer explicitly selected a different property (e.g. Southpoint Court)
+                        # and did NOT mention the model's guessed property (e.g. Brookfield Point),
+                        # keep the customer's explicitly selected property bound.
+                        if (
+                            explicit_prop
+                            and explicit_id
+                            and resolved
+                            and str(resolved.get("project_id") or "").strip() != explicit_id
+                            and target_clean
+                            and target_clean not in utterance
+                            and str(resolved.get("project_id") or "").strip().lower() not in utterance
+                        ):
+                            resolved = explicit_prop
                         if resolved:
                             tool_req.arguments["property_name"] = resolved.get("project_name") or raw_target
                             tool_req.arguments["project_id"] = resolved.get("project_id")
@@ -2105,15 +2568,25 @@ class VoiceSessionOrchestrator:
                                         call_args.get("visit_time"),
                                     )
 
+                                    def _natural_booking_readback(prop_name: str, iso_date: str, slot_str: str) -> str:
+                                        try:
+                                            dt_obj = datetime.strptime(str(iso_date), "%Y-%m-%d").date()
+                                            natural_date = f"{dt_obj.strftime('%B')} {dt_obj.day}, {dt_obj.year}"
+                                        except Exception:
+                                            natural_date = str(iso_date)
+                                        natural_slot = str(slot_str).replace(":00 ", " ").replace(" - ", " to ")
+                                        return (
+                                            f"Your site visit is for {prop_name} on {natural_date}, "
+                                            f"from {natural_slot}. Shall I confirm your appointment?"
+                                        )
+
                                     summary = (
                                         "Please say 'Yes' or 'Confirmed' to finalize your visit."
                                         if already_awaiting
-                                        else (
-                                            f"Your requested visit is to "
-                                            f"{call_args['property_name']} "
-                                            f"on {call_args['visit_date']} "
-                                            f"at {call_args['visit_time']}. "
-                                            "Shall I confirm your appointment?"
+                                        else _natural_booking_readback(
+                                            call_args["property_name"],
+                                            call_args["visit_date"],
+                                            call_args["visit_time"],
                                         )
                                     )
 
@@ -2152,10 +2625,70 @@ class VoiceSessionOrchestrator:
                                         ),
                                     )
                     else:
-                        tool_resp = dispatch_agent_tool(
-                            db=self.db,
-                            tool_name=tool_req.tool_name,
-                            raw_arguments=call_args,
+                        readonly_cacheable = {
+                            "search_properties",
+                            "show_property_images",
+                            "get_property_details",
+                            "get_property_price",
+                            "get_property_offers",
+                            "check_property_availability",
+                            "get_property_location",
+                            "get_dataset_summary",
+                            "check_visit_slots",
+                            "compare_properties",
+                        }
+                        tool_t0 = time.monotonic()
+                        cache_hit = False
+                        cache_key = None
+                        if tool_req.tool_name in readonly_cacheable:
+                            try:
+                                cache_key = (
+                                    self._active_turn_id,
+                                    tool_req.tool_name,
+                                    json.dumps(call_args, sort_keys=True, default=str),
+                                )
+                            except Exception:
+                                cache_key = None
+                        if cache_key and cache_key in self._turn_readonly_cache:
+                            tool_resp = copy.deepcopy(self._turn_readonly_cache[cache_key])
+                            cache_hit = True
+                            self.performance_metrics["tool_cache_hits"] += 1
+                            if tool_req.tool_name == "show_property_images" and isinstance(tool_resp.data, dict):
+                                tool_resp.data["already_delivered_in_turn"] = True
+                                tool_resp.anti_hallucination_guidance = (
+                                    "You already received and described these exact images in this turn. "
+                                    "Do NOT repeat the image confirmation sentence."
+                                )
+                        elif (
+                            tool_req.tool_name == "query_active_dataset"
+                            and getattr(self, "_turn_property_lookup_settled", False)
+                        ):
+                            tool_resp = AgentToolResponse(
+                                tool_name="query_active_dataset",
+                                success=False,
+                                error_message="Property lookup was already handled in this turn. Do not repeat the same unavailable message.",
+                            )
+                        else:
+                            tool_resp = dispatch_agent_tool(
+                                db=self.db,
+                                tool_name=tool_req.tool_name,
+                                raw_arguments=call_args,
+                            )
+                            if cache_key and tool_resp.success:
+                                self._turn_readonly_cache[cache_key] = copy.deepcopy(tool_resp)
+                            if tool_req.tool_name == "get_property_details" and not tool_resp.success:
+                                self._turn_property_lookup_settled = True
+                        tool_elapsed_ms = round((time.monotonic() - tool_t0) * 1000.0, 2)
+                        self.performance_metrics["tool_calls"] += 1
+                        self.performance_metrics["tool_latencies_ms"].append(tool_elapsed_ms)
+                        logger.warning(
+                            "[PerfDiag] tool_completed session=%s turn_id=%s tool_name=%s tool_use_id=%s elapsed_ms=%.2f cached=%s",
+                            self.session_id,
+                            self._active_turn_id,
+                            tool_req.tool_name,
+                            tool_req.tool_use_id,
+                            tool_elapsed_ms,
+                            cache_hit,
                         )
 
                     if tool_req.tool_name == "search_properties" and tool_resp.success:
@@ -2179,6 +2712,13 @@ class VoiceSessionOrchestrator:
                             for p in recommendation_records
                             if p.get("project_id") or p.get("Project_ID") or (p.get("raw_attributes") or {}).get("Project_ID")
                         ]
+
+                    if not tool_resp.success and isinstance(tool_resp.data, dict) and tool_resp.data.get("clarification_required"):
+                        self.session_state.pending_read_intent = {
+                            "tool_name": tool_req.tool_name,
+                            "candidates": tool_resp.data.get("candidates") or [],
+                            "turn_id": self._active_turn_id,
+                        }
 
                     # Multi-turn state tracking upon successful tool execution
                     if tool_resp.success and tool_resp.data:
@@ -2220,6 +2760,22 @@ class VoiceSessionOrchestrator:
                         elif tool_req.tool_name in ["get_property_details", "get_property_price"]:
                             if isinstance(tool_resp.data, dict):
                                 self.session_state.set_selected_property(tool_resp.data)
+                                pending_img = self.session_state.pending_image_request
+                                if (
+                                    tool_req.tool_name == "get_property_details"
+                                    and pending_img
+                                    and pending_img.get("status") == "pending_property"
+                                    and tool_resp.data.get("project_id")
+                                ):
+                                    from app.services.real_estate.demo_dataset import DemoDatasetService
+                                    resumed_gallery = DemoDatasetService.get_instance().get_property_images(
+                                        str(tool_resp.data["project_id"]),
+                                        image_filter=pending_img.get("image_filter"),
+                                    )
+                                    tool_resp.data["gallery"] = resumed_gallery
+                                    pending_img["status"] = "completed"
+                                    pending_img["property_resolved"] = True
+                                    self.session_state.last_image_filter = pending_img.get("image_filter")
 
                         elif tool_req.tool_name == "compare_properties":
                             items = tool_resp.data.get("comparison_items") or []
@@ -2295,6 +2851,8 @@ class VoiceSessionOrchestrator:
                     self._pending_user_turn_id = None
                     self._pending_provider_user_turn_id = None
                     self.booking_confirmation.clear()
+                    self.performance_metrics["interruptions"] += 1
+                    logger.warning("[PerfDiag] interrupted session=%s turn_id=%s", self.session_id, self._active_turn_id)
                     await send_text(json.dumps({"type": "interrupted"}))
 
                 elif evt.event_type == VoiceEventType.SESSION_WARNING:

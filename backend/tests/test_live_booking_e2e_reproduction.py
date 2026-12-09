@@ -104,6 +104,7 @@ def _parse_nova_chunks(session_id: str, raw_events: list[dict]):
     [
         "Yeah confirm.",
         "Yes.",
+        "Sure yes.",
         "Confirm.",
         "Confirm book this.",
     ],
@@ -763,6 +764,231 @@ def test_interrupted_positive_transcript_never_commits_and_complete_approval_boo
                 1 for e in sent_pos
                 if e.get("type") == "tool_call_complete" and (e.get("data") or {}).get("booking_confirmed") is True
             ) == 1
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "approval_phrase",
+    [
+        "Yes.",
+        "Sure yes.",
+        "Confirm.",
+        "Confirmed.",
+        "Yeah confirm.",
+        "Go ahead.",
+        "Please book it.",
+    ],
+)
+def test_real_captured_nova_sonic_none_content_name_replay_books_once(monkeypatch, approval_phrase):
+    """Replay the exact raw AWS Nova Sonic event sequence captured in customer_session_1796734958314:
+    contentName=None on all contentStart/textOutput/contentEnd events, userSpeechStart/userSpeechEnd,
+    and stopReason=PARTIAL_TURN on USER TEXT contentEnd."""
+    engine = _make_isolated_db()
+    try:
+        with Session(engine) as db:
+            customer = _create_customer(db)
+            visit_day = (date.today() + timedelta(days=2)).isoformat()
+            sid = "captured-1796734958314"
+
+            raw_captured_stream = [
+                {"userSpeechStart": {}},
+                {"userSpeechEnd": {}},
+                {"contentStart": {"role": "USER", "type": "TEXT"}},
+                {"textOutput": {"role": "USER", "content": f"Book Southpoint Court for {visit_day} at 11 AM."}},
+                {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
+                {"contentStart": {"role": "TOOL", "type": "TOOL"}},
+                {
+                    "toolUse": {
+                        "toolName": "book_site_visit",
+                        "toolUseId": "tool-cap-1",
+                        "content": {
+                            "project_id": "BM-0013",
+                            "property_name": "Southpoint Court",
+                            "visit_date": visit_day,
+                            "visit_time": "11:00 AM - 12:00 PM",
+                        },
+                    }
+                },
+                {"contentEnd": {"type": "TOOL", "stopReason": "TOOL_USE"}},
+                {"contentStart": {"role": "ASSISTANT", "type": "TEXT"}},
+                {
+                    "textOutput": {
+                        "role": "ASSISTANT",
+                        "content": f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. ",
+                    }
+                },
+                {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
+                {"contentStart": {"role": "ASSISTANT", "type": "TEXT"}},
+                {"textOutput": {"role": "ASSISTANT", "content": "Shall I confirm your appointment?"}},
+                {"contentEnd": {"type": "TEXT", "stopReason": "END_TURN"}},
+                # Customer approval with contentName=None + userSpeechStart/userSpeechEnd + PARTIAL_TURN
+                {"userSpeechStart": {}},
+                {"userSpeechEnd": {}},
+                {"contentStart": {"role": "USER", "type": "TEXT"}},
+                {"textOutput": {"role": "USER", "content": approval_phrase}},
+                {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
+            ]
+            events = _parse_nova_chunks(sid, raw_captured_stream)
+            orch, _ = _setup_orchestrator(monkeypatch, db, customer, events)
+            # Pre-seed search context where Brookfield Point (BM-0006) is first, to verify BM-0013 stays bound!
+            orch.session_state.set_search_context(
+                criteria={"city": "Bangalore", "property_type": "residential"},
+                recommended=[
+                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
+                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                ],
+                all_matches=[
+                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
+                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                ],
+                total_matches=2,
+            )
+            sent = []
+            asyncio.run(orch.run_pipeline(lambda m: asyncio.sleep(0, result=sent.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
+
+            appts = db.scalars(select(Appointment)).all()
+            assert len(appts) == 1
+            assert appts[0].project_id == "BM-0013"
+            assert appts[0].property_name == "Southpoint Court"
+            assert appts[0].visiting_id.startswith("VIS-")
+            assert len(db.scalars(select(AppointmentReminder)).all()) == 2
+            assert sum(
+                1 for e in sent
+                if e.get("type") == "tool_call_complete" and (e.get("data") or {}).get("booking_confirmed") is True
+            ) == 1
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_real_captured_multichunk_negation_and_interrupted_with_none_content_name(monkeypatch):
+    engine = _make_isolated_db()
+    try:
+        with Session(engine) as db:
+            customer = _create_customer(db)
+            visit_day = (date.today() + timedelta(days=2)).isoformat()
+            sid = "captured-neg-int"
+
+            raw_stream = [
+                {"userSpeechStart": {}},
+                {"userSpeechEnd": {}},
+                {"contentStart": {"role": "USER", "type": "TEXT"}},
+                {"textOutput": {"role": "USER", "content": "Book South Point Court at 11 AM."}},
+                {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
+                {
+                    "toolUse": {
+                        "toolName": "book_site_visit",
+                        "toolUseId": "tool-cap-neg",
+                        "content": {
+                            "project_id": "",
+                            "property_name": "South Point Court",
+                            "visit_date": visit_day,
+                            "visit_time": "11:00 AM - 12:00 PM",
+                        },
+                    }
+                },
+                {"contentStart": {"role": "ASSISTANT", "type": "TEXT"}},
+                {
+                    "textOutput": {
+                        "role": "ASSISTANT",
+                        "content": f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                    }
+                },
+                {"contentEnd": {"type": "TEXT", "stopReason": "END_TURN"}},
+                # Multi-chunk user speech while userSpeechStart is active: chunk 1 "Yes" -> chunk 2 "but don't book it yet." -> userSpeechEnd
+                {"userSpeechStart": {}},
+                {"contentStart": {"role": "USER", "type": "TEXT"}},
+                {"textOutput": {"role": "USER", "content": "Yes"}},
+                {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
+                {"contentStart": {"role": "USER", "type": "TEXT"}},
+                {"textOutput": {"role": "USER", "content": "but don't book it yet."}},
+                {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
+                {"userSpeechEnd": {}},
+            ]
+            events = _parse_nova_chunks(sid, raw_stream)
+            orch, _ = _setup_orchestrator(monkeypatch, db, customer, events)
+            orch.session_state.set_search_context(
+                criteria={"city": "Bangalore", "property_type": "residential"},
+                recommended=[
+                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
+                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                ],
+                all_matches=[
+                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
+                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                ],
+                total_matches=2,
+            )
+            sent = []
+            asyncio.run(orch.run_pipeline(lambda m: asyncio.sleep(0, result=sent.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
+            assert orch.booking_confirmation.state == "CANCELLED"
+            assert db.scalars(select(Appointment)).all() == []
+            assert db.scalars(select(AppointmentReminder)).all() == []
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def test_explicit_selected_southpoint_court_overrides_model_guess_brookfield_point(monkeypatch):
+    engine = _make_isolated_db()
+    try:
+        with Session(engine) as db:
+            customer = _create_customer(db)
+            visit_day = (date.today() + timedelta(days=2)).isoformat()
+            events = [
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                    session_id="prop-bind",
+                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book a site visit for tomorrow at 11 AM.", is_final=True, turn_id="u1"),
+                ),
+                # Model guesses BM-0006 (Brookfield Point) even though customer never said Brookfield Point and explicitly selected BM-0013
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TOOL_USE_REQUEST,
+                    session_id="prop-bind",
+                    tool_request_payload=ToolUseRequestPayload(
+                        tool_name="book_site_visit",
+                        tool_use_id="p-guess",
+                        arguments={"project_id": "BM-0006", "property_name": "Brookfield Point", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                    ),
+                ),
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                    session_id="prop-bind",
+                    transcript_payload=TranscriptDeltaPayload(
+                        role="assistant",
+                        delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        is_final=True,
+                        turn_id="a1",
+                    ),
+                ),
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                    session_id="prop-bind",
+                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Sure yes.", is_final=True, turn_id="u2"),
+                ),
+            ]
+            orch, _ = _setup_orchestrator(monkeypatch, db, customer, events)
+            orch.session_state.set_search_context(
+                criteria={"city": "Bangalore", "property_type": "residential"},
+                recommended=[
+                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
+                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                ],
+                all_matches=[
+                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
+                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                ],
+                total_matches=2,
+            )
+            orch.session_state.set_selected_property({"project_id": "BM-0013", "project_name": "Southpoint Court"}, explicit=True)
+            sent = []
+            asyncio.run(orch.run_pipeline(lambda m: asyncio.sleep(0, result=sent.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
+            appts = db.scalars(select(Appointment)).all()
+            assert len(appts) == 1
+            assert appts[0].project_id == "BM-0013"
+            assert appts[0].property_name == "Southpoint Court"
     finally:
         Base.metadata.drop_all(engine)
         engine.dispose()

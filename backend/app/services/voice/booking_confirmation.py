@@ -11,10 +11,26 @@ class BookingConfirmationGate:
     """Session-scoped approval state machine for one immutable appointment request."""
 
     CONFIRMATION_QUESTION = "Shall I confirm your appointment?"
+    CONFIRMATION_QUESTION_EQUIVALENTS = (
+        "shall i confirm your appointment",
+        "shall i confirm this visit",
+        "shall i confirm your visit",
+        "shall i confirm this appointment",
+        "would you like me to confirm your appointment",
+        "would you like me to confirm your visit",
+        "shall i go ahead and book your visit",
+        "should i finalize your site visit",
+        "please say yes or confirmed to finalize your visit",
+    )
 
     POSITIVE = {
         "yes",
         "yeah",
+        "sure yes",
+        "yes sure",
+        "sure please confirm",
+        "sure go ahead",
+        "sure book it",
         "yes please",
         "okay",
         "ok",
@@ -81,6 +97,7 @@ class BookingConfirmationGate:
         self.last_rejection_reason: Optional[str] = None
         self.last_classification: Optional[str] = None
         self.last_normalized_text: Optional[str] = None
+        self.not_asked_attempts: int = 0
 
     @staticmethod
     def normalize(text: str) -> str:
@@ -139,9 +156,53 @@ class BookingConfirmationGate:
         return " ".join(value.split())
 
     @classmethod
+    def _normalize_spoken_datetime_words(cls, normalized_text: str) -> str:
+        """Convert spoken digit/cardinal date & time tokens (e.g. 'twenty twenty six twelve eleven',
+        'three zero zero pm') into canonical space-separated digits for readback matching."""
+        word_map = {
+            "zero": "0", "oh": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+            "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+            "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
+            "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19",
+            "twenty": "20", "thirty": "30", "forty": "40", "fifty": "50",
+        }
+        tokens = normalized_text.split()
+        out: list[str] = []
+        i = 0
+        while i < len(tokens):
+            tok = tokens[i]
+            # Handle "twenty twenty six" -> "2026" or "twenty one" -> "21"
+            if tok in {"twenty", "thirty", "forty", "fifty"} and i + 1 < len(tokens) and tokens[i + 1] in {
+                "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"
+            }:
+                if tok == "twenty" and tokens[i + 1] == "twenty" and i + 2 < len(tokens):
+                    # Wait: 'twenty twenty six' handled below
+                    pass
+                else:
+                    combined_val = int(word_map[tok]) + int(word_map[tokens[i + 1]])
+                    out.append(str(combined_val))
+                    i += 2
+                    continue
+            if tok == "twenty" and i + 2 < len(tokens) and tokens[i + 1] == "twenty" and tokens[i + 2] in word_map:
+                out.append("202" + word_map[tokens[i + 2]])
+                i += 3
+                continue
+            if tok in word_map:
+                out.append(word_map[tok])
+            else:
+                out.append(tok)
+            i += 1
+        result = " ".join(out)
+        # Collapse "3 0 0 pm" -> "3 pm", "0 3 0 0 pm" -> "3 pm", "3 00 pm" -> "3 pm"
+        result = re.sub(r"\b0?([1-9]|1[0-2])\s+0\s+0\s+([ap]m)\b", r"\1 \2", result)
+        result = re.sub(r"\b0?([1-9]|1[0-2])\s+00\s+([ap]m)\b", r"\1 \2", result)
+        return result
+
+    @classmethod
     def _proposal_was_read_back(cls, normalized_text: str, proposal: dict[str, Any]) -> bool:
+        spoken_norm = cls._normalize_spoken_datetime_words(normalized_text)
         property_name = cls.normalize(proposal.get("property_name", ""))
-        if not property_name or property_name not in normalized_text:
+        if not property_name or (property_name not in normalized_text and property_name not in spoken_norm):
             return False
 
         try:
@@ -153,9 +214,12 @@ class BookingConfirmationGate:
 
         date_forms = {
             requested_date.isoformat(),
+            requested_date.strftime("%Y %m %d"),
             requested_date.strftime("%B %d, %Y"),
             requested_date.strftime("%B %d"),
             requested_date.strftime("%b %d"),
+            f"{requested_date.day} {requested_date.strftime('%B')}",
+            f"{requested_date.day} {requested_date.strftime('%b')}",
         }
         ordinal_words = {
             1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth",
@@ -181,7 +245,10 @@ class BookingConfirmationGate:
             date_forms.add("tomorrow")
         elif requested_date == local_today:
             date_forms.add("today")
-        date_was_read_back = any(value and value in normalized_text for value in date_forms)
+        date_was_read_back = any(
+            value and (value in normalized_text or value in spoken_norm)
+            for value in date_forms
+        )
 
         raw_start = str(proposal.get("visit_time", "")).split("-")[0].strip()
         try:
@@ -218,7 +285,7 @@ class BookingConfirmationGate:
                 if spoken_minute:
                     time_forms.add(f"{spoken_hour} {spoken_minute} {meridiem}")
         time_was_read_back = any(
-            cls.normalize(value) in normalized_text
+            cls.normalize(value) in normalized_text or cls.normalize(value) in spoken_norm
             for value in time_forms
         )
         return date_was_read_back and time_was_read_back
@@ -234,6 +301,7 @@ class BookingConfirmationGate:
         self.confirmation_asked = False
         self.approved_turn = None
         self._assistant_buffers.clear()
+        self.not_asked_attempts = 0
 
     def mark_checking_availability(self) -> None:
         if self.state in {"IDLE", "FAILED", "CANCELLED", "CONFIRMED"}:
@@ -255,6 +323,7 @@ class BookingConfirmationGate:
         self.confirmation_asked = False
         self.approved_turn = None
         self._assistant_buffers.clear()
+        self.not_asked_attempts = 0
 
     def expired(self) -> bool:
         return (
@@ -340,12 +409,17 @@ class BookingConfirmationGate:
                 original,
             )
 
-        if (
+        question_asked = (
             question in normalized
+            or any(eq in normalized for eq in self.CONFIRMATION_QUESTION_EQUIVALENTS)
+        )
+        if (
+            question_asked
             and self._proposal_was_read_back(normalized, self.pending)
             and original_read_back
         ):
             self.confirmation_asked = True
+            self.not_asked_attempts = 0
 
     def observe_customer(self, text, turn_id) -> bool:
         self.last_rejection_reason = None
@@ -359,8 +433,12 @@ class BookingConfirmationGate:
             return False
 
         if not self.confirmation_asked:
-            self.last_rejection_reason = "confirmation_not_asked"
-            self.clear()
+            self.not_asked_attempts += 1
+            if self.not_asked_attempts >= 5:
+                self.last_rejection_reason = "confirmation_presentation_failed"
+                self.clear()
+            else:
+                self.last_rejection_reason = "confirmation_not_asked"
             return False
 
         if turn_id == self.proposed_turn:
