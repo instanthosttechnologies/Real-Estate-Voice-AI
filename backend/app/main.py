@@ -38,6 +38,17 @@ async def _reminder_scheduler_loop(stop_event: asyncio.Event, interval_seconds: 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        from app.services.real_estate.demo_dataset import DemoDatasetService
+        from app.services.real_estate.nearby_sync import (
+            ensure_nearby_facilities_columns,
+            sync_nearby_facilities_to_db,
+        )
+        ensure_nearby_facilities_columns(sync_engine)
+        with SessionLocal() as db:
+            sync_nearby_facilities_to_db(db, DemoDatasetService.get_instance())
+    except Exception as exc:
+        logger.warning(f"[SchemaInit] property_nearby_facilities sync failed: {exc}")
     stop_event = asyncio.Event()
     interval = getattr(settings, "REMINDER_DISPATCH_INTERVAL_SECONDS", 60)
     scheduler_task = asyncio.create_task(_reminder_scheduler_loop(stop_event, interval))

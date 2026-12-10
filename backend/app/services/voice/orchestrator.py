@@ -605,6 +605,22 @@ class VoiceSessionOrchestrator:
         wants_front_elevation = bool(re.search(r"\bfront\s+elevations?\b", low))
         wants_amenities = bool(re.search(r"\b(amenities|amenity|facilities)\b", low))
 
+        requested_visual_categories = [
+            category
+            for category, requested in (
+                ("front_elevation", wants_front_elevation),
+                ("exterior", wants_exterior),
+                ("interior", wants_interior),
+                ("amenity", wants_amenities),
+            )
+            if requested
+        ]
+
+        if len(requested_visual_categories) >= 3:
+            return "multi_category:" + ",".join(
+                requested_visual_categories
+            )
+
         if wants_exterior and wants_interior:
             return "EXTERIOR_AND_INTERIOR"
         if wants_front_elevation and wants_interior:
@@ -685,10 +701,19 @@ class VoiceSessionOrchestrator:
             r"^\s*(?:okay\s*,?\s*|fine\s*,?\s*|now\s+|please\s+|forget\s+[^.?!]*[.?!]\s*)*"
             r"(?:can\s+you\s+|could\s+you\s+|would\s+you\s+)?"
             r"(?:tell\s+me\s+(?:everything\s+)?about\s+|tell\s+me\s+the\s+(?:price|area|amenities|details)(?:\s*,\s*(?:area|amenities|price|availability))*\s+(?:of|for)\s+|"
-            r"how\s+much\s+(?:does|is)\s+|what\s+is\s+the\s+price\s+of\s+|does\s+|"
+            r"how\s+much\s+(?:does|is)\s+|what\s+is\s+the\s+price\s+of\s+|which\s+[^?]*?\bnear\s+|"
+            r"(?:i\s+am\s+|i'?m\s+)?interested\s+in\s+|does\s+|"
             r"show\s+(?:me\s+)?(?:the\s+)?|see\s+(?:the\s+)?|view\s+(?:the\s+)?|details\s+(?:of|for)\s+|about\s+)",
             "",
             raw,
+            flags=re.IGNORECASE,
+        )
+        cleaned = re.sub(
+            r"^(?:the\s+)?(?:available\s+)?(?:interiors?|exteriors?|front\s+elevations?|clubhouse|swimming\s+pool|gym|jogging\s+track|amenities|facilities|pictures?|photos?|pics?|images?)"
+            r"(?:\s+(?:and|or|,)\s+(?:interiors?|exteriors?|front\s+elevations?|pictures?|photos?|pics?|images?))*"
+            r"(?:\s+(?:pictures?|photos?|pics?|images?))?\s+(?:of|for)\s+",
+            "",
+            cleaned,
             flags=re.IGNORECASE,
         )
         cleaned = re.sub(
@@ -717,6 +742,13 @@ class VoiceSessionOrchestrator:
         low = str(complete_user_text or "").strip().lower()
         if re.search(r"\b(?:book|booking|appointment|site\s+visit|schedule|reschedule|cancel)\b", low):
             return None
+        from app.services.real_estate.phase10_final_guard import (
+            explicit_visit_query,
+        )
+
+        if explicit_visit_query(complete_user_text):
+            return None
+
         # Handle pending read-only clarification (e.g., "Yes, that one" or "South Point Court")
         pending_read = self.session_state.pending_read_intent
         if pending_read and low in {"yes", "yes that one", "that one", "yes please", "the first one"}:
@@ -992,7 +1024,9 @@ class VoiceSessionOrchestrator:
                 "8. Pricing & Image Honesty: Never imply a 1BHK or 2BHK featured price is the 3BHK price—if the requested BHK price is not recorded, state both the featured BHK price and that the requested BHK price is not recorded. For images, say 'Here are illustrative reference pictures for this property' (never claim they are verified official photographs); if images are unavailable (such as verified front elevation or specific room photos), explain that clearly without substituting another category or claiming images were displayed.\n"
                 "9. Natural Follow-ups & No Repetition: Never repeat the same recommendation list or tool summary twice in one turn, and never invent subjective luxury rankings without supporting criteria. Support follow-ups like 'Show another', 'These don't look good', 'What about villas?', 'Change to New Delhi', and 'Show that property's amenities' using the active context. IMPORTANT: If the customer asks for a specific or narrower image category (such as 'only interiors and exteriors') after seeing 'all' pictures, ALWAYS call show_property_images with that filter rather than saying those pictures were already shown.\n"
                 "10. Strict Customer-Intent Response Control: Answer ONLY what the customer asks. If they ask 'What is the price?', give only the verified price for the active property/BHK without dumping all amenities. If they ask 'Tell me everything about this property', provide a complete, well-structured summary including property type, configuration, location, price, area, floor, available units, construction status, furnishing, pricing type, amenities, and recorded specifications. If they ask 'Does this apartment have parking?', answer only the verified parking question and do NOT call show_property_images unless images were requested. If they ask for a specific area like '3BHK in Whitefield', pass both city and location_query='Whitefield' and never return unrelated localities.\n"
-                "11. Property Location, Address & Nearby Facilities: When the customer asks 'Where is this apartment?', 'Show me the address', 'How can I reach there?', 'Show the location on the map', or 'Is there a school nearby?', call get_property_location for the active Project_ID (pass include_nearby_query=True if they ask about nearby schools, hospitals, transport, or landmarks). Speak only the recorded City, Locality, and Full_Address. If no property is selected, ask which property they mean. Never invent addresses, coordinates, nearby facility names, or distances.\n"
+                "11. Property Location, Address & Nearby Facilities: When the customer asks 'Where is this apartment?', 'Show me the address', 'How can I reach there?', 'Show the location on the map', or 'Is there a school nearby?', call get_property_location for the active Project_ID (pass include_nearby_query=True if they ask about nearby schools, hospitals, transport, or landmarks). Speak only the recorded City, Locality, Full_Address, and any returned nearby_facilities (explicitly noting when they are approximate locality-reference distances or illustrative catalog references, and never inventing distances when distance_km is null). Distinguish nearby public facilities from internal property amenities, and never compare distances unless comparable distance_km values exist.\n"
+                "11b. Repeat & Audio Recovery: If the customer says 'I didn't get your voice', 'please repeat', or 'say that again', repeat your previous spoken answer clearly and concisely WITHOUT executing any booking or mutation tool again.\n"
+                "11c. Appointment Confirmation Ordering: Never ask 'Shall I confirm your appointment?' after check_visit_slots alone; you MUST call book_site_visit first to create the pending proposal before asking for confirmation.\n"
                 "12. Spoken Property Names & Visual Requests: Customers may speak property numbers as words (e.g. 'one nine zero' or 'one ninety' for '190') or with slight spacing/pronunciation differences. Always call get_property_details or show_property_images with the spoken property name rather than assuming it is unavailable. When a customer asks for pictures or photos of a property without naming a specific category, pass image_filter='ALL_IMAGES_EXPLICIT' to show all applicable reference photos.\n"
                 "13. Indian Real Estate & RERA Accuracy: When explaining Carpet Area under Section 2(k) of the Real Estate (Regulation and Development) Act, 2016 (RERA), state that it is the net usable floor area of an apartment, including internal partition walls, and excluding external walls, service shafts, exclusive balconies or verandahs, and exclusive open terraces. Distinguish the RERA Act (2016) from the state Real Estate Regulatory Authority, and note under Section 4 that 70% of amounts realized from allottees must be deposited in a separate scheduled-bank account for construction and land costs. Always note that project-specific approvals, title, RERA registration, and occupancy certificates require independent verification, and never claim demo properties have verified real-world approvals."
             )
@@ -1776,7 +1810,7 @@ class VoiceSessionOrchestrator:
                                 self._turn_readonly_resolution = self.resolve_readonly_turn_context(complete_user_text)
                                 # If customer refined search filters (e.g., budget/amenities) after a prior search, refresh search context immediately
                                 filter_fields = {
-                                    "budget_max", "budget_min", "desired_amenities", "preferred_city",
+                                    "budget_max", "budget_min", "desired_amenities", "desired_nearby_facilities", "preferred_city",
                                     "preferred_location", "property_type", "configuration_type",
                                     "min_area_sqft", "max_area_sqft", "property_status", "furnishing",
                                 }
@@ -1795,16 +1829,28 @@ class VoiceSessionOrchestrator:
                                         ref_args["property_category"] = req_obj.property_category
                                     if req_obj.property_type:
                                         ref_args["property_type"] = req_obj.property_type
-                                    if req_obj.configuration_type:
+                                    ref_ptype_low = str(req_obj.property_type or "").strip().lower()
+                                    ref_cat_low = str(req_obj.property_category or "").strip().lower()
+                                    if (
+                                        req_obj.configuration_type
+                                        and ref_cat_low not in {"commercial", "industrial"}
+                                        and ref_ptype_low not in {"villa", "villas", "plot", "plots", "residential plot", "residential plots", "villa plot", "villa plots", "commercial", "industrial"}
+                                    ):
                                         ref_args["configuration_type"] = req_obj.configuration_type
+                                    elif getattr(req_obj, "allowed_bhks", None) and ref_cat_low not in {"commercial", "industrial"}:
+                                        ref_args["allowed_bhks"] = list(req_obj.allowed_bhks)
                                     if req_obj.budget_max and "budget_max" not in req_obj.no_preference_fields:
                                         ref_args["max_budget"] = float(req_obj.budget_max)
                                     if req_obj.budget_min:
                                         ref_args["min_budget"] = float(req_obj.budget_min)
                                     if req_obj.desired_amenities:
                                         ref_args["required_amenities"] = list(req_obj.desired_amenities)
+                                    if getattr(req_obj, "desired_nearby_facilities", None):
+                                        ref_args["nearby_facilities"] = list(req_obj.desired_nearby_facilities)
                                     if req_obj.min_area_sqft:
                                         ref_args["min_carpet_area"] = req_obj.min_area_sqft
+                                    if req_obj.max_area_sqft:
+                                        ref_args["max_carpet_area"] = req_obj.max_area_sqft
                                     if req_obj.property_status:
                                         ref_args["property_status"] = req_obj.property_status
                                     if req_obj.furnishing:
@@ -1923,6 +1969,23 @@ class VoiceSessionOrchestrator:
                             resolved_ext = self.session_state.resolve_price_extremum("lowest")
                             if resolved_ext:
                                 return resolved_ext
+                        from app.services.real_estate.demo_dataset import DemoDatasetService
+                        from app.services.real_estate.phase10_final_guard import (
+                            verified_global_property,
+                        )
+
+                        exact_property = verified_global_property(
+                            DemoDatasetService.get_instance(),
+                            str(raw_val or "").strip(),
+                        )
+
+                        if exact_property:
+                            self.session_state.set_selected_property(
+                                exact_property,
+                                explicit=True,
+                            )
+                            return exact_property
+
                         if any(w in v for w in ["first", "1st", "property 1", "one", "पहला", "पहली", "पहले"]):
                             return self.session_state.select_property_by_ordinal(1)
                         elif any(w in v for w in ["second", "2nd", "property 2", "two", "दूसरा", "दूसरी", "दूसरे"]):
@@ -1952,81 +2015,159 @@ class VoiceSessionOrchestrator:
                         return self.session_state.get_selected_property() if allow_fallback else None
 
                     if tool_req.tool_name == "extract_requirements":
-                        if not tool_req.arguments.get("existing_requirements"):
-                            active_req_dict = self.session_state.requirements.model_dump()
-                            if any(v is not None and v != [] for v in active_req_dict.values()):
-                                tool_req.arguments["existing_requirements"] = active_req_dict
+                        tool_req.arguments["existing_requirements"] = (
+                            self.session_state.requirements.model_dump()
+                        )
                     elif tool_req.tool_name == "search_properties":
                         active_req = self.session_state.requirements
                         last_user = next(
                             (t.lower() for t in reversed(self.transcript_entries) if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))),
                             "",
                         )
-                        raw_city = str(tool_req.arguments.get("city") or "").strip()
-                        if raw_city.lower() in {"", "all", "any", "anywhere", "all cities", "none", "null"}:
-                            tool_req.arguments.pop("city", None)
-                        elif raw_city != (active_req.preferred_city or ""):
-                            # City changed: preserve remaining filters (BHK, budget, amenities, property_type)
-                            active_req.preferred_city = raw_city
-                        if not tool_req.arguments.get("city") and active_req.preferred_city and not tool_req.arguments.get("show_all"):
-                            tool_req.arguments["city"] = active_req.preferred_city
+                        previous_search_req = active_req.model_copy(deep=True)
 
-                        req_ptype = str(tool_req.arguments.get("property_type") or "").strip().lower()
-                        non_bhk_types = {
-                            "plot", "plots",
-                            "residential plot", "residential plots",
-                            "villa plot", "villa plots",
-                            "industrial plot", "industrial plots",
-                            "commercial", "industrial",
-                        }
-                        explicit_bhk_in_utterance = bool(
-                            re.search(r"\b(?:\d+|one|two|three|four|five)\s*[- ]?bhk\b", last_user)
+                        # PHASE10_SEARCH_STATE_GUARD
+                        from app.services.real_estate.search_state_guard import (
+                            build_authoritative_list_arguments,
                         )
-                        if req_ptype in non_bhk_types:
-                            if not explicit_bhk_in_utterance:
+
+                        protected_args = build_authoritative_list_arguments(
+                            active_req,
+                            tool_req.arguments,
+                            getattr(self, "_latest_user_utterance", "") or last_user,
+                        )
+
+                        if protected_args is not None:
+                            tool_req.arguments.clear()
+                            tool_req.arguments.update(protected_args)
+                        else:
+                            is_show_all_pagination = bool(
+                                re.search(r"\b(?:show\s+(?:me\s+)?all\s+(?:matching|of\s+them|those|results?|options?)|see\s+all\s+(?:matching|options?))\b", last_user)
+                            )
+                            if is_show_all_pagination:
+                                tool_req.arguments["show_all"] = True
+                            raw_city = str(tool_req.arguments.get("city") or "").strip()
+                            if raw_city.lower() in {"", "all", "any", "anywhere", "all cities", "none", "null"}:
+                                tool_req.arguments.pop("city", None)
+                            elif raw_city != (active_req.preferred_city or "") and not is_show_all_pagination:
+                                # City changed: preserve remaining filters (BHK, budget, amenities, property_type)
+                                active_req.preferred_city = raw_city
+                            if (not tool_req.arguments.get("city") or is_show_all_pagination) and active_req.preferred_city:
+                                tool_req.arguments["city"] = active_req.preferred_city
+
+                            if re.search(
+                                r"\b(?:any\s+(?:(?:residential|commercial|industrial)\s+)?propert(?:y|ies)|all\s+(?:(?:residential|commercial|industrial)\s+)?propert(?:y|ies)|all\s+types|propert(?:y|ies)\s+instead\s+of\s+(?:villas?|apartments?|plots?)|other\s+properties\s+instead)\b",
+                                last_user,
+                            ):
+                                tool_req.arguments.pop("property_type", None)
                                 tool_req.arguments.pop("configuration_type", None)
-                                active_req.configuration_type = None
-                            active_req.property_type = tool_req.arguments.get("property_type")
-                        elif req_ptype in {"villa", "villas"}:
-                            # Preserve explicit BHK for villas (e.g. "3 BHK villas" or "4 BHK villas"),
-                            # and only clear inherited apartment BHK when switching to villas without a BHK request.
-                            if not tool_req.arguments.get("configuration_type") and not explicit_bhk_in_utterance:
-                                active_req.configuration_type = None
-                            elif tool_req.arguments.get("configuration_type"):
-                                active_req.configuration_type = str(tool_req.arguments.get("configuration_type"))
-                            active_req.property_type = tool_req.arguments.get("property_type")
-                        elif req_ptype:
-                            active_req.property_type = tool_req.arguments.get("property_type")
-                        elif not req_ptype and active_req.property_type:
-                            tool_req.arguments["property_type"] = active_req.property_type
+                                tool_req.arguments.pop("allowed_bhks", None)
+                                active_req.property_type = None
+                            if re.search(r"\b(?:show\s+(?:me\s+)?all|all\s+matching|all\s+available)\b", last_user):
+                                tool_req.arguments["show_all"] = True
+                            req_ptype = str(tool_req.arguments.get("property_type") or "").strip().lower()
+                            non_bhk_types = {
+                                "plot", "plots",
+                                "residential plot", "residential plots",
+                                "villa plot", "villa plots",
+                                "industrial plot", "industrial plots",
+                                "commercial", "industrial",
+                            }
+                            explicit_bhk_in_utterance = bool(
+                                re.search(r"\b(?:\d+|one|two|three|four|five)\s*[- ]?bhk\b", last_user)
+                            )
+                            if req_ptype in non_bhk_types:
+                                if not explicit_bhk_in_utterance:
+                                    tool_req.arguments.pop("configuration_type", None)
+                                    active_req.configuration_type = None
+                                active_req.property_type = tool_req.arguments.get("property_type")
+                            elif req_ptype in {"villa", "villas"}:
+                                # Preserve explicit BHK for villas (e.g. "3 BHK villas" or "4 BHK villas"),
+                                # and only clear inherited apartment BHK when switching to villas without a BHK request.
+                                if not tool_req.arguments.get("configuration_type") and not explicit_bhk_in_utterance:
+                                    active_req.configuration_type = None
+                                elif tool_req.arguments.get("configuration_type"):
+                                    active_req.configuration_type = str(tool_req.arguments.get("configuration_type"))
+                                active_req.property_type = tool_req.arguments.get("property_type")
+                            elif req_ptype:
+                                active_req.property_type = tool_req.arguments.get("property_type")
+                            elif not req_ptype and active_req.property_type:
+                                tool_req.arguments["property_type"] = active_req.property_type
 
-                        if not tool_req.arguments.get("property_category") and active_req.property_category:
-                            tool_req.arguments["property_category"] = active_req.property_category
-                        if not tool_req.arguments.get("location_query") and active_req.preferred_location and "preferred_location" not in active_req.no_preference_fields:
-                            tool_req.arguments["location_query"] = active_req.preferred_location
-                        if not tool_req.arguments.get("min_carpet_area") and active_req.min_area_sqft:
-                            tool_req.arguments["min_carpet_area"] = active_req.min_area_sqft
-                        if not tool_req.arguments.get("max_carpet_area") and active_req.max_area_sqft:
-                            tool_req.arguments["max_carpet_area"] = active_req.max_area_sqft
-                        if not tool_req.arguments.get("property_status") and active_req.property_status:
-                            tool_req.arguments["property_status"] = active_req.property_status
-                        if not tool_req.arguments.get("furnishing") and active_req.furnishing:
-                            tool_req.arguments["furnishing"] = active_req.furnishing
+                            if not tool_req.arguments.get("property_category") and active_req.property_category:
+                                tool_req.arguments["property_category"] = active_req.property_category
+                            if not tool_req.arguments.get("location_query") and active_req.preferred_location and "preferred_location" not in active_req.no_preference_fields:
+                                tool_req.arguments["location_query"] = active_req.preferred_location
+                            if not tool_req.arguments.get("min_carpet_area") and active_req.min_area_sqft:
+                                tool_req.arguments["min_carpet_area"] = active_req.min_area_sqft
+                            if not tool_req.arguments.get("max_carpet_area") and active_req.max_area_sqft:
+                                tool_req.arguments["max_carpet_area"] = active_req.max_area_sqft
+                            if not tool_req.arguments.get("property_status") and active_req.property_status:
+                                tool_req.arguments["property_status"] = active_req.property_status
+                            if not tool_req.arguments.get("furnishing") and active_req.furnishing:
+                                tool_req.arguments["furnishing"] = active_req.furnishing
 
-                        effective_cat = str(tool_req.arguments.get("property_category") or active_req.property_category or "").strip().lower()
-                        if (
-                            not tool_req.arguments.get("configuration_type")
-                            and active_req.configuration_type
-                            and effective_cat not in {"commercial", "industrial"}
-                            and req_ptype not in {"villa", "villas", "plot", "plots", "residential plot", "residential plots", "villa plot", "villa plots", "commercial", "industrial"}
-                        ):
-                            tool_req.arguments["configuration_type"] = active_req.configuration_type
-                        if not tool_req.arguments.get("max_budget") and active_req.budget_max and "budget_max" not in active_req.no_preference_fields:
-                            tool_req.arguments["max_budget"] = float(active_req.budget_max)
-                        if not tool_req.arguments.get("min_budget") and active_req.budget_min:
-                            tool_req.arguments["min_budget"] = float(active_req.budget_min)
-                        if not tool_req.arguments.get("required_amenities") and active_req.desired_amenities:
-                            tool_req.arguments["required_amenities"] = active_req.desired_amenities
+                            effective_cat = str(tool_req.arguments.get("property_category") or active_req.property_category or "").strip().lower()
+                            if (
+                                not tool_req.arguments.get("configuration_type")
+                                and active_req.configuration_type
+                                and effective_cat not in {"commercial", "industrial"}
+                                and req_ptype not in {"villa", "villas", "plot", "plots", "residential plot", "residential plots", "villa plot", "villa plots", "commercial", "industrial"}
+                            ):
+                                tool_req.arguments["configuration_type"] = active_req.configuration_type
+                            if is_show_all_pagination:
+                                if active_req.budget_max and "budget_max" not in active_req.no_preference_fields:
+                                    tool_req.arguments["max_budget"] = float(active_req.budget_max)
+                                if active_req.allowed_bhks and "configuration_type" not in active_req.no_preference_fields:
+                                    tool_req.arguments["allowed_bhks"] = list(active_req.allowed_bhks)
+                                elif active_req.configuration_type and "configuration_type" not in active_req.no_preference_fields:
+                                    tool_req.arguments["configuration_type"] = active_req.configuration_type
+                                if active_req.property_type:
+                                    tool_req.arguments["property_type"] = active_req.property_type
+                                if active_req.property_category:
+                                    tool_req.arguments["property_category"] = active_req.property_category
+                            if "budget_max" in active_req.no_preference_fields or (
+                                active_req.budget_max is None and not re.search(r"\b(?:lakh|lac|crore|cr|budget)\b", last_user)
+                            ):
+                                tool_req.arguments.pop("max_budget", None)
+                            elif not tool_req.arguments.get("max_budget") and active_req.budget_max:
+                                tool_req.arguments["max_budget"] = float(active_req.budget_max)
+                            if not tool_req.arguments.get("min_budget") and active_req.budget_min:
+                                tool_req.arguments["min_budget"] = float(active_req.budget_min)
+                            if not tool_req.arguments.get("required_amenities") and active_req.desired_amenities:
+                                tool_req.arguments["required_amenities"] = active_req.desired_amenities
+                            if getattr(active_req, "desired_nearby_facilities", None):
+                                tool_req.arguments["nearby_facilities"] = list(active_req.desired_nearby_facilities)
+                            else:
+                                tool_req.arguments.pop("nearby_facilities", None)
+                            if "configuration_type" in active_req.no_preference_fields:
+                                tool_req.arguments.pop("configuration_type", None)
+                                tool_req.arguments.pop("allowed_bhks", None)
+                            elif not tool_req.arguments.get("allowed_bhks") and not tool_req.arguments.get("configuration_type") and getattr(active_req, "allowed_bhks", None):
+                                tool_req.arguments["allowed_bhks"] = list(active_req.allowed_bhks)
+
+                        from app.services.real_estate.phase10_final_guard import (
+                            protect_search_arguments,
+                            restore_cleared_requirements,
+                            is_readonly_customer_question,
+                        )
+
+                        current_utterance = (
+                            getattr(self, "_latest_user_utterance", "") or last_user
+                        )
+
+                        if is_readonly_customer_question(current_utterance):
+                            self.session_state.requirements = previous_search_req
+                            active_req = self.session_state.requirements
+                        else:
+                            restore_cleared_requirements(
+                                active_req,
+                                previous_search_req,
+                            )
+                            protect_search_arguments(
+                                active_req,
+                                tool_req.arguments,
+                            )
 
                         # Track rejected / already-shown recommendations when customer asks for another or dislikes current set
                         disliked = any(
@@ -2187,6 +2328,26 @@ class VoiceSessionOrchestrator:
                             )
                     elif tool_req.tool_name == "book_site_visit":
                         raw_target = tool_req.arguments.get("property_name") or tool_req.arguments.get("project_id")
+
+                        from app.services.real_estate.demo_dataset import DemoDatasetService
+                        from app.services.real_estate.phase10_final_guard import (
+                            resolve_named_visit,
+                        )
+
+                        if getattr(self.booking_confirmation, "state", "IDLE") == "IDLE":
+                            named_visit = resolve_named_visit(
+                                DemoDatasetService.get_instance(),
+                                getattr(self, "_latest_user_utterance", ""),
+                            )
+
+                            if named_visit:
+                                raw_target = named_visit.get("project_id")
+
+                                self.session_state.set_selected_property(
+                                    named_visit,
+                                    explicit=True,
+                                )
+
                         explicit_prop = self.session_state.get_selected_property()
                         explicit_id = self.session_state.explicitly_selected_property_id
                         resolved = _resolve_target_property(raw_target, allow_fallback=False)
@@ -2725,7 +2886,24 @@ class VoiceSessionOrchestrator:
                         if tool_req.tool_name == "extract_requirements":
                             try:
                                 extracted_obj = ExtractedCustomerRequirements(**tool_resp.data)
-                                self.session_state.update_requirements(extracted_obj)
+                                from app.services.real_estate.phase10_final_guard import (
+                                    is_readonly_customer_question,
+                                    restore_cleared_requirements,
+                                )
+
+                                previous_req = self.session_state.requirements.model_copy(
+                                    deep=True
+                                )
+
+                                if not is_readonly_customer_question(
+                                    getattr(self, "_latest_user_utterance", "")
+                                ):
+                                    self.session_state.update_requirements(extracted_obj)
+
+                                    restore_cleared_requirements(
+                                        self.session_state.requirements,
+                                        previous_req,
+                                    )
                             except Exception as parse_err:
                                 logger.warning(f"Could not update session state requirements: {parse_err}")
 
@@ -2883,6 +3061,43 @@ class VoiceSessionOrchestrator:
                     err_type = err_data.get("error_type", "VoiceSessionError")
                     raw_msg = err_data.get("message", "An error occurred during the voice session.")
                     logger.error(f"[Orchestrator] Session {self.session_id} received ERROR event: {err_type} - {raw_msg}")
+                    is_recoverable = any(
+                        tok in f"{err_type} {raw_msg}".lower()
+                        for tok in (
+                            "modelstreamerrorexception",
+                            "internalserverexception",
+                            "unexpected error during processing",
+                            "throttl",
+                            "timed out",
+                            "timeout",
+                        )
+                    )
+                    rec_attempts = getattr(self, "_stream_recovery_attempts", 0)
+                    if is_recoverable and rec_attempts < 3 and hasattr(self.driver, "renew_stream"):
+                        self._stream_recovery_attempts = rec_attempts + 1
+                        backoff_s = (0.5, 1.5, 3.0)[min(rec_attempts, 2)]
+                        logger.warning(
+                            f"[Orchestrator] Attempting bounded stream recovery #{self._stream_recovery_attempts}/3 "
+                            f"for session {self.session_id} after {backoff_s}s..."
+                        )
+                        await send_text(
+                            json.dumps({
+                                "type": "session_notice",
+                                "message": "Refreshing voice connection seamlessly...",
+                            })
+                        )
+                        await asyncio.sleep(backoff_s)
+                        try:
+                            renewed = await self.driver.renew_stream(
+                                self.session_id,
+                                updated_preamble=self._build_renewal_preamble(),
+                            )
+                        except Exception as ren_exc:
+                            logger.warning(f"[Orchestrator] Recovery renew_stream raised: {ren_exc}")
+                            renewed = False
+                        if renewed:
+                            logger.info(f"[Orchestrator] Stream recovery #{self._stream_recovery_attempts} succeeded for {self.session_id}")
+                            continue
                     # Task 3: Sanitize raw AWS internal errors before transmitting to client
                     if "timed out waiting for audio" in raw_msg.lower() or "timeout" in err_type.lower():
                         client_msg = "The voice connection timed out due to an upstream pause. Your conversation history is preserved—tap Retry Connection to continue."

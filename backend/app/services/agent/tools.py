@@ -341,6 +341,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
             property_type=clean_property_type,
             property_category=getattr(args, "property_category", None),
             bhk=bhk_val,
+            allowed_bhks=getattr(args, "allowed_bhks", None),
             min_budget=float(args.min_budget) if args.min_budget else None,
             max_budget=float(args.max_budget) if args.max_budget else None,
             min_area_sqft=int(args.min_carpet_area) if args.min_carpet_area else None,
@@ -348,6 +349,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
             property_status=getattr(args, "property_status", None),
             furnishing=getattr(args, "furnishing", None),
             amenities=args.required_amenities,
+            nearby_facilities=getattr(args, "nearby_facilities", None),
             exclude_project_ids=getattr(args, "exclude_project_ids", None),
             limit=len(demo_svc.projects),
             include_unverified_preview=demo_svc._development_preview_enabled(),
@@ -447,12 +449,18 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 relax_checks.append(("minimum floor area", {"min_area_sqft": None}))
             if args.required_amenities:
                 relax_checks.append(("amenities", {"amenities": None}))
+            if getattr(args, "nearby_facilities", None):
+                relax_checks.append(("nearby facilities", {"nearby_facilities": None}))
             if clean_locality:
                 relax_checks.append(("locality", {"locality": None}))
             if getattr(args, "property_status", None):
                 relax_checks.append(("property status", {"property_status": None}))
-            if bhk_val is not None:
-                relax_checks.append(("BHK configuration", {"bhk": None}))
+            if getattr(args, "furnishing", None):
+                relax_checks.append(("furnishing", {"furnishing": None}))
+            if bhk_val is not None or getattr(args, "allowed_bhks", None):
+                relax_checks.append(("BHK configuration", {"bhk": None, "allowed_bhks": None}))
+            if clean_property_type:
+                relax_checks.append(("property subtype", {"property_type": None}))
 
             base_kwargs = dict(
                 city=clean_city,
@@ -462,6 +470,7 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 property_type=clean_property_type,
                 property_category=getattr(args, "property_category", None),
                 bhk=bhk_val,
+                allowed_bhks=getattr(args, "allowed_bhks", None),
                 min_budget=float(args.min_budget) if args.min_budget else None,
                 max_budget=float(args.max_budget) if args.max_budget else None,
                 min_area_sqft=int(args.min_carpet_area) if args.min_carpet_area else None,
@@ -469,17 +478,34 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                 property_status=getattr(args, "property_status", None),
                 furnishing=getattr(args, "furnishing", None),
                 amenities=args.required_amenities,
+                nearby_facilities=getattr(args, "nearby_facilities", None),
                 exclude_project_ids=getattr(args, "exclude_project_ids", None),
                 limit=len(demo_svc.projects),
                 include_unverified_preview=demo_svc._development_preview_enabled(),
             )
             alternative_counts: Dict[str, int] = {}
             alternative_notes: List[str] = []
+            alternative_project_ids: List[str] = []
+            alternative_prices: List[Dict[str, Any]] = []
+            relaxed_constraints: List[str] = []
+            data_completeness_status = "complete"
             for label, override in relax_checks:
                 relaxed = demo_svc.search_properties(**{**base_kwargs, **override})
                 if relaxed:
                     limiting_constraints.append(label)
                     alternative_counts[label] = len(relaxed)
+                    relaxed_constraints.append(label)
+                    if not alternative_project_ids:
+                        alternative_project_ids = [str(r.get("project_id")) for r in relaxed[:6] if r.get("project_id")]
+                        alternative_prices = [
+                            {
+                                "project_id": r.get("project_id"),
+                                "project_name": r.get("project_name"),
+                                "price": r.get("price"),
+                                "price_formatted": r.get("price_formatted"),
+                            }
+                            for r in relaxed[:3]
+                        ]
                     if label == "budget":
                         priced = [r for r in relaxed if r.get("price")]
                         if priced:
@@ -495,6 +521,22 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                             c_price = cheapest.get("price_formatted") or f"INR {int(float(cheapest['price'])):,}"
                             alternative_notes.append(
                                 f"{len(relaxed)} option{'s' if len(relaxed) != 1 else ''} in other BHK configurations within budget (starting at {c_price}, e.g. {cheapest.get('project_name')})"
+                            )
+                    elif label == "nearby facilities":
+                        req_nf = list(getattr(args, "nearby_facilities", None) or [])
+                        nf_label = ", ".join(req_nf) if req_nf else "requested nearby facility"
+                        has_any_nf = any(bool(r.get("nearby_facilities")) for r in relaxed)
+                        data_completeness_status = "missing_requested_facility_records" if not has_any_nf else "missing_or_unmatched_facility_records"
+                        priced = [r for r in relaxed if r.get("price")]
+                        if priced:
+                            cheapest = min(priced, key=lambda r: float(r["price"]))
+                            c_price = cheapest.get("price_formatted") or f"INR {int(float(cheapest['price'])):,}"
+                            alternative_notes.append(
+                                f"{len(relaxed)} option{'s' if len(relaxed) != 1 else ''} meet your other requirements (starting at {c_price}, e.g. {cheapest.get('project_name')}), but {nf_label} information is unavailable or not matched for those listings"
+                            )
+                        else:
+                            alternative_notes.append(
+                                f"{len(relaxed)} option{'s' if len(relaxed) != 1 else ''} meet your other requirements, but {nf_label} information is unavailable or not matched"
                             )
 
             missing_category = clean_property_type or getattr(args, "property_category", None) or args.property_type or "property"
@@ -532,10 +574,25 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     "is_demo_mode": True,
                     "dataset_grounded": True,
                     "dataset_name": "BrainMagic_RealEstate_Updated",
+                    "original_requirements": {
+                        "city": clean_city,
+                        "locality": clean_locality,
+                        "property_type": clean_property_type,
+                        "property_category": getattr(args, "property_category", None),
+                        "bhk": bhk_val,
+                        "allowed_bhks": getattr(args, "allowed_bhks", None),
+                        "max_budget": float(args.max_budget) if args.max_budget else None,
+                        "nearby_facilities": getattr(args, "nearby_facilities", None),
+                        "required_amenities": args.required_amenities,
+                    },
                     "total_matches": 0,
                     "total_exact_matches": 0,
                     "limiting_constraints": limiting_constraints,
+                    "data_completeness_status": data_completeness_status,
                     "alternative_counts": alternative_counts,
+                    "alternative_project_ids": alternative_project_ids,
+                    "alternative_prices": alternative_prices,
+                    "relaxed_constraints": relaxed_constraints,
                     "exact_matches": [],
                     "properties": [],
                     "all_matches": [],
@@ -544,8 +601,8 @@ def tool_search_properties(db: Session, args: SearchPropertiesToolInput) -> Agen
                     "voice_grounding": grounding_text,
                 },
                 anti_hallucination_guidance=(
-                    "Politely inform the customer that no matching verified listings exist for this category/city. "
-                    "Offer verified alternatives from the dataset and NEVER invent unlisted properties."
+                    "Speak using voice_grounding. Name the exact limiting constraint(s) and alternative count without blaming budget unless 'budget' is in limiting_constraints. "
+                    "Never silently drop a mandatory requirement or substitute colleges for schools without customer consent."
                 ),
             )
     active_ds = get_active_dataset(db) if db is not None else None
@@ -1039,7 +1096,80 @@ def tool_get_property_offers(db: Optional[Session], args: GetPropertyOffersToolI
                 anti_hallucination_guidance="Quote only the confirmed developer offer returned above. Never invent extra discounts.",
             )
     if getattr(settings, "DEMO_DATASET_MODE", False):
-        project = DemoDatasetService.get_instance().get_property_details(args.project_identifier)
+        ds = DemoDatasetService.get_instance()
+        ident_low = str(args.project_identifier or "").strip().lower()
+        cat_tokens = {
+            "villa": "villa", "villas": "villa",
+            "apartment": "apartment", "apartments": "apartment",
+            "residential": "residential", "commercial": "commercial", "industrial": "industrial",
+            "all": "all", "any": "all", "offers": "all", "negotiable": "all", "property": "all", "properties": "all",
+        }
+        matched_scope = next((v for k, v in cat_tokens.items() if k in ident_low.split() or ident_low == k), None)
+        project = ds.get_property_details(args.project_identifier) if not matched_scope else None
+        if matched_scope:
+            scoped_offers = []
+            negotiable_projects = []
+            for p in ds.projects.values():
+                if not ds._is_publishable_project(p):
+                    continue
+                pt_low = str(p.get("Project_Type") or "").lower()
+                pc_low = str(p.get("Primary_Category") or "").lower()
+                if matched_scope in {"villa", "apartment"} and matched_scope not in pt_low:
+                    continue
+                elif matched_scope in {"residential", "commercial", "industrial"} and matched_scope != pc_low:
+                    continue
+                off_txt = str(p.get("Offer_Details") or "").strip()
+                disc_pct = p.get("Offer_Discount_Pct")
+                if str(p.get("Price_Negotiable") or "").strip().lower() == "yes":
+                    negotiable_projects.append(p.get("Project_Name"))
+                if off_txt and "no special price offer" not in off_txt.lower():
+                    scoped_offers.append({
+                        "property_id": p.get("Project_ID"),
+                        "property_name": p.get("Project_Name"),
+                        "city": p.get("City"),
+                        "offer_title": off_txt,
+                        "discount_value": disc_pct,
+                        "discount_type": "percentage" if disc_pct else None,
+                        "is_indicative_catalog_benefit": True,
+                        "verification_status": "Indicative Catalogue Note (not a confirmed developer offer)",
+                    })
+            if scoped_offers:
+                sample_names = ", ".join(f"{o['property_name']} ({o['offer_title']})" for o in scoped_offers[:3])
+                return AgentToolResponse(
+                    tool_name="get_property_offers",
+                    success=True,
+                    data={
+                        "project_identifier": args.project_identifier,
+                        "offer_scope": "category",
+                        "is_indicative_catalog_benefit": True,
+                        "has_offers": True,
+                        "total_offer_projects": len(scoped_offers),
+                        "negotiable_count": len(negotiable_projects),
+                        "offers": scoped_offers[:10],
+                        "voice_grounding": (
+                            f"I found {len(scoped_offers)} projects with indicative catalogue benefits "
+                            f"(for example: {sample_names}), and {len(negotiable_projects)} listings noted as negotiable. "
+                            "These are indicative catalogue notes, not confirmed active developer offers."
+                        ),
+                    },
+                    anti_hallucination_guidance="Distinguish indicative catalogue notes from confirmed developer offers. Never invent extra discounts.",
+                )
+            return AgentToolResponse(
+                tool_name="get_property_offers",
+                success=True,
+                data={
+                    "project_identifier": args.project_identifier,
+                    "offer_scope": "category",
+                    "has_offers": False,
+                    "negotiable_count": len(negotiable_projects),
+                    "offers": [],
+                    "voice_grounding": (
+                        f"No special offers are recorded for {args.project_identifier}, "
+                        f"though {len(negotiable_projects)} listings are marked price-negotiable in the catalogue."
+                    ),
+                },
+                anti_hallucination_guidance="Do not invent offers.",
+            )
         if not project or project.get("is_demo_preview"):
             return AgentToolResponse(
                 tool_name="get_property_offers",

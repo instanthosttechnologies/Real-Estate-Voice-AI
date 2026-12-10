@@ -11,6 +11,7 @@ from app.models.lead import Lead
 from app.models.site_visit import SiteVisit
 from app.models.appointment import Appointment, AppointmentReminder
 from app.models.offer import PropertyOffer
+from app.models.nearby_facility import PropertyNearbyFacility
 from app.models.conversation import Conversation
 from app.models.audit_log import AuditLog
 from app.models.refresh_token import RefreshToken
@@ -35,6 +36,7 @@ __all__ = [
     "Appointment",
     "AppointmentReminder",
     "PropertyOffer",
+    "PropertyNearbyFacility",
     "Conversation",
     "AuditLog",
     "RefreshToken",

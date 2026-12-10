@@ -11,6 +11,7 @@ class ExtractedCustomerRequirements(BaseModel):
     preferred_city: Optional[str] = None
     preferred_location: Optional[str] = None
     configuration_type: Optional[str] = None  # '1BHK', '2BHK', '3BHK', etc.
+    allowed_bhks: List[int] = Field(default_factory=list)  # e.g. [2, 3] for 'two or three BHK'
     property_type: Optional[str] = None  # subtype e.g. 'apartment', 'villa', 'warehouse', 'office'
     min_area_sqft: Optional[int] = None
     max_area_sqft: Optional[int] = None
@@ -22,6 +23,7 @@ class ExtractedCustomerRequirements(BaseModel):
     is_budget_scale_ambiguous: bool = False
     ambiguous_budget_value: Optional[int] = None
     desired_amenities: List[str] = Field(default_factory=list)
+    desired_nearby_facilities: List[str] = Field(default_factory=list)
     asked_fields: List[str] = Field(default_factory=list)
     skipped_fields: List[str] = Field(default_factory=list)
     no_preference_fields: List[str] = Field(default_factory=list)

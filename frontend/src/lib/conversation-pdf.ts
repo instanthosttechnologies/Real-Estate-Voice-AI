@@ -73,6 +73,12 @@ export function buildConversationPdf({
       .replace(/Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/gi, "[REDACTED]")
       .replace(/\beyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\b/g, "[REDACTED]")
       .replace(/\[(Tool Call Result|BookingDiag|TranscriptDiag|NovaEventDiag|PerfDiag)[^\]]*\]/gi, "")
+      .replace(/\u20B9/g, "INR ")
+      .replace(/[\u2022\u2023\u25E6\u2043\u2219]/g, "-")
+      .replace(/[\u2013\u2014]/g, "-")
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[^\x20-\x7E\r\n]/g, "")
       .trim();
 
   for (const entry of messages) {
@@ -83,12 +89,12 @@ export function buildConversationPdf({
       doc.addPage();
       y = 16;
     }
-    write(`${entry.timestamp} — ${entry.speaker}`, "bold");
+    write(`${entry.timestamp} - ${entry.speaker}`, "bold");
     write(cleanBody);
     for (const part of entry.richParts || []) {
       if (part.kind === "catalogue") {
         write("Property recommendations discussed:", "bold");
-        for (const property of part.properties || []) write(`• ${propertySummary(property)}`);
+        for (const property of part.properties || []) write(`- ${sanitizePdfText(propertySummary(property))}`);
       } else if (part.kind === "property") {
         write("Property details discussed:", "bold");
         write(propertySummary(part.property));

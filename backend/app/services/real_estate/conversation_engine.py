@@ -75,6 +75,11 @@ CITY_ALIASES = {
     "hyd": "Hyderabad",
     "pune": "Pune",
     "coimbatore": "Coimbatore",
+    "gurgaon": "Gurugram",
+    "gurugram": "Gurugram",
+    "noida": "Noida",
+    "kolkata": "Kolkata",
+    "ahmedabad": "Ahmedabad",
 }
 
 KNOWN_LOCALITIES = (
@@ -181,22 +186,39 @@ def _mark_unique(items: List[str], value: str) -> None:
 
 
 def _infer_category_and_subtype(text_low: str) -> tuple[Optional[str], Optional[str]]:
+    # Strip negated/replaced subtype phrases ("instead of an apartment", "not a villa", "rather than plots")
+    cleaned_low = re.sub(
+        r"\b(?:instead\s+of|rather\s+than|not)\s+(?:a|an|the)?\s*[a-z\s]+?(?=(?:,|;|\.|and|but|budget|for|with|near|in|$))",
+        " ",
+        text_low,
+    )
+    # Strip nearby-facility mentions so "residential ... with shopping mall nearby" never triggers Retail Mall
+    cleaned_low = re.sub(
+        r"\b(?:near(?:by)?|close\s+to)\s+(?:a|an|the)?\s*(?:shopping\s+malls?|malls?|schools?|hospitals?|colleges?|metro\s+stations?|railway\s+stations?|bus\s+stands?|supermarkets?|pharmacies|police\s+stations?|airports?)\b",
+        " ",
+        cleaned_low,
+    )
+    cleaned_low = re.sub(
+        r"\bwith\s+(?:a\s+)?(?:shopping\s+malls?|malls?)\s+(?:nearby|near\s+by)\b",
+        " ",
+        cleaned_low,
+    )
     # Check longest subtype keys first
     for key in sorted(INDUSTRIAL_SUBTYPES, key=len, reverse=True):
-        if re.search(rf"\b{re.escape(key)}\b", text_low):
+        if re.search(rf"\b{re.escape(key)}\b", cleaned_low):
             return "industrial", INDUSTRIAL_SUBTYPES[key]
     for key in sorted(COMMERCIAL_SUBTYPES, key=len, reverse=True):
-        if re.search(rf"\b{re.escape(key)}\b", text_low):
+        if re.search(rf"\b{re.escape(key)}\b", cleaned_low):
             return "commercial", COMMERCIAL_SUBTYPES[key]
     for key in sorted(RESIDENTIAL_SUBTYPES, key=len, reverse=True):
-        if re.search(rf"\b{re.escape(key)}\b", text_low):
+        if re.search(rf"\b{re.escape(key)}\b", cleaned_low):
             return "residential", RESIDENTIAL_SUBTYPES[key]
 
-    if re.search(r"\bindustrial\b", text_low):
+    if re.search(r"\bindustrial\b", cleaned_low):
         return "industrial", None
-    if re.search(r"\bcommercial\b", text_low):
+    if re.search(r"\bcommercial\b", cleaned_low):
         return "commercial", None
-    if re.search(r"\bresidential\b", text_low):
+    if re.search(r"\bresidential\b", cleaned_low):
         return "residential", None
     return None, None
 
@@ -224,6 +246,69 @@ def extract_multi_attribute_requirements(
     if not low:
         return result
 
+
+    # PHASE10_CONTEXT_GUARD
+    # A factual question about existing results is not
+    # automatically a persistent search requirement.
+
+    has_existing_context = (
+        getattr(session_state, "selected_property", None)
+        is not None
+        or getattr(session_state, "last_search_criteria", None)
+        is not None
+    )
+
+    explicit_requirement_change = bool(
+        re.search(
+            r"\b(?:i\s+(?:only\s+)?(?:want|need|prefer|require)|"
+            r"looking\s+for|must\s+have|mandatory|"
+            r"show\s+(?:me\s+)?|find\s+|search\s+for|"
+            r"forget|remove|clear|reset|instead\s+of|"
+            r"change\s+my|increase\s+my|decrease\s+my)\b",
+            low,
+        )
+    )
+
+    informational_question = bool(
+        re.search(
+            r"^\s*(?:which|what|how|is|are|does|do|has|have)\b",
+            low,
+        )
+        and re.search(
+            r"\b(?:ready[\s-]+to[\s-]+move|"
+            r"under[\s-]+construction|"
+            r"fully[\s-]+furnished|semi[\s-]+furnished|"
+            r"unfurnished|furnishing|swimming\s+pool|"
+            r"gym|clubhouse|parking|amenities|"
+            r"cheapest|most\s+expensive|largest|"
+            r"price\s+per|square\s+feet|sqft|"
+            r"negotiable|hospital|school)\b",
+            low,
+        )
+    )
+
+    if (
+        has_existing_context
+        and informational_question
+        and not explicit_requirement_change
+    ):
+        return result
+
+
+    # PHASE10_FINAL_READONLY_GUARD
+    from app.services.real_estate.phase10_final_guard import (
+        is_readonly_customer_question,
+    )
+
+    if (
+        (
+            getattr(session_state, "selected_property", None) is not None
+            or getattr(session_state, "last_search_criteria", None) is not None
+        )
+        and is_readonly_customer_question(raw)
+    ):
+        return result
+
     # 1. Category & subtype inference + category switch handling
     new_cat, new_sub = _infer_category_and_subtype(low)
     prev_cat = req.property_category
@@ -238,10 +323,19 @@ def extract_multi_attribute_requirements(
                 a for a in req.desired_amenities
                 if a not in RESIDENTIAL_ONLY_AMENITIES
             ]
+            if new_cat == "industrial":
+                req.desired_nearby_facilities = [
+                    f for f in getattr(req, "desired_nearby_facilities", [])
+                    if f not in {"School", "College"}
+                ]
         if new_cat == "residential":
             req.desired_amenities = [
                 a for a in req.desired_amenities
                 if a not in INDUSTRIAL_ONLY_AMENITIES and a not in COMMERCIAL_ONLY_AMENITIES
+            ]
+            req.desired_nearby_facilities = [
+                f for f in getattr(req, "desired_nearby_facilities", [])
+                if f not in {"Industrial Transport Facility"}
             ]
         elif new_cat == "commercial":
             req.desired_amenities = [
@@ -249,6 +343,8 @@ def extract_multi_attribute_requirements(
                 if a not in INDUSTRIAL_ONLY_AMENITIES
             ]
         req.asked_fields = [f for f in req.asked_fields if f in {"preferred_city", "budget_max"}]
+        req.budget_min = None
+        req.budget_max = None
         session_state.selected_property = None
         session_state.explicitly_selected_property_id = None
         if (
@@ -262,10 +358,25 @@ def extract_multi_attribute_requirements(
             req.property_category = new_cat
             _mark_unique(result["updated_fields"], "property_category")
         if new_sub:
-            req.property_type = new_sub
-            _mark_unique(result["updated_fields"], "property_type")
+            if req.property_type != new_sub:
+                req.property_type = new_sub
+                # Switching subtype (e.g. apartment -> villa or plot) clears stale BHK from prior subtype
+                req.configuration_type = None
+                req.allowed_bhks = []
+                _mark_unique(result["updated_fields"], "property_type")
             if new_sub in PLOT_SUBTYPES:
                 req.configuration_type = None
+                req.allowed_bhks = []
+        elif re.search(
+            r"\b(?:any\s+(?:(?:residential|commercial|industrial)\s+)?propert(?:y|ies)|all\s+(?:(?:residential|commercial|industrial)\s+)?propert(?:y|ies)|all\s+types|propert(?:y|ies)\s+instead\s+of\s+(?:villas?|apartments?|plots?)|"
+            r"show\s+(?:me\s+)?(?:all\s+)?available\s+properties|other\s+properties\s+instead)\b",
+            low,
+        ):
+            if req.property_type is not None or req.configuration_type is not None or req.allowed_bhks:
+                req.property_type = None
+                req.configuration_type = None
+                req.allowed_bhks = []
+                _mark_unique(result["updated_fields"], "property_type")
 
     # 2. City & Locality
     if re.search(r"\b(?:any location|any city|anywhere|flexible on location|no location preference)\b", low):
@@ -274,8 +385,15 @@ def extract_multi_attribute_requirements(
         _mark_unique(req.no_preference_fields, "preferred_city")
         _mark_unique(req.no_preference_fields, "preferred_location")
     else:
+        city_scan_low = re.sub(
+            r"\b(?:instead\s+of|rather\s+than|not)\s+[a-z\s]+?(?=(?:,|;|\.|and|but|$))",
+            " ",
+            low,
+        )
+        matched_city_or_loc = False
         for alias, canonical in CITY_ALIASES.items():
-            if re.search(rf"\b{re.escape(alias)}\b", low):
+            if re.search(rf"\b{re.escape(alias)}\b", city_scan_low):
+                matched_city_or_loc = True
                 if req.preferred_city != canonical:
                     req.preferred_city = canonical
                     # Clear old locality if city changed
@@ -283,29 +401,67 @@ def extract_multi_attribute_requirements(
                     _mark_unique(result["updated_fields"], "preferred_city")
                 break
         for loc in KNOWN_LOCALITIES:
-            if re.search(rf"\b{re.escape(loc)}\b", low):
+            if re.search(rf"\b{re.escape(loc)}\b", city_scan_low):
+                matched_city_or_loc = True
                 formatted_loc = loc.title()
                 req.preferred_location = formatted_loc
                 _mark_unique(result["updated_fields"], "preferred_location")
                 break
+        if not matched_city_or_loc:
+            unk_city = re.search(r"\bin\s+([a-z][a-z\s]{2,25}\s+city)\b", city_scan_low)
+            if unk_city:
+                req.preferred_location = unk_city.group(1).strip().title()
+                _mark_unique(result["updated_fields"], "preferred_location")
 
     # 3. BHK (only for non-plot residential)
     bhk_word_map = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5"}
-    bhk_match = re.search(r"\b([1-5]|one|two|three|four|five)\s*[- ]?(?:bhk|bedrooms?)\b", low)
-    if bhk_match:
-        bhk_digit = bhk_word_map.get(bhk_match.group(1), bhk_match.group(1))
-        if req.property_category in (None, "residential") and req.property_type not in PLOT_SUBTYPES:
-            req.property_category = req.property_category or "residential"
-            req.configuration_type = f"{bhk_digit} BHK"
+    if re.search(r"\b(?:any\s+bhk|no\s+bhk\s+preference|flexible\s+on\s+bhk|forget\s+(?:the\s+)?bhk)\b", low):
+        if req.configuration_type is not None or req.allowed_bhks:
+            req.configuration_type = None
+            req.allowed_bhks = []
             _mark_unique(result["updated_fields"], "configuration_type")
+        _mark_unique(req.no_preference_fields, "configuration_type")
+    else:
+        multi_bhk_match = re.search(
+            r"\b([1-5]|one|two|three|four|five)\s*(?:or|/|to)\s*([1-5]|one|two|three|four|five)\s*[- ]?(?:bhk|bedrooms?)\b",
+            low,
+        )
+        if multi_bhk_match:
+            b1 = int(bhk_word_map.get(multi_bhk_match.group(1), multi_bhk_match.group(1)))
+            b2 = int(bhk_word_map.get(multi_bhk_match.group(2), multi_bhk_match.group(2)))
+            if req.property_category in (None, "residential") and req.property_type not in PLOT_SUBTYPES:
+                req.property_category = req.property_category or "residential"
+                req.allowed_bhks = sorted({b1, b2})
+                req.configuration_type = None
+                _mark_unique(result["updated_fields"], "configuration_type")
+        else:
+            bhk_match = re.search(r"\b(\d+|one|two|three|four|five)\s*[- ]?(?:bhk|bedrooms?)\b", low)
+            if bhk_match:
+                bhk_digit = bhk_word_map.get(bhk_match.group(1), bhk_match.group(1))
+                if req.property_category in (None, "residential") and req.property_type not in PLOT_SUBTYPES:
+                    req.property_category = req.property_category or "residential"
+                    req.configuration_type = f"{bhk_digit} BHK"
+                    req.allowed_bhks = []
+                    _mark_unique(result["updated_fields"], "configuration_type")
 
     # 4. Budget (explicit, relative "cheaper", or "any budget")
-    if re.search(r"\b(?:any budget|no budget limit|flexible on budget|no preference on budget)\b", low):
+    if re.search(
+        r"\b(?:any\s+budget|no\s+budget\s+(?:limit|restrictions?|constraints?)|"
+        r"(?:don'?t|do\s+not)\s+have\s+(?:any\s+)?budget\s+(?:restrictions?|limits?|constraints?)|"
+        r"flexible\s+on\s+budget|no\s+preference\s+on\s+budget)\b",
+        low,
+    ):
+        if req.budget_min is not None:
+            _mark_unique(result["updated_fields"], "budget_min")
+        if req.budget_max is not None:
+            _mark_unique(result["updated_fields"], "budget_max")
         req.budget_min = None
         req.budget_max = None
+        _mark_unique(req.no_preference_fields, "budget_min")
         _mark_unique(req.no_preference_fields, "budget_max")
     else:
-        parsed_budget = parse_numeric_budget(raw)
+        budget_probe = re.sub(r"\bcore\b", "crore", raw, flags=re.IGNORECASE)
+        parsed_budget = parse_numeric_budget(budget_probe)
         if parsed_budget is not None and parsed_budget >= Decimal(100_000):
             req.budget_max = parsed_budget
             _mark_unique(result["updated_fields"], "budget_max")
@@ -380,6 +536,155 @@ def extract_multi_attribute_requirements(
             if canonical not in req.desired_amenities:
                 req.desired_amenities.append(canonical)
                 _mark_unique(result["updated_fields"], "desired_amenities")
+
+    # 7b. Budget removal / "any budget" support
+    if re.search(r"\b(?:no\s+budget(?:\s+limit|\s+constraint)?|any\s+budget|remove\s+budget|budget\s+is\s+flexible)\b", low):
+        if req.budget_max is not None or req.budget_min is not None:
+            req.budget_max = None
+            req.budget_min = None
+            _mark_unique(result["updated_fields"], "budget_max")
+        _mark_unique(req.no_preference_fields, "budget_max")
+
+    # 7c. Nearby public facility preferences (distinguish search preferences from selected-property/general questions)
+    NEARBY_FACILITY_ALIASES = {
+        "schools": "School",
+        "school": "School",
+        "hospitals": "Hospital",
+        "hospital": "Hospital",
+        "colleges": "College",
+        "college": "College",
+        "bus stand": "Bus Stand",
+        "bus stop": "Bus Stand",
+        "railway station": "Railway Station",
+        "train station": "Railway Station",
+        "police station": "Police Station",
+        "metro station": "Metro Station",
+        "metro": "Metro Station",
+        "shopping mall": "Shopping Mall",
+        "mall": "Shopping Mall",
+        "airport": "Airport",
+        "pharmacy": "Pharmacy",
+        "medical shop": "Pharmacy",
+        "supermarket": "Supermarket",
+        "grocery": "Supermarket",
+        "business centre": "Business Centre",
+        "business center": "Business Centre",
+        "industrial transport facility": "Industrial Transport Facility",
+        "industrial transport": "Industrial Transport Facility",
+    }
+    nf_remove_match = re.search(
+        r"\b(?:forget|remove|without|no|don't\s+need|do\s+not\s+need|skip)\s+(?:my\s+)?([a-z\s]+?)(?:\s+preference|\s+requirement|\s+nearby|\s+needed|$)",
+        low,
+    )
+    if nf_remove_match and req.desired_nearby_facilities:
+        rem_seg = nf_remove_match.group(1)
+        for alias, canonical_nf in NEARBY_FACILITY_ALIASES.items():
+            if alias in rem_seg and canonical_nf in req.desired_nearby_facilities:
+                req.desired_nearby_facilities.remove(canonical_nf)
+                _mark_unique(result["updated_fields"], "desired_nearby_facilities")
+
+    has_explicit_search_intent = bool(
+        re.search(r"\b(?:need|want|prefer|looking\s+for|show\s+me|find|search|filter|with\s+a?\s*)\b", low)
+        and not re.search(r"\b(?:first|second|third|this|that)\s+property\b", low)
+    )
+    is_selected_or_list_question = bool(
+        re.search(
+            r"\b(?:which\s+of\s+these|does\s+(?:this|that|the\s+(?:first|second|third))|closest\s+to|"
+            r"what\s+(?:are|is)\s+the\s+nearby|what\s+about\s+nearby|is\s+there\s+(?:any|a)\b[^?]*\bnearby|"
+            r"which\s+[a-z\s]+\s+is\s+near\b|how\s+far\s+is|any\s+nearby\s+facilities|difference\s+between)\b",
+            low,
+        )
+        or (getattr(session_state, "selected_property", None) is not None and not has_explicit_search_intent)
+    )
+    if not is_selected_or_list_question:
+        has_nearby_cue = bool(
+            re.search(
+                r"\b(?:near|nearby|close\s+to|around|with\s+.*\s+nearby|need|want|looking\s+for|prefer)\b",
+                low,
+            )
+        )
+        if has_nearby_cue:
+            for alias in sorted(NEARBY_FACILITY_ALIASES, key=len, reverse=True):
+                if re.search(rf"\b{re.escape(alias)}\b", low):
+                    canonical_nf = NEARBY_FACILITY_ALIASES[alias]
+                    if nf_remove_match and alias in nf_remove_match.group(1):
+                        continue
+                    if canonical_nf not in req.desired_nearby_facilities:
+                        req.desired_nearby_facilities.append(canonical_nf)
+                        _mark_unique(result["updated_fields"], "desired_nearby_facilities")
+
+
+    # PHASE10_EXPLICIT_FILTER_RESET
+    # Keep the requested city/category/type, but clear
+    # additional restrictions when explicitly requested.
+
+    reset_optional_filters = bool(
+        re.search(
+            r"\b(?:"
+            r"(?:don['\u2019]?t|do\s+not)\s+"
+            r"(?:apply|use|make|keep)\s+(?:any\s+)?filters?|"
+            r"(?:clear|remove|reset|drop)\s+all\s+"
+            r"(?:search\s+)?(?:filters|restrictions)|"
+            r"without\s+(?:any\s+)?(?:filters|restrictions)|"
+            r"no\s+(?:search\s+)?filters"
+            r")\b",
+            low,
+        )
+    )
+
+    if reset_optional_filters:
+        optional_fields = {
+            "preferred_location": None,
+            "configuration_type": None,
+            "allowed_bhks": [],
+            "budget_min": None,
+            "budget_max": None,
+            "min_area_sqft": None,
+            "max_area_sqft": None,
+            "property_status": None,
+            "furnishing": None,
+            "desired_amenities": [],
+            "desired_nearby_facilities": [],
+            "purchase_timeline": None,
+            "is_budget_scale_ambiguous": False,
+            "ambiguous_budget_value": None,
+            "clarification_prompt": None,
+        }
+
+        for field, value in optional_fields.items():
+            if getattr(req, field) != value:
+                setattr(req, field, value)
+                _mark_unique(result["updated_fields"], field)
+
+        for field in (
+            "preferred_location",
+            "configuration_type",
+            "budget_min",
+            "budget_max",
+            "min_area_sqft",
+            "max_area_sqft",
+            "property_status",
+            "furnishing",
+            "desired_amenities",
+            "desired_nearby_facilities",
+            "purchase_timeline",
+        ):
+            _mark_unique(req.no_preference_fields, field)
+
+        result["immediate_search_requested"] = True
+        return result
+
+    # A new explicit value supersedes an older no-preference
+    # marker for that same requirement.
+    for field in result["updated_fields"]:
+        value = getattr(req, field, None)
+
+        if field == "configuration_type":
+            value = value or req.allowed_bhks
+
+        if value not in (None, [], ""):
+            if field in req.no_preference_fields:
+                req.no_preference_fields.remove(field)
 
     # 8. Skip / Flexible markers
     if re.search(r"\b(?:skip|skip this|no preference|i'm flexible|im flexible|anything works)\b", low):

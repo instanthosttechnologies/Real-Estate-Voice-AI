@@ -60,12 +60,12 @@ class Settings(BaseSettings):
     LOCAL_VOICE_TEST_MODE: bool = False  # Temporary zero-auth local voice test mode (loopback only)
     ENABLE_AUTOMATIC_GREETING: bool = os.getenv("ENABLE_AUTOMATIC_GREETING", "true").lower() in ("true", "1", "yes")  # Automatic AI opening greeting enabled for demo mode
     MAX_CONCURRENT_LIVE_SESSIONS: int = 1  # Maximum concurrent live test sessions
-    LIVE_TEST_MAX_SESSION_SECONDS: int = 600  # Duration limit for preflight/live tests (600s / 10 min)
-    VOICE_SESSION_LOCAL_DEV_DURATION_SECONDS: int = 600  # 600s (10 min) for local voice-test sandbox
-    VOICE_SESSION_CUSTOMER_DURATION_SECONDS: int = 600  # 600s (10 min) for standard customer sessions
-    VOICE_SESSION_MAX_DURATION_SECONDS: int = 600  # 600s (10 min) total conversation ceiling
+    LIVE_TEST_MAX_SESSION_SECONDS: Optional[int] = None  # Optional explicit cap for bounded live tests; None = continuous
+    VOICE_SESSION_LOCAL_DEV_DURATION_SECONDS: int = 0  # 0 = continuous while active (no arbitrary short cutoff)
+    VOICE_SESSION_CUSTOMER_DURATION_SECONDS: int = 0  # 0 = continuous while active; bounded by AWS stream renewals
+    VOICE_SESSION_MAX_DURATION_SECONDS: int = 0  # 0 = no artificial app cap; explicit test/session limits still honored
     AWS_BEDROCK_STREAM_MAX_DURATION_SECONDS: int = 360  # 360s (6 min) max per AWS stream before auto-renewal
-    MAX_STREAM_RENEWALS: int = 2  # Maximum stream renewals per session (up to 3 streams total)
+    MAX_STREAM_RENEWALS: int = 20  # Allow up to 20 consecutive stream renewals (~2 hours continuous)
     SESSION_EXPIRY_WARNING_SECONDS: int = 30  # Advance warning at 9m30s (570s) before completion at 10m (600s)
     DRY_RUN_TEST_MODE: bool = True  # Development safety default: never persist voice or appointment test data
     DIAGNOSTIC_MINIMAL_VOICE_MODE: bool = False  # When True, starts Nova Sonic with zero tools and minimal prompt

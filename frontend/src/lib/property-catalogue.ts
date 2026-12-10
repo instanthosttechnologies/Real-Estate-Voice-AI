@@ -74,6 +74,13 @@ export function normalizeActualProjectRecommendations(
       verified_amenities: isPublishedVerified(record)
         ? record?.verified_amenities || record?.amenities || attrs.Online_Confirmed_Amenities || attrs.Amenities
         : undefined,
+      nearby_facilities: Array.isArray(record?.nearby_facilities)
+        ? record.nearby_facilities
+        : Array.isArray(attrs.Nearby_Facilities)
+          ? attrs.Nearby_Facilities
+          : [],
+      nearby_facilities_disclosure:
+        record?.nearby_facilities_disclosure || undefined,
       offer_details: isPublishedVerified(record)
         ? record?.offer_details || attrs.Offer_Details
         : undefined,
@@ -215,6 +222,13 @@ export function isApprovedIllustrativePropertyImage(data: any): boolean {
     !["front_elevation", "exterior", "interior", "amenity"].includes(category)
   ) {
     return false;
+  }
+
+  if (
+    category === "front_elevation" &&
+    /^\/property-images\/apartments\/[a-z0-9-]+\.jpg$/.test(url)
+  ) {
+    return true;
   }
 
   try {

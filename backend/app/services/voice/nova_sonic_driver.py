@@ -148,25 +148,30 @@ class AmazonNovaSonicDriver(VoiceDriver):
         system_content_name = str(uuid.uuid4())
         audio_content_name = str(uuid.uuid4())
 
-        # Configurable session duration: honors explicit max_duration, test settings, or standard durations (up to 600s / 10 min)
+        # Configurable session duration: 0 means continuous (no arbitrary app ceiling),
+        # while explicit max_duration or LIVE_TEST_MAX_SESSION_SECONDS is still enforced.
         if max_duration is not None:
             timeout_ceiling = max_duration
         elif hasattr(settings, "LIVE_TEST_MAX_SESSION_SECONDS") and settings.LIVE_TEST_MAX_SESSION_SECONDS is not None:
             timeout_ceiling = settings.LIVE_TEST_MAX_SESSION_SECONDS
         else:
-            timeout_ceiling = getattr(settings, "VOICE_SESSION_CUSTOMER_DURATION_SECONDS", 600)
-        timeout_ceiling = min(timeout_ceiling, getattr(settings, "VOICE_SESSION_MAX_DURATION_SECONDS", 600))
+            timeout_ceiling = getattr(settings, "VOICE_SESSION_CUSTOMER_DURATION_SECONDS", 0)
+        max_cap = getattr(settings, "VOICE_SESSION_MAX_DURATION_SECONDS", 0)
+        if max_cap and max_cap > 0 and timeout_ceiling > 0:
+            timeout_ceiling = min(timeout_ceiling, max_cap)
 
-        # Spawn runtime watchdog timer task for deterministic session duration enforcement
-        watchdog_task = asyncio.create_task(
-            self._enforce_session_timeout(session_id, timeout_ceiling)
-        )
+        # Spawn runtime watchdog timer task only when a finite timeout_ceiling > 0 is configured
+        watchdog_task: Optional[asyncio.Task] = None
+        if timeout_ceiling and timeout_ceiling > 0:
+            watchdog_task = asyncio.create_task(
+                self._enforce_session_timeout(session_id, timeout_ceiling)
+            )
 
         # Automatic AWS Bedrock stream renewal monitor (AWS Bedrock limit is ~8 min / 480s; renewal at 360s)
         stream_max_duration = getattr(settings, "AWS_BEDROCK_STREAM_MAX_DURATION_SECONDS", 360)
-        max_renewals = getattr(settings, "MAX_STREAM_RENEWALS", 2)
+        max_renewals = getattr(settings, "MAX_STREAM_RENEWALS", 20)
         renewal_task: Optional[asyncio.Task] = None
-        if timeout_ceiling > stream_max_duration and max_renewals > 0:
+        if max_renewals > 0 and (timeout_ceiling <= 0 or timeout_ceiling > stream_max_duration):
             renewal_task = asyncio.create_task(
                 self._monitor_stream_renewal(session_id, stream_max_duration)
             )
@@ -1037,7 +1042,7 @@ class AmazonNovaSonicDriver(VoiceDriver):
             async for raw_event in connection.receive_events():
                 # Check maximum session duration ceiling
                 elapsed_seconds = (datetime.now(timezone.utc) - start_time).total_seconds()
-                if elapsed_seconds > max_duration:
+                if max_duration and max_duration > 0 and elapsed_seconds > max_duration:
                     logger.info(
                         f"Session {session_id} completed planned duration ({elapsed_seconds:.0f}s >= {max_duration}s). "
                         "Ending session gracefully."

@@ -1105,6 +1105,16 @@ export default function CustomerPortal() {
                                                         <span className="font-semibold text-slate-700">Amenities:</span> {property.verified_amenities}
                                                       </p>
                                                     )}
+                                                    {Array.isArray(property.nearby_facilities) && property.nearby_facilities.length > 0 && (
+                                                      <p className="line-clamp-1 text-xs text-slate-600">
+                                                        <span className="font-semibold text-slate-700">Nearby:</span>{" "}
+                                                        {property.nearby_facilities
+                                                          .map((f: any) =>
+                                                            `${f.type || f.name}${typeof f.distance_km === "number" ? ` (${f.distance_km} km)` : " (Illustrative)"}`
+                                                          )
+                                                          .join(", ")}
+                                                      </p>
+                                                    )}
 
                                                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                                                       <button
@@ -1162,6 +1172,16 @@ export default function CustomerPortal() {
                                                         {property.verified_amenities && (
                                                           <p className="leading-relaxed text-slate-700">
                                                             <span className="font-semibold text-slate-900">All Amenities:</span> {property.verified_amenities}
+                                                          </p>
+                                                        )}
+                                                        {Array.isArray(property.nearby_facilities) && property.nearby_facilities.length > 0 && (
+                                                          <p className="leading-relaxed text-slate-700">
+                                                            <span className="font-semibold text-slate-900">Nearby Facilities:</span>{" "}
+                                                            {property.nearby_facilities
+                                                              .map((f: any) =>
+                                                                `${f.name} [${f.type}]${typeof f.distance_km === "number" ? ` - ${f.distance_km} km` : " - Illustrative (distance unverified)"}`
+                                                              )
+                                                              .join("; ")}
                                                           </p>
                                                         )}
                                                         {property.offer_details && !String(property.offer_details).toLowerCase().includes("no special price offer") && (

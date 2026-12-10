@@ -193,6 +193,8 @@ class DemoDatasetService:
         if not url or not isinstance(url, str):
             return False
         u = url.strip()
+        if re.match(r"^/property-images/[a-z0-9/_-]+\.(?:jpg|jpeg|png|webp|svg)$", u, re.IGNORECASE):
+            return True
         if not re.match(r"^https?://", u, re.IGNORECASE):
             return False
         low = u.lower()
@@ -208,7 +210,8 @@ class DemoDatasetService:
             return "Price information is currently unavailable."
         if amount >= 10_000_000:
             crores = amount / 10_000_000.0
-            return f"₹{crores:.2f} crore".rstrip("0").rstrip(".") + (" crore" if "." in f"{crores:.2f}".rstrip("0").rstrip(".") else "")
+            val = f"{crores:.4f}".rstrip("0").rstrip(".")
+            return f"₹{val} crore"
         if amount >= 100_000:
             lakhs = amount / 100_000.0
             val = f"{lakhs:.2f}".rstrip("0").rstrip(".")
@@ -291,7 +294,7 @@ class DemoDatasetService:
                     except (TypeError, ValueError):
                         price_val = None
                     price_formatted = (
-                        f"₹{price_val / 10_000_000.0:.2f} crore".replace(".00 ", " ")
+                        f"₹{f'{price_val / 10_000_000.0:.4f}'.rstrip('0').rstrip('.')} crore"
                         if price_val and price_val >= 10_000_000
                         else (f"₹{price_val / 100_000.0:.2f} lakhs".replace(".00 ", " ") if price_val and price_val >= 100_000 else (f"₹{price_val:,.0f}" if price_val else None))
                     )
@@ -322,6 +325,7 @@ class DemoDatasetService:
                         "Price_Formatted": price_formatted,
                         "Image_Mode": "CATALOG_ILLUSTRATIVE",
                         "Image_Verification_Status": "APPROVED_ILLUSTRATIVE",
+                        "Nearby_Facilities": self._extract_nearby_facilities(record),
                     })
                     self.all_projects[proj_id] = normalized
                     self.projects[proj_id] = normalized
@@ -417,6 +421,41 @@ class DemoDatasetService:
                             "Image_Source": "Catalog Property Image Reference",
                         })
                 self.sheet_counts[sheet_name] = sheet_count
+
+            if "Nearby_Facilities" in wb.sheetnames:
+                nf_sheet = wb["Nearby_Facilities"]
+                nf_headers = [cell.value for cell in nf_sheet[1]]
+                by_pid: Dict[str, List[Dict[str, Any]]] = {}
+                for row in nf_sheet.iter_rows(min_row=2, values_only=True):
+                    if not any(row):
+                        continue
+                    rec = dict(zip(nf_headers, row))
+                    rpid = str(rec.get("Project_ID") or "").strip()
+                    if not rpid or rpid not in self.projects:
+                        continue
+                    raw_dist = rec.get("Distance_KM")
+                    dist_val = round(float(raw_dist), 2) if raw_dist not in (None, "", "None") else None
+                    raw_illus = str(rec.get("Is_Illustrative") or "No").strip().lower()
+                    by_pid.setdefault(rpid, []).append({
+                        "facility_id": rec.get("Facility_ID"),
+                        "name": str(rec.get("Facility_Name") or "").strip(),
+                        "type": str(rec.get("Facility_Type") or "").strip(),
+                        "facility_address": rec.get("Facility_Address"),
+                        "facility_lat": float(rec["Facility_Latitude"]) if rec.get("Facility_Latitude") is not None else None,
+                        "facility_lon": float(rec["Facility_Longitude"]) if rec.get("Facility_Longitude") is not None else None,
+                        "ref_lat": float(rec["Reference_Point_Latitude"]) if rec.get("Reference_Point_Latitude") is not None else None,
+                        "ref_lon": float(rec["Reference_Point_Longitude"]) if rec.get("Reference_Point_Longitude") is not None else None,
+                        "distance_km": dist_val,
+                        "distance_method": rec.get("Distance_Method"),
+                        "source": "OpenStreetMap / Photon (Locality Reference)",
+                        "source_url": rec.get("Geographic_Source_URL"),
+                        "verification_date": str(rec.get("Verification_Date") or "") or None,
+                        "verification_status": str(rec.get("Verification_Status") or "Verified Locality Reference (Approximate)"),
+                        "is_illustrative": raw_illus in {"yes", "true", "1"},
+                    })
+                for rpid, flist in by_pid.items():
+                    if flist:
+                        self.projects[rpid]["Nearby_Facilities"] = flist
 
             from app.services.real_estate.property_resolver import PropertyAliasIndex
             self.alias_index = PropertyAliasIndex(self.projects)
@@ -701,6 +740,91 @@ class DemoDatasetService:
             and bool(getattr(settings, "DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW", False))
         )
 
+    @staticmethod
+    def _extract_nearby_facilities(record: Dict[str, Any]) -> List[Dict[str, Any]]:
+        facilities: List[Dict[str, Any]] = []
+        source = str(record.get("Nearby_Location_Source") or "").strip() or None
+        verification = str(record.get("Nearby_Location_Verification_Status") or "").strip() or "Illustrative (Unverified)"
+        raw_illus = str(record.get("Nearby_Location_Is_Illustrative") or "Yes").strip().lower()
+        is_illustrative = raw_illus not in {"no", "false", "0", "verified"}
+        for slot in (1, 2):
+            fname = str(record.get(f"Nearby_Location_{slot}_Name") or "").strip()
+            ftype = str(record.get(f"Nearby_Location_{slot}_Type") or "").strip()
+            raw_dist = record.get(f"Nearby_Location_{slot}_Distance_KM")
+            dist_km: Optional[float] = None
+            if raw_dist not in (None, "", "None", "N/A", "Unknown"):
+                try:
+                    dist_km = round(float(raw_dist), 2)
+                except (TypeError, ValueError):
+                    dist_km = None
+            if fname or ftype:
+                facilities.append({
+                    "name": fname or ftype,
+                    "type": ftype or fname,
+                    "distance_km": dist_km,
+                    "source": source,
+                    "verification_status": verification,
+                    "is_illustrative": is_illustrative,
+                })
+        return facilities
+
+    @staticmethod
+    def _normalize_facility_query(raw: str) -> str:
+        low = re.sub(r"[^a-z0-9\s]+", " ", str(raw or "").lower()).strip()
+        low = re.sub(r"\s+", " ", low)
+        aliases = {
+            "schools": "school",
+            "hospitals": "hospital",
+            "clinic": "hospital",
+            "colleges": "college",
+            "university": "college",
+            "bus stop": "bus stand",
+            "bus station": "bus stand",
+            "railway": "railway station",
+            "train station": "railway station",
+            "police": "police station",
+            "metro": "metro station",
+            "subway": "metro station",
+            "mall": "shopping mall",
+            "malls": "shopping mall",
+            "airports": "airport",
+            "medical shop": "pharmacy",
+            "chemist": "pharmacy",
+            "grocery": "supermarket",
+            "business center": "business centre",
+            "it park": "business centre",
+            "industrial transport": "industrial transport facility",
+            "transport hub": "industrial transport facility",
+        }
+        return aliases.get(low, low)
+
+    @classmethod
+    def _matches_nearby_facilities(cls, proj_facilities: List[Dict[str, Any]], requested: List[str]) -> bool:
+        known_categories = {
+            "school", "hospital", "college", "airport", "railway station",
+            "metro station", "bus stand", "shopping mall", "supermarket",
+            "pharmacy", "police station",
+        }
+        types = {
+            cls._normalize_facility_query(str(f.get("type") or ""))
+            for f in proj_facilities
+            if f.get("type")
+        }
+        haystack = " | ".join(
+            f"{str(f.get('type') or '').lower()} {str(f.get('name') or '').lower()}"
+            for f in proj_facilities
+        )
+        for req in requested:
+            norm = cls._normalize_facility_query(req)
+            if not norm:
+                continue
+            if norm in known_categories:
+                if norm not in types:
+                    return False
+            elif norm not in haystack:
+                return False
+        return True
+
     def search_properties(
         self,
         city: Optional[str] = None,
@@ -711,6 +835,7 @@ class DemoDatasetService:
         category: Optional[str] = None,
         property_category: Optional[str] = None,
         bhk: Optional[int] = None,
+        allowed_bhks: Optional[List[int]] = None,
         min_budget: Optional[float] = None,
         max_budget: Optional[float] = None,
         min_area_sqft: Optional[int] = None,
@@ -718,6 +843,7 @@ class DemoDatasetService:
         property_status: Optional[str] = None,
         furnishing: Optional[str] = None,
         amenities: Optional[List[str]] = None,
+        nearby_facilities: Optional[List[str]] = None,
         exclude_project_ids: Optional[List[str]] = None,
         limit: int = 5,
         include_unverified_preview: bool = False,
@@ -836,14 +962,14 @@ class DemoDatasetService:
                 if req_furn and req_furn not in cur_furn:
                     continue
 
-            if proj.get("is_updated_catalog") and bhk is not None:
+            if proj.get("is_updated_catalog") and (bhk is not None or allowed_bhks):
                 featured_match = re.search(
                     r"\b(\d+)\s*bhk\b",
                     str(proj.get("Featured_BHK") or ""),
                     flags=re.IGNORECASE,
                 )
-
-                if not featured_match or int(featured_match.group(1)) != bhk:
+                allowed_set = set(allowed_bhks or ([bhk] if bhk is not None else []))
+                if not featured_match or int(featured_match.group(1)) not in allowed_set:
                     continue
 
             # Check matching demo apartments & configurations for BHK / budget
@@ -931,6 +1057,14 @@ class DemoDatasetService:
                     continue
                 matched_amen = all(a.lower() in proj_amenities_str for a in amenities)
                 if not matched_amen:
+                    continue
+
+            # Nearby public facilities matching (extensible; AND semantics across requested facility types)
+            proj_nearby = proj.get("Nearby_Facilities") or []
+            if nearby_facilities:
+                if not proj_nearby:
+                    continue
+                if not self._matches_nearby_facilities(proj_nearby, nearby_facilities):
                     continue
 
             project_is_published_verified = is_publishable
@@ -1140,6 +1274,12 @@ class DemoDatasetService:
                 "indicative_demo_price_configuration": demo_price_configuration,
                 "possession_status": proj.get("Possession_Status"),
                 "amenities": (proj.get("Amenities") or proj.get("Online_Confirmed_Amenities")) if project_is_published_verified else None,
+                "nearby_facilities": proj.get("Nearby_Facilities") or [],
+                "nearby_facilities_disclosure": (
+                    "Nearby public facility references are illustrative catalog entries only; exact distances and real-world proximity are unverified."
+                    if (proj.get("Nearby_Facilities") or [])
+                    else None
+                ),
                 "price_range": price_display,
                 "spoken_price_script": spoken_price,
                 "demo_apartments_count": (len(matching_cfgs) if is_publishable else (len(matching_apts) if matching_apts else len(apts))),
@@ -1351,6 +1491,12 @@ class DemoDatasetService:
             "rera_number": proj.get("RERA_Number"),
             "key_features": proj.get("Key_Features") if is_publishable else None,
             "amenities": (proj.get("Amenities") or proj.get("Online_Confirmed_Amenities")) if is_publishable else None,
+            "nearby_facilities": proj.get("Nearby_Facilities") or [],
+            "nearby_facilities_disclosure": (
+                "Nearby public facility references are illustrative catalog entries only; exact distances and real-world proximity are unverified."
+                if (proj.get("Nearby_Facilities") or [])
+                else None
+            ),
             "offer_details": proj.get("Offer_Details"),
             "offer_discount_pct": proj.get("Offer_Discount_Pct"),
             "price": proj.get("price") if is_updated else None,
@@ -1672,8 +1818,26 @@ class DemoDatasetService:
         if proj.get("is_updated_catalog") and floor_text:
             voice_summary += f" The unit is on the {floor_text}."
 
+        nearby_list = proj.get("Nearby_Facilities") or []
         if include_nearby_query:
-            voice_summary += f" {nearby_facilities_note}"
+            if nearby_list:
+                nf_desc = ", ".join(
+                    (
+                        f"{f.get('name')} ({f.get('type')}, ~{f.get('distance_km')} km)"
+                        if f.get("distance_km") is not None
+                        else f"{f.get('name')} ({f.get('type')})"
+                    )
+                    for f in nearby_list[:6]
+                    if f.get("name")
+                )
+                nearby_msg = (
+                    f"Nearby public facilities (from locality reference point) include: {nf_desc}. "
+                    "Verified property-to-facility road distances are not available; nearby figures are approximate straight-line distances from the locality reference point."
+                )
+                voice_summary += f" {nearby_msg}"
+                nearby_facilities_note = nearby_msg
+            else:
+                voice_summary += f" {nearby_facilities_note}"
 
         return {
             "success": True,
@@ -1691,6 +1855,7 @@ class DemoDatasetService:
             "data_status": proj.get("Data_Status"),
             "address_precision_sufficient": address_precision_sufficient,
             "google_maps_url": google_maps_url,
+            "nearby_facilities": nearby_list,
             "nearby_facilities_verified": False,
             "nearby_facilities_note": nearby_facilities_note,
             "voice_summary": voice_summary,
@@ -1702,6 +1867,21 @@ class DemoDatasetService:
         Deterministically classifies an image filter or customer image request into
         one of the canonical Phase 2 image intents. Never silently expands narrow intents.
         """
+        canonical = str(image_filter or "").strip().upper()
+
+        if canonical in {
+            "FRONT_ELEVATION",
+            "EXTERIOR",
+            "INTERIOR",
+            "EXTERIOR_AND_INTERIOR",
+            "FRONT_ELEVATION_AND_INTERIOR",
+            "FRONT_ELEVATION_AND_EXTERIOR",
+            "EXTERIOR_AND_AMENITIES",
+            "FRONT_ELEVATION_AND_AMENITIES",
+            "INTERIOR_AND_AMENITIES",
+            "ALL_IMAGES_EXPLICIT",
+        }:
+            return canonical
         f_low = str(image_filter or "").strip().lower()
         upper_raw = str(image_filter or "").strip().upper()
         if upper_raw in IMAGE_INTENT_CATEGORIES:
@@ -1894,9 +2074,9 @@ class DemoDatasetService:
             })
 
         image_intent = self.classify_image_intent(image_filter)
+        requested_categories = set()
         if is_updated:
             f_low = str(image_filter or "").strip().lower()
-            requested_categories = set()
 
             def normalize_amenity(value):
                 return re.sub(

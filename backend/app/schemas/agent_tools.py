@@ -28,12 +28,14 @@ class SearchPropertiesToolInput(BaseModel):
     furnishing: Optional[str] = Field(None, description="e.g. 'Fully furnished', 'Semi-furnished', 'Unfurnished'")
     transaction_type: Optional[str] = Field(None, description="Transaction preference e.g. 'buy', 'rent', 'lease'")
     configuration_type: Optional[str] = Field(None, description="e.g. '1BHK', '2BHK', '3BHK', 'Studio', 'Penthouse'")
+    allowed_bhks: Optional[List[int]] = Field(default=None, description="Optional list of allowed BHK counts e.g. [2, 3] for '2 or 3 BHK'")
     min_budget: Optional[Decimal] = Field(None, ge=0, description="Minimum price in currency")
     max_budget: Optional[Decimal] = Field(None, ge=0, description="Maximum price in currency")
     currency: Optional[str] = Field(None, description="ISO 4217 currency code. Defaults to INR for Indian property conversations if not explicitly specified as foreign currency.")
     min_carpet_area: Optional[Decimal] = Field(None, gt=0, description="Min carpet area in sqft")
     max_carpet_area: Optional[Decimal] = Field(None, gt=0, description="Max carpet area in sqft")
     required_amenities: Optional[List[str]] = Field(default_factory=list, description="Amenities required e.g. ['Gym', 'Swimming Pool']")
+    nearby_facilities: Optional[List[str]] = Field(default_factory=list, description="Required nearby public facilities e.g. ['School', 'Hospital', 'Metro Station', 'Railway Station']")
     availability_status: Optional[str] = Field(default="available", description="'available', 'all'")
     exclude_project_ids: Optional[List[str]] = Field(default_factory=list, description="Project IDs to exclude (already displayed or rejected)")
     show_all: bool = Field(default=False, description="Set to True when customer explicitly asks for all properties in a city or area")
@@ -148,7 +150,9 @@ class ShowPropertyImagesToolInput(BaseModel):
             "Image category or specific amenity requested by the customer: "
             "'interior' (or 'bedroom'), 'exterior', 'amenities', or a specific amenity name "
             "(e.g. 'clubhouse', 'swimming pool', 'gym', 'jogging track', 'yoga studio'). "
-            "Omit for general property exterior + interior pictures."
+            "Use EXTERIOR_AND_INTERIOR for combined exterior and interior pictures. "
+            "Use FRONT_ELEVATION for front elevation only. "
+            "Use ALL_IMAGES_EXPLICIT only for an explicitly requested complete gallery."
         ),
     )
 

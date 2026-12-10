@@ -17,7 +17,7 @@ def test_illustrative_demo_mode_enabled_in_development(monkeypatch):
             assert img["image_mode"] == "ILLUSTRATIVE_DEMO"
             assert img["is_illustrative"] is True
             assert "not a" in img["disclaimer"].lower()
-            assert img["url"].startswith("https://")
+            assert img["url"].startswith("https://") or img["url"].startswith("/property-images/")
     assert {img["amenity_name"].lower() for img in res["images"]} == {"cctv security"}
 
 

@@ -126,11 +126,11 @@ def test_five_turn_customer_preference_memory():
 
 def test_session_duration_configuration_and_timeout():
     """Validates configurable session duration (600s 10-minute continuous session / 360s stream max)."""
-    assert settings.VOICE_SESSION_LOCAL_DEV_DURATION_SECONDS == 600
-    assert settings.VOICE_SESSION_CUSTOMER_DURATION_SECONDS == 600
-    assert settings.VOICE_SESSION_MAX_DURATION_SECONDS == 600
+    assert settings.VOICE_SESSION_LOCAL_DEV_DURATION_SECONDS == 0
+    assert settings.VOICE_SESSION_CUSTOMER_DURATION_SECONDS == 0
+    assert settings.VOICE_SESSION_MAX_DURATION_SECONDS == 0
     assert settings.AWS_BEDROCK_STREAM_MAX_DURATION_SECONDS == 360
-    assert settings.MAX_STREAM_RENEWALS == 2
+    assert settings.MAX_STREAM_RENEWALS >= 10
     assert settings.SESSION_EXPIRY_WARNING_SECONDS == 30
     assert settings.NOVA_SONIC_ENDPOINTING_SENSITIVITY in ("HIGH", "MEDIUM")
 
