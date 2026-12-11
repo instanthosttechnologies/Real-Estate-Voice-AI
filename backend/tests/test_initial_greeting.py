@@ -52,7 +52,7 @@ async def test_mock_voice_driver_emits_audio_greeting_first():
     transcript_evt = next(e for e in events if e.event_type == VoiceEventType.TRANSCRIPT_DELTA)
     assert transcript_evt.transcript_payload.role == "assistant"
     greeting_text = transcript_evt.transcript_payload.delta
-    assert greeting_text == "Welcome back, Sarah! I'm your property assistant. How can I help you today?"
+    assert greeting_text == "Welcome, Sarah! I'm your property assistant. How can I help you today?"
 
     # Verify audio payload exists and has audible PCM bytes
     audio_evt = next(e for e in events if e.event_type == VoiceEventType.AUDIO_OUTPUT)
@@ -342,7 +342,7 @@ async def test_customer_portal_voice_session_start_regression():
         # 2. Verify exact fixed customer-facing greeting
         assistant_transcripts = [m for m in sent_texts if m.get("type") == "transcript" and m.get("role") == "assistant"]
         assert len(assistant_transcripts) >= 1, f"Iteration {iteration}: missing assistant greeting transcript"
-        assert assistant_transcripts[0]["delta"] == "Welcome back, Ramesh! I'm your property assistant. How can I help you today?"
+        assert assistant_transcripts[0]["delta"] == "Welcome, Ramesh! I'm your property assistant. How can I help you today?"
 
         # 3. Verify audio output
         assert len(sent_bytes) >= 1, f"Iteration {iteration}: missing greeting audio bytes"

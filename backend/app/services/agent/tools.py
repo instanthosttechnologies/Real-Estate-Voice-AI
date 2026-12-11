@@ -925,6 +925,30 @@ def tool_get_property_details(db: Session, args: GetPropertyDetailsToolInput) ->
         demo_svc = DemoDatasetService.get_instance()
         demo_det = demo_svc.get_property_details(str(args.unit_id))
         if demo_det:
+            advantages: list[str] = []
+            limitations: list[str] = []
+            if demo_det.get("property_status"):
+                advantages.append(f"Status: {demo_det['property_status']}")
+            if demo_det.get("furnishing"):
+                advantages.append(f"Furnishing: {demo_det['furnishing']}")
+            amenities_list = demo_det.get("amenities") or []
+            if amenities_list:
+                advantages.append(f"{len(amenities_list)} recorded amenities ({', '.join(amenities_list[:5])})")
+            nearby_list = demo_det.get("nearby_facilities") or []
+            if nearby_list:
+                advantages.append(f"{len(nearby_list)} locality-referenced nearby facilities recorded")
+            avail = demo_det.get("available_units")
+            if avail is not None:
+                try:
+                    if int(avail) <= 2:
+                        limitations.append(f"Limited recorded availability ({avail} unit(s))")
+                except (TypeError, ValueError):
+                    pass
+            limitations.append(
+                "Catalogue record provides reference pricing/photos; exact road distances to nearby facilities and legal/RERA documents require site verification."
+            )
+            demo_det["advantages"] = advantages
+            demo_det["limitations"] = limitations
             return AgentToolResponse(
                 tool_name="get_property_details",
                 success=True,

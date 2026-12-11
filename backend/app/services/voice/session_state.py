@@ -33,6 +33,11 @@ class SessionState(BaseModel):
     last_search_all_matches: List[Dict[str, Any]] = Field(default_factory=list)
     last_search_price_summary: Optional[Dict[str, Any]] = None
     last_search_total_matches: int = 0
+    initial_requirements: Optional[Dict[str, Any]] = None
+    initial_recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
+    requirement_history: List[Dict[str, Any]] = Field(default_factory=list)
+    criteria_revision: int = 0
+    last_verified_response: Optional[Dict[str, Any]] = None
     recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     previous_recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     displayed_property_ids: List[str] = Field(default_factory=list)
@@ -71,6 +76,14 @@ class SessionState(BaseModel):
         if self.recommended_properties:
             self.previous_recommended_properties = list(self.recommended_properties)
         self.recommended_properties = list(recommended[:3])
+        if not self.initial_recommended_properties and (all_matches or recommended):
+            self.initial_recommended_properties = [
+                {
+                    "project_id": p.get("project_id") or p.get("Project_ID"),
+                    "project_name": p.get("project_name") or p.get("Project_Name"),
+                }
+                for p in (all_matches or recommended)[:10]
+            ]
         if self.last_search_total_matches == 0:
             self.selected_property = None
             self.explicitly_selected_property_id = None
@@ -346,6 +359,119 @@ class SessionState(BaseModel):
         if self.customer_id is None:
             return True
         return self.customer_id == requesting_customer_id
+
+    def record_requirement_snapshot(
+        self,
+        *,
+        turn_id: str,
+        evidence: str,
+        before_dump: Dict[str, Any],
+        after_dump: Dict[str, Any],
+    ) -> None:
+        """Record initial customer requirements and structured change history without reactivating old filters."""
+        tracked = (
+            "preferred_city", "preferred_location", "property_category", "property_type",
+            "configuration_type", "allowed_bhks", "budget_min", "budget_max",
+            "min_area_sqft", "max_area_sqft", "property_status", "furnishing",
+            "desired_amenities", "desired_nearby_facilities",
+        )
+        now_iso = datetime.now(timezone.utc).isoformat()
+        if self.initial_requirements is None and any(after_dump.get(k) for k in ("preferred_city", "property_type", "property_category", "budget_max", "allowed_bhks", "configuration_type", "desired_nearby_facilities")):
+            self.initial_requirements = {
+                k: (str(after_dump[k]) if "Decimal" in type(after_dump[k]).__name__ else after_dump[k])
+                for k in tracked
+                if after_dump.get(k) not in (None, "", [], {})
+            }
+        changed = False
+        for k in tracked:
+            old_v = before_dump.get(k)
+            new_v = after_dump.get(k)
+            if old_v != new_v:
+                changed = True
+                self.requirement_history.append({
+                    "turn_id": turn_id,
+                    "field": k,
+                    "previous_value": str(old_v) if "Decimal" in type(old_v).__name__ else old_v,
+                    "new_value": str(new_v) if "Decimal" in type(new_v).__name__ else new_v,
+                    "evidence": evidence[:200],
+                    "timestamp": now_iso,
+                    "change_type": "cleared" if new_v in (None, "", []) else ("set" if old_v in (None, "", []) else "updated"),
+                    "status": "cleared" if new_v in (None, "", []) else "active",
+                })
+        if changed:
+            self.criteria_revision += 1
+            self.last_verified_response = None
+
+    def record_verified_response(
+        self,
+        *,
+        turn_id: str,
+        text: str,
+        tool_name: Optional[str] = None,
+        property_ids: Optional[List[str]] = None,
+    ) -> None:
+        self.last_verified_response = {
+            "turn_id": turn_id,
+            "text": str(text or "").strip(),
+            "tool_name": tool_name,
+            "property_ids": list(property_ids or []),
+            "selected_property_id": self.explicitly_selected_property_id or (
+                (self.selected_property or {}).get("project_id") if self.selected_property else None
+            ),
+            "criteria_revision": self.criteria_revision,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+
+    def get_repeatable_response(self) -> Optional[Dict[str, Any]]:
+        if not self.last_verified_response:
+            return None
+        if self.last_verified_response.get("criteria_revision") != self.criteria_revision:
+            return None
+        return self.last_verified_response
+
+    def format_historical_memory_summary(self) -> str:
+        init = self.initial_requirements or {}
+        if not init:
+            return "No earlier search requirements have been recorded in this session yet."
+        parts = []
+        if init.get("preferred_city"):
+            parts.append(f"City: {init['preferred_city']}")
+        if init.get("property_type") or init.get("property_category"):
+            parts.append(f"Property: {init.get('property_type') or init.get('property_category')}")
+        if init.get("allowed_bhks"):
+            parts.append(f"BHK: {' or '.join(str(b) for b in init['allowed_bhks'])} BHK")
+        elif init.get("configuration_type"):
+            parts.append(f"BHK: {init['configuration_type']}")
+        if init.get("budget_max"):
+            parts.append(f"Budget: up to INR {int(float(init['budget_max'])):,}")
+        if init.get("desired_nearby_facilities"):
+            parts.append(f"Nearby: {', '.join(init['desired_nearby_facilities'])}")
+        return f"Your original requirements were: {'; '.join(parts)}."
+
+    def format_current_preferences_summary(self) -> str:
+        r = self.requirements
+        parts = []
+        if r.preferred_city:
+            parts.append(f"City: {r.preferred_city}")
+        if r.preferred_location:
+            parts.append(f"Locality: {r.preferred_location}")
+        if r.property_type or r.property_category:
+            parts.append(f"Property: {r.property_type or r.property_category}")
+        if r.allowed_bhks:
+            parts.append(f"BHK: {' or '.join(str(b) for b in r.allowed_bhks)} BHK")
+        elif r.configuration_type:
+            parts.append(f"BHK: {r.configuration_type}")
+        if r.budget_max:
+            parts.append(f"Budget: up to INR {int(float(r.budget_max)):,}")
+        if r.property_status:
+            parts.append(f"Status: {r.property_status}")
+        if r.furnishing:
+            parts.append(f"Furnishing: {r.furnishing}")
+        if r.desired_nearby_facilities:
+            parts.append(f"Nearby: {', '.join(r.desired_nearby_facilities)}")
+        if r.desired_amenities:
+            parts.append(f"Amenities: {', '.join(r.desired_amenities)}")
+        return f"Your current preferences are: {'; '.join(parts)}." if parts else "You currently have no active search restrictions."
 
     def reset(self) -> None:
         """Safely cleans up memory and marks session inactive."""

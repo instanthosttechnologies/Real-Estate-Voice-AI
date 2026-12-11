@@ -170,7 +170,7 @@ class MockVoiceDriver(VoiceDriver):
             if first_name and first_name.islower():
                 first_name = first_name.capitalize()
             greeting = (
-                f"Welcome back, {first_name}! I'm your property assistant. How can I help you today?"
+                f"Welcome, {first_name}! I'm your property assistant. How can I help you today?"
                 if first_name else
                 "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
             )

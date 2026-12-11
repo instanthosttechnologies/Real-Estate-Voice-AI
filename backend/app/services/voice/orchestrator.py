@@ -735,21 +735,62 @@ class VoiceSessionOrchestrator:
         return cleaned
 
     def resolve_readonly_turn_context(self, complete_user_text: str) -> Optional[Dict[str, Any]]:
-        """Resolve explicit or clarified property context deterministically for read-only turns."""
+        """Resolve explicit, ordinal, pronoun, or semantic multi-action context deterministically."""
         from app.services.real_estate.demo_dataset import DemoDatasetService
+        from app.services.real_estate.semantic_nlu import analyze_customer_turn
 
         ds = DemoDatasetService.get_instance()
         low = str(complete_user_text or "").strip().lower()
-        if re.search(r"\b(?:book|booking|appointment|site\s+visit|schedule|reschedule|cancel)\b", low):
-            return None
-        from app.services.real_estate.phase10_final_guard import (
-            explicit_visit_query,
-        )
+        sem = analyze_customer_turn(complete_user_text, session_state=self.session_state, dataset=ds)
 
+        if sem.booking_intent in ("mutation",) or (
+            sem.booking_intent == "visit_named" and re.search(r"\b(?:book|appointment|schedule|reschedule|cancel)\b", low)
+        ):
+            return None
+        from app.services.real_estate.phase10_final_guard import explicit_visit_query
         if explicit_visit_query(complete_user_text):
             return None
 
-        # Handle pending read-only clarification (e.g., "Yes, that one" or "South Point Court")
+        # 1. Repeat last verified response
+        if sem.repetition_intent:
+            rep = self.session_state.get_repeatable_response()
+            return {
+                "action": "repeat_last_response",
+                "actions": ["repeat_last_response"],
+                "text": (rep or {}).get("text"),
+                "record": rep,
+                "status": "resolved",
+            }
+
+        # 2. Historical / current preference recall
+        if sem.historical_reference == "initial":
+            return {
+                "action": "recall_preferences",
+                "actions": ["recall_preferences"],
+                "scope": "initial",
+                "summary": self.session_state.format_historical_memory_summary(),
+                "status": "resolved",
+            }
+        if sem.historical_reference == "current":
+            return {
+                "action": "recall_preferences",
+                "actions": ["recall_preferences"],
+                "scope": "current",
+                "summary": self.session_state.format_current_preferences_summary(),
+                "status": "resolved",
+            }
+
+        # 3. Multi-property image request ("all four villas", etc.)
+        if sem.property_reference_type == "multi_all":
+            return {
+                "action": "show_multi_property_images",
+                "actions": ["show_multi_property_images"],
+                "properties": list(sem.property_resolution.get("properties") or []),
+                "image_filter": sem.canonical_image_filter or "ALL_IMAGES_EXPLICIT",
+                "status": "resolved",
+            }
+
+        # 4. Handle pending read-only clarification ("Yes, that one")
         pending_read = self.session_state.pending_read_intent
         if pending_read and low in {"yes", "yes that one", "that one", "yes please", "the first one"}:
             cands = pending_read.get("candidates") or []
@@ -761,12 +802,91 @@ class VoiceSessionOrchestrator:
                     self.session_state.pending_read_intent = None
                     return {"action": pending_read.get("tool_name") or "get_property_details", "property": det, "status": "resolved"}
 
+        # 5. Resolved property (named, ordinal, or pronoun/selected)
+        res = sem.property_resolution or {}
+        if res.get("status") == "resolved" and res.get("project_id"):
+            pid = str(res["project_id"])
+            det = ds.get_property_details(pid) if sem.property_reference_type in ("named", "ordinal") else (self.session_state.selected_property or ds.get_property_details(pid))
+            if det:
+                if sem.property_reference_type in ("named", "ordinal"):
+                    self.session_state.set_selected_property(det, explicit=True)
+                    self.session_state.pending_read_intent = None
+                legacy_img_filter = self._resolve_image_filter_from_text(complete_user_text)
+                img_filter = (
+                    legacy_img_filter
+                    if legacy_img_filter in {"clubhouse", "swimming_pool", "gym", "jogging_track"}
+                    else (sem.canonical_image_filter or legacy_img_filter)
+                )
+                primary_action = (
+                    "show_property_images" if img_filter
+                    else ("get_property_location" if "nearby" in sem.intents and "details" not in sem.intents else "get_property_details")
+                )
+                return {
+                    "action": primary_action,
+                    "actions": list(sem.requested_actions or [primary_action]),
+                    "property": det,
+                    "image_filter": img_filter,
+                    "requested_fields": list(sem.requested_fields),
+                    "requested_facility_categories": list(sem.requested_facility_categories),
+                    "status": "resolved",
+                }
+        elif res.get("status") == "ambiguous":
+            self.session_state.selected_property = None
+            self.session_state.explicitly_selected_property_id = None
+            img_filter = sem.canonical_image_filter
+            self.session_state.pending_read_intent = {
+                "tool_name": "show_property_images" if img_filter else "get_property_details",
+                "candidates": res.get("candidates") or [],
+                "image_filter": img_filter,
+            }
+            return {"action": "clarify", "candidates": res.get("candidates") or [], "status": "ambiguous"}
+
+        # 6. Fallback explicit candidate lookup & unknown property guard
         candidate_query = self._extract_explicit_property_query(complete_user_text)
         if not candidate_query:
             return None
-        # Do not treat pure category search sentences as a named property lookup
-        if re.search(r"\b(?:bhk|lakhs?|crores?|budget|looking\s+for|need\s+a|want\s+a|compare|difference\s+between)\b", candidate_query.lower()):
+        if re.search(
+            r"\b(?:bhk|lakhs?|crores?|budget|looking\s+for|need\s+a|want\s+a|compare|difference\s+between|"
+            r"preferences?|requirements?|filters?|criteria|first|second|third|fourth|last|"
+            r"initial|original|current|advantages?|limitations?|pros|cons|all\s+four|all\s+of\s+them|"
+            r"why\s+did|what\s+were|what\s+are|how\s+many|which\s+city|repeat|site\s+visit)\b",
+            candidate_query.lower(),
+        ):
             return None
+        conf = ds.resolve_property_with_confidence(candidate_query)
+        if conf.get("status") == "resolved" and conf.get("project_id"):
+            det = ds.get_property_details(str(conf["project_id"]))
+            if det:
+                self.session_state.set_selected_property(det, explicit=True)
+                self.session_state.pending_read_intent = None
+                legacy_img_filter = self._resolve_image_filter_from_text(complete_user_text)
+                img_filter = (
+                    legacy_img_filter
+                    if legacy_img_filter in {"clubhouse", "swimming_pool", "gym", "jogging_track"}
+                    else (sem.canonical_image_filter or legacy_img_filter)
+                )
+                action = "show_property_images" if img_filter else "get_property_details"
+                return {"action": action, "property": det, "image_filter": img_filter, "status": "resolved"}
+        elif conf.get("status") == "ambiguous":
+            self.session_state.selected_property = None
+            self.session_state.explicitly_selected_property_id = None
+            legacy_img_filter = self._resolve_image_filter_from_text(complete_user_text)
+            img_filter = (
+                legacy_img_filter
+                if legacy_img_filter in {"clubhouse", "swimming_pool", "gym", "jogging_track"}
+                else (sem.canonical_image_filter or legacy_img_filter)
+            )
+            self.session_state.pending_read_intent = {
+                "tool_name": "show_property_images" if img_filter else "get_property_details",
+                "candidates": conf.get("candidates") or [],
+                "image_filter": img_filter,
+            }
+            return {"action": "clarify", "candidates": conf.get("candidates") or [], "status": "ambiguous"}
+        elif len(candidate_query.split()) >= 2 and not re.search(r"\b(?:here|there|me|please|more|about|options)\b", candidate_query.lower()):
+            self.session_state.selected_property = None
+            self.session_state.explicitly_selected_property_id = None
+            return {"action": "unresolved", "query": candidate_query, "status": "unresolved"}
+        return None
 
         conf = ds.resolve_property_with_confidence(candidate_query)
         if conf.get("status") == "resolved" and conf.get("project_id"):
@@ -841,7 +961,7 @@ class VoiceSessionOrchestrator:
         else:
             base_greeting = "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
             named_greeting = (
-                f"Welcome back, {first_name}! I'm your property assistant. How can I help you today?"
+                f"Welcome, {first_name}! I'm your property assistant. How can I help you today?"
                 if first_name else base_greeting
             )
 
@@ -1750,6 +1870,11 @@ class VoiceSessionOrchestrator:
                                 turn_id,
                                 text_ms,
                             )
+                        if payload.is_final and payload.delta.strip():
+                            self.session_state.record_verified_response(
+                                turn_id=str(turn_id),
+                                text=payload.delta,
+                            )
                         if payload.is_final and "user_finalized_at" in self._perf_marks:
                             complete_ms = round((time.monotonic() - self._perf_marks["user_finalized_at"]) * 1000.0, 2)
                             self.performance_metrics["assistant_complete_ms"].append(complete_ms)
@@ -1807,6 +1932,7 @@ class VoiceSessionOrchestrator:
                                     self.session_state,
                                     booking_confirmation=self.booking_confirmation,
                                 )
+                                self._latest_updated_fields = list(ext_info.get("updated_fields") or [])
                                 self._turn_readonly_resolution = self.resolve_readonly_turn_context(complete_user_text)
                                 # If customer refined search filters (e.g., budget/amenities) after a prior search, refresh search context immediately
                                 filter_fields = {
@@ -2163,6 +2289,7 @@ class VoiceSessionOrchestrator:
                             restore_cleared_requirements(
                                 active_req,
                                 previous_search_req,
+                                updated_fields=getattr(self, "_latest_updated_fields", None),
                             )
                             protect_search_arguments(
                                 active_req,
@@ -2903,6 +3030,7 @@ class VoiceSessionOrchestrator:
                                     restore_cleared_requirements(
                                         self.session_state.requirements,
                                         previous_req,
+                                        updated_fields=getattr(self, "_latest_updated_fields", None),
                                     )
                             except Exception as parse_err:
                                 logger.warning(f"Could not update session state requirements: {parse_err}")

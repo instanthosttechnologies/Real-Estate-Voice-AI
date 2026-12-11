@@ -28,7 +28,7 @@ def test_registered_customer_first_name_retrieved_from_db():
     assert cust is not None
     orch.customer_name = cust.full_name.strip()
     preamble = orch._build_system_preamble()
-    assert "Welcome back, Shyam! I'm your property assistant. How can I help you today?" in preamble
+    assert "Welcome, Shyam! I'm your property assistant. How can I help you today?" in preamble
 
 
 def test_generic_greeting_used_when_customer_name_missing_or_invalid():
@@ -43,7 +43,7 @@ def test_generic_greeting_used_when_customer_name_missing_or_invalid():
         orch.customer_name = invalid_name
         preamble = orch._build_system_preamble()
         assert "Welcome! Thank you for being here. I'm your property assistant. How can I help you?" in preamble
-        assert "Welcome back," not in preamble
+        assert "Welcome," not in preamble
 
 
 def test_bedrock_parser_preserves_user_and_assistant_roles():
@@ -63,7 +63,7 @@ def test_bedrock_parser_preserves_user_and_assistant_roles():
     assert user_evt.transcript_payload.delta == "Show me 3BHK in Bangalore"
 
     asst_evt = BedrockNovaSonicParser.parse_event(
-        {"event": {"textOutput": {"contentName": "c_asst", "role": "ASSISTANT", "content": "Welcome back, Shyam!"}}},
+        {"event": {"textOutput": {"contentName": "c_asst", "role": "ASSISTANT", "content": "Welcome, Shyam!"}}},
         "s1",
         content_roles=roles,
     )

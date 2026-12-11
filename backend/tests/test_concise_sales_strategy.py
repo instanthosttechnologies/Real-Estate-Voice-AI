@@ -76,7 +76,7 @@ def test_initial_greeting_with_customer_name():
     )
     orch.customer_name = "Vikram Nair"
     preamble = orch._build_system_preamble()
-    assert "Welcome back, Vikram! I'm your property assistant. How can I help you today?" in preamble
+    assert "Welcome, Vikram! I'm your property assistant. How can I help you today?" in preamble
 
 
 # --- Scenario A: Customer asks generally for properties ---

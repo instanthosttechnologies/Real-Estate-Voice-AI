@@ -94,7 +94,7 @@ async def test_mock_customer_facing_greeting_and_normal_answer_hide_internal_ter
         e.transcript_payload.delta for e in greeting_events
         if e.event_type == VoiceEventType.TRANSCRIPT_DELTA
     )
-    assert greeting == "Welcome back, Sarah! I'm your property assistant. How can I help you today?"
+    assert greeting == "Welcome, Sarah! I'm your property assistant. How can I help you today?"
 
     await driver.send_text_input(session_id, "Can you help me with my plans?")
     responses = []

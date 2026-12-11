@@ -33,6 +33,15 @@ def is_readonly_customer_question(text):
     )
 
     if re.search(
+        r"\b(?:repeat|say\s+that\s+again|didn'?t\s+get\s+your\s+voice|couldn'?t\s+hear\s+you|"
+        r"what\s+did\s+you\s+just\s+say|original\s+budget|initial\s+(?:budget|preference)|"
+        r"current\s+search\s+preferences|what\s+happens\s+during\s+a\s+site\s+visit|"
+        r"receive\s+a\s+reminder|visit\s+slots\s+are\s+available|nearby\s+hospitals)\b",
+        low,
+    ):
+        return True
+
+    if re.search(
         r"\b(?:i\s+(?:only\s+)?(?:want|need|prefer|require)|"
         r"looking\s+for|must\s+have|mandatory|"
         r"forget|remove|reset|clear|"
@@ -43,7 +52,7 @@ def is_readonly_customer_question(text):
         return False
 
     if re.search(
-        r"^(?:which|what|how|is|are|does|do|has|have)\b",
+        r"^(?:which|what|how|is|are|does|do|has|have|tell\s+me)\b",
         low,
     ) and re.search(
         r"\b(?:fully[\s-]+furnished|"
@@ -54,7 +63,9 @@ def is_readonly_customer_question(text):
         r"cheapest|largest|most\s+expensive|"
         r"swimming\s+pool|gym|clubhouse|"
         r"negotiable|advantages|disadvantages|"
-        r"original\s+requirement|initial\s+budget)\b",
+        r"original\s+requirement|initial\s+budget|"
+        r"site\s+visit|what\s+happens|"
+        r"nearby\s+hospitals?|nearby\s+schools?|public\s+transport)\b",
         low,
     ):
         return True
@@ -72,6 +83,14 @@ def is_readonly_customer_question(text):
     ):
         return True
 
+    if re.search(
+        r"\b(?:which|what|how|is|are|does|do|has|have|tell\s+me|can\s+you|could\s+you)\b",
+        low,
+    ):
+        from app.services.real_estate.semantic_nlu import analyze_customer_turn
+        if analyze_customer_turn(text).is_readonly:
+            return True
+
     return False
 
 
@@ -86,8 +105,11 @@ def protect_search_arguments(requirements, arguments):
     return arguments
 
 
-def restore_cleared_requirements(current, previous):
+def restore_cleared_requirements(current, previous, updated_fields=None):
+    updated = set(updated_fields or [])
     for field in previous.no_preference_fields or []:
+        if field in updated:
+            continue
         if hasattr(previous, field):
             setattr(
                 current,
@@ -100,10 +122,13 @@ def restore_cleared_requirements(current, previous):
                 previous.allowed_bhks
             )
 
-    current.no_preference_fields = list(dict.fromkeys(
-        list(previous.no_preference_fields or [])
-        + list(current.no_preference_fields or [])
-    ))
+    current.no_preference_fields = [
+        f for f in dict.fromkeys(
+            list(previous.no_preference_fields or [])
+            + list(current.no_preference_fields or [])
+        )
+        if f not in updated
+    ]
 
 
 def explicit_visit_query(text):
@@ -112,7 +137,7 @@ def explicit_visit_query(text):
     pattern = (
         r"^\s*"
         r"(?:(?:okay|ok|please|now|actually)[,\s]+)*"
-        r"(?:before\s+making\s+a\s+decision[,\s]+)?"
+        r"(?:before\s+(?:making\s+a\s+decision|deciding)[,\s]+)?"
         r"(?:i\s+(?:would\s+like|want|wish|need)\s+to\s+|"
         r"i'd\s+like\s+to\s+|"
         r"can\s+i\s+|could\s+i\s+|"
@@ -190,7 +215,16 @@ def verified_global_property(dataset, query):
 
 
 def resolve_named_visit(dataset, text):
-    return verified_global_property(
+    direct = verified_global_property(
         dataset,
         explicit_visit_query(text),
     )
+    if direct:
+        return direct
+    from app.services.real_estate.semantic_nlu import analyze_customer_turn
+    sem = analyze_customer_turn(text, dataset=dataset)
+    if sem.booking_intent == "visit_named" and sem.property_resolution.get("status") == "resolved":
+        pid = sem.property_resolution.get("project_id")
+        if pid:
+            return verified_global_property(dataset, str(pid))
+    return None

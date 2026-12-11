@@ -233,6 +233,7 @@ def extract_multi_attribute_requirements(
     raw = str(text or "").strip()
     low = raw.lower()
     req = session_state.requirements
+    before_dump = req.model_dump() if hasattr(req, "model_dump") else {}
     result: Dict[str, Any] = {
         "category_switched": False,
         "immediate_search_requested": bool(
@@ -671,6 +672,14 @@ def extract_multi_attribute_requirements(
         ):
             _mark_unique(req.no_preference_fields, field)
 
+        record_snapshot = getattr(session_state, "record_requirement_snapshot", None)
+        if callable(record_snapshot):
+            record_snapshot(
+                turn_id=f"turn_{getattr(session_state, 'criteria_revision', 0) + 1}",
+                evidence=raw,
+                before_dump=before_dump,
+                after_dump=req.model_dump() if hasattr(req, "model_dump") else {},
+            )
         result["immediate_search_requested"] = True
         return result
 
@@ -692,6 +701,16 @@ def extract_multi_attribute_requirements(
             last_asked = req.asked_fields[-1]
             _mark_unique(req.skipped_fields, last_asked)
             _mark_unique(req.no_preference_fields, last_asked)
+
+    if result["updated_fields"]:
+        record_snapshot = getattr(session_state, "record_requirement_snapshot", None)
+        if callable(record_snapshot):
+            record_snapshot(
+                turn_id=f"turn_{getattr(session_state, 'criteria_revision', 0) + 1}",
+                evidence=raw,
+                before_dump=before_dump,
+                after_dump=req.model_dump() if hasattr(req, "model_dump") else {},
+            )
 
     return result
 
@@ -764,3 +783,25 @@ def select_next_question(
         return None
 
     return None
+
+
+def is_repeat_response_request(text: str) -> bool:
+    """Return True when the customer asks the assistant to repeat its previous answer."""
+    low = re.sub(r"\s+", " ", (text or "").lower().strip())
+    if not low:
+        return False
+    return bool(
+        re.search(
+            r"\b(?:"
+            r"repeat\s+(?:that|this|again|your\s+(?:last|previous)\s+(?:answer|response|reply|message))|"
+            r"say\s+that\s+again|"
+            r"could\s+you\s+repeat|"
+            r"can\s+you\s+repeat|"
+            r"please\s+repeat|"
+            r"pardon\s*(?:me)?|"
+            r"come\s+again|"
+            r"didn['\u2019]?t\s+(?:hear|catch)\s+(?:that|you)"
+            r")\b",
+            low,
+        )
+    )

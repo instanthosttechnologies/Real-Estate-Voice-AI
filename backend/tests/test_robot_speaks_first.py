@@ -54,7 +54,7 @@ async def test_requirement_a_english_speaks_first():
     transcript_evt = next((e for e in received_events if e.event_type == VoiceEventType.TRANSCRIPT_DELTA), None)
     assert transcript_evt is not None
     assert transcript_evt.transcript_payload.role == "assistant"
-    assert transcript_evt.transcript_payload.delta == "Welcome back, Alex! I'm your property assistant. How can I help you today?"
+    assert transcript_evt.transcript_payload.delta == "Welcome, Alex! I'm your property assistant. How can I help you today?"
 
     # Verify audio output is emitted first
     audio_evt = next((e for e in received_events if e.event_type == VoiceEventType.AUDIO_OUTPUT), None)

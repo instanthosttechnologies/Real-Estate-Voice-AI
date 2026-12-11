@@ -1379,6 +1379,90 @@ class DemoDatasetService:
             return self.alias_index.resolve(raw, context_ids=context_ids)
         return {"status": "unresolved", "project_id": None, "project_name": None, "confidence": 0.0, "match_type": "no_index", "candidates": []}
 
+    def extract_property_in_utterance(
+        self, utterance: str, context_ids: Optional[set[str]] = None
+    ) -> Dict[str, Any]:
+        """Catalogue-wide entity resolution inside any natural-language utterance,
+        independent of surrounding sentence prefixes or wording."""
+        raw = str(utterance or "").strip()
+        if not raw:
+            return {"status": "none", "project_id": None, "project_name": None, "confidence": 0.0, "candidates": []}
+
+        # 1. Explicit BM-xxxx project ID match
+        id_match = re.search(r"\b(BM-\d{4})\b", raw, re.IGNORECASE)
+        if id_match:
+            pid = id_match.group(1).upper()
+            if pid in self.projects:
+                return {
+                    "status": "resolved",
+                    "project_id": pid,
+                    "project_name": self.projects[pid].get("Project_Name") or pid,
+                    "confidence": 1.0,
+                    "match_type": "project_id_in_utterance",
+                    "candidates": [],
+                }
+
+        # Normalize utterance (collapse punctuation, normalize spoken digits at end)
+        norm_utt = re.sub(r"[^a-z0-9\s]", " ", raw.lower())
+        norm_utt = re.sub(r"\s+", " ", norm_utt).strip()
+        digit_map = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9"}
+        norm_utt_digits = re.sub(
+            r"\b((?:zero|one|two|three|four|five|six|seven|eight|nine)(?:\s+(?:zero|one|two|three|four|five|six|seven|eight|nine)){1,2})\b",
+            lambda m: "".join(digit_map[w] for w in m.group(1).split()),
+            norm_utt,
+        )
+
+        # 2. Longest exact project-name scan across all 200 authorized projects
+        ordered = sorted(
+            self.projects.items(),
+            key=lambda kv: len(str(kv[1].get("Project_Name") or "")),
+            reverse=True,
+        )
+        for pid, proj in ordered:
+            pname = str(proj.get("Project_Name") or "").strip()
+            if not pname:
+                continue
+            norm_pname = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", pname.lower())).strip()
+            if not norm_pname:
+                continue
+            if re.search(rf"\b{re.escape(norm_pname)}\b", norm_utt_digits):
+                return {
+                    "status": "resolved",
+                    "project_id": pid,
+                    "project_name": pname,
+                    "confidence": 1.0,
+                    "match_type": "utterance_exact_name",
+                    "candidates": [],
+                }
+
+        # 3. Phonetic / partial-stem resolution via alias_index on n-gram windows (1-4 words)
+        if self.alias_index is not None:
+            words = norm_utt_digits.split()
+            stopwords = {
+                "what", "which", "where", "when", "show", "tell", "could", "would", "there",
+                "near", "around", "about", "with", "from", "have", "please", "want", "need",
+                "prefer", "looking", "this", "that", "these", "those", "the", "and", "for",
+                "are", "how", "can", "you", "see", "view", "pull", "share", "outside", "inside",
+                "price", "cost", "area", "details", "amenities", "facilities", "schools",
+                "hospitals", "metro", "property", "properties", "apartment", "apartments",
+                "villa", "villas", "plot", "plots", "visit", "tour", "book", "city", "budget",
+            }
+            for n in (5, 4, 3, 2, 1):
+                if len(words) < n:
+                    continue
+                for start in range(0, len(words) - n + 1):
+                    phrase_words = words[start : start + n]
+                    if any(w in stopwords for w in phrase_words) or any(len(w) < 3 for w in phrase_words):
+                        continue
+                    phrase = " ".join(phrase_words)
+                    res = self.alias_index.resolve(phrase, context_ids=context_ids)
+                    if res.get("status") == "resolved" and float(res.get("confidence", 0)) >= 0.72:
+                        return res
+                    if res.get("status") == "ambiguous" and res.get("candidates"):
+                        return res
+
+        return {"status": "none", "project_id": None, "project_name": None, "confidence": 0.0, "candidates": []}
+
     def _resolve_project_record(self, identifier: Any) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
         """Resolve a project by exact ID, demo apartment ID, exact name, spoken numbers, or high-confidence match."""
         raw = str(identifier or "").strip()
@@ -1819,16 +1903,25 @@ class DemoDatasetService:
             voice_summary += f" The unit is on the {floor_text}."
 
         nearby_list = proj.get("Nearby_Facilities") or []
+        nearby_grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for f in nearby_list:
+            if not f.get("name"):
+                continue
+            ftype = str(f.get("type") or "Other").strip()
+            nearby_grouped.setdefault(ftype, []).append(f)
+
         if include_nearby_query:
             if nearby_list:
+                sampled: List[Dict[str, Any]] = []
+                for ftype, items in nearby_grouped.items():
+                    sampled.extend(items[:2])
                 nf_desc = ", ".join(
                     (
                         f"{f.get('name')} ({f.get('type')}, ~{f.get('distance_km')} km)"
                         if f.get("distance_km") is not None
                         else f"{f.get('name')} ({f.get('type')})"
                     )
-                    for f in nearby_list[:6]
-                    if f.get("name")
+                    for f in sampled
                 )
                 nearby_msg = (
                     f"Nearby public facilities (from locality reference point) include: {nf_desc}. "
@@ -1856,6 +1949,7 @@ class DemoDatasetService:
             "address_precision_sufficient": address_precision_sufficient,
             "google_maps_url": google_maps_url,
             "nearby_facilities": nearby_list,
+            "nearby_facilities_grouped": nearby_grouped,
             "nearby_facilities_verified": False,
             "nearby_facilities_note": nearby_facilities_note,
             "voice_summary": voice_summary,
