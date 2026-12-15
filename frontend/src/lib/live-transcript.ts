@@ -16,25 +16,51 @@ export interface LiveTranscriptMessage {
   richParts?: TranscriptRichPart[];
 }
 
+export function richPartIdentityKey(candidate: TranscriptRichPart): string {
+  if (candidate.kind === "catalogue") {
+    const ids = (candidate.properties || [])
+      .map((property) => String(property?.project_id || property?.Project_ID || "").trim())
+      .filter(Boolean);
+    return `catalogue:${ids.join(",")}`;
+  }
+  if (candidate.kind === "visitor_pass") {
+    return `visitor_pass:${candidate.booking?.visiting_id || "unknown"}`;
+  }
+  return `property:${candidate.property?.project_id || candidate.gallery?.project_id || "unknown"}`;
+}
+
 export function attachRichPartToAssistantTurn(
   messages: LiveTranscriptMessage[],
   part: TranscriptRichPart,
   targetId?: string,
+  targetTurnId?: string,
 ): LiveTranscriptMessage[] {
-  const index = targetId
-    ? messages.findIndex((message) => message.id === targetId && message.role === "assistant")
-    : [...messages].map((message) => message.role).lastIndexOf("assistant");
+  let index = -1;
+  if (targetTurnId) {
+    index = [...messages].map((m) => m.role === "assistant" && m.turnId === targetTurnId).lastIndexOf(true);
+  }
+  if (index < 0 && targetId) {
+    index = messages.findIndex((message) => message.id === targetId && message.role === "assistant");
+  }
+  if (index < 0) {
+    index = [...messages].map((message) => message.role).lastIndexOf("assistant");
+  }
   if (index < 0) return messages;
   const updated = [...messages];
   const current = updated[index];
   const parts = current.richParts || [];
-  // Tool and streaming callbacks can echo the same payload; keep one part per kind/project set.
-  const key = (candidate: TranscriptRichPart) => candidate.kind === "catalogue"
-    ? `catalogue:${candidate.properties.map((property) => property.project_id).join(",")}`
-    : candidate.kind === "visitor_pass"
-      ? `visitor_pass:${candidate.booking.visiting_id}`
-      : `property:${candidate.property?.project_id || candidate.gallery?.project_id || "unknown"}`;
-  const duplicateIndex = parts.findIndex((candidate) => key(candidate) === key(part));
+  const partKey = richPartIdentityKey(part);
+
+  // Deduplicate against the immediately preceding assistant turn when no new user search intervened
+  const prevAssistant = [...messages.slice(0, index)].reverse().find((m) => m.role === "assistant");
+  if (
+    prevAssistant?.richParts?.some((candidate) => richPartIdentityKey(candidate) === partKey)
+    && !messages.slice(messages.indexOf(prevAssistant) + 1, index).some((m) => m.role === "user")
+  ) {
+    return messages;
+  }
+
+  const duplicateIndex = parts.findIndex((candidate) => richPartIdentityKey(candidate) === partKey);
   if (duplicateIndex >= 0) {
     const previousPart = parts[duplicateIndex];
     if (previousPart.kind === "property" && part.kind === "property" && part.gallery) {

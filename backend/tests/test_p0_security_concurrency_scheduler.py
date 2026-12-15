@@ -117,18 +117,31 @@ def test_appointment_api_authentication_and_rbac_and_idor(p0_client):
     assert client.delete(f"/api/v1/appointments/{fake_id}").status_code == 401
     assert client.patch(f"/api/v1/appointments/{fake_id}/status", json={"booking_status": "completed"}).status_code == 401
 
-    # 2. Customer A can create own booking
-    res_create = client.post(
+    # 2. Direct customer POST /api/v1/appointments without booking OTP is prohibited -> 403;
+    # Admin/authorized booking succeeds -> 201
+    from app.core.security import decode_access_token
+    cust_a_id = decode_access_token(cust_a_tok)["sub"]
+    booking_payload = {
+        "customer_id": cust_a_id,
+        "customer_name": "Customer A",
+        "contact_number": "9000000001",
+        "project_id": "BM-0003",
+        "property_name": "Palm Residency",
+        "visit_date": visit_day,
+        "visit_time": "10:00 AM - 11:00 AM",
+        "idempotency_key": "idem-cust-a-1",
+    }
+    res_cust_direct = client.post(
         "/api/v1/appointments",
         headers={"Authorization": f"Bearer {cust_a_tok}"},
-        json={
-            "customer_name": "Customer A",
-            "project_id": "BM-0003",
-            "property_name": "Palm Residency",
-            "visit_date": visit_day,
-            "visit_time": "10:00 AM - 11:00 AM",
-            "idempotency_key": "idem-cust-a-1",
-        },
+        json=booking_payload,
+    )
+    assert res_cust_direct.status_code == 403
+
+    res_create = client.post(
+        "/api/v1/appointments",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json=booking_payload,
     )
     assert res_create.status_code == 201
     appt_id = res_create.json()["id"]

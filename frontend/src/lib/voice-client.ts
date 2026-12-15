@@ -7,7 +7,7 @@
  * text are NOT presented to the customer. All interaction occurs through voice and audio cues.
  */
 
-import { AudioLipSyncEngine, LipSyncFrame } from "./audio-lip-sync";
+import { AudioLipSyncEngine, type LipSyncFrame } from "./audio-lip-sync";
 
 export type VoiceState = "idle" | "connecting" | "offline_preview" | "listening" | "thinking" | "speaking" | "interrupted" | "completed" | "error";
 
@@ -18,11 +18,12 @@ export interface VoiceClientOptions {
   onStateChange?: (state: VoiceState) => void;
   onError?: (error: string) => void;
   onSiteVisitBooked?: (bookingData: any) => void;
+  onBookingVerification?: (message: any) => void;
   onLanguageChange?: (language: string, voiceId?: string) => void;
   onPropertySelected?: (projectId: string, projectName?: string) => void;
   onPropertyLocation?: (locationData: any) => void;
   onToolStart?: (toolName: string) => void;
-  onToolComplete?: (toolName: string, success: boolean, data: any) => void;
+  onToolComplete?: (toolName: string, success: boolean, data: any, turnId?: string, turnEpoch?: number) => void;
   onSessionWarning?: (message: string, remainingSeconds: number) => void;
   onSessionCompleted?: (message: string) => void;
   onTranscript?: (role: "user" | "assistant", delta: string, isFinal: boolean, turnId?: string) => void;
@@ -80,6 +81,8 @@ export class VoiceClient {
   private audioBuffersCompleted = 0;
   private audioBuffersCancelled = 0;
   private scheduledPlaybackDurationSec = 0;
+  private firstAudioReceiptPerfMs: number | null = null;
+  private firstPlaybackStartPerfMs: number | null = null;
   private audioDecodeFailures = 0;
   private localBargeInTriggers = 0;
   private providerInterruptTriggers = 0;
@@ -93,12 +96,15 @@ export class VoiceClient {
   private onStateChange?: (state: VoiceState) => void;
   private onError?: (error: string) => void;
   private onSiteVisitBooked?: (bookingData: any) => void;
+  private onBookingVerification?: (message: any) => void;
   private onLanguageChange?: (language: string, voiceId?: string) => void;
   private onPropertySelected?: (projectId: string, projectName?: string) => void;
   private onPropertyLocation?: (locationData: any) => void;
   private onToolStart?: (toolName: string) => void;
-  private onToolComplete?: (toolName: string, success: boolean, data: any) => void;
+  private onToolComplete?: (toolName: string, success: boolean, data: any, turnId?: string, turnEpoch?: number) => void;
   private onSessionWarning?: (message: string, remainingSeconds: number) => void;
+  private latestUiToolEpoch: number = 0;
+  private cancelledTurnIds: Set<string> = new Set();
   private onSessionCompleted?: (message: string) => void;
   private onTranscript?: (role: "user" | "assistant", delta: string, isFinal: boolean, turnId?: string) => void;
   private onSessionStarted?: (customerName?: string, sessionId?: string) => void;
@@ -111,14 +117,21 @@ export class VoiceClient {
   private reconnectAttempts: number = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private sessionCompleted: boolean = false;
+  private startEpoch = 0;
+  private microphoneRequestPending = false;
+  private readRecoverySupported = false;
+  private resumeReadContext = false;
+  private bookingVerificationPending = false;
 
   constructor(options: VoiceClientOptions) {
     this.sessionId = options.sessionId;
     this.accessToken = options.accessToken;
-    this.wsUrl = options.wsUrl || process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8001/api/v1/ws/voice";
+    const rawWsUrl = (options.wsUrl || process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8001/api/v1/ws/voice").replace(/\/+$/, "");
+    this.wsUrl = rawWsUrl.endsWith("/api/v1/ws/voice") ? rawWsUrl : `${rawWsUrl}/api/v1/ws/voice`;
     this.onStateChange = options.onStateChange;
     this.onError = options.onError;
     this.onSiteVisitBooked = options.onSiteVisitBooked;
+    this.onBookingVerification = options.onBookingVerification;
     this.onLanguageChange = options.onLanguageChange;
     this.onPropertySelected = options.onPropertySelected;
     this.onPropertyLocation = options.onPropertyLocation;
@@ -235,6 +248,18 @@ export class VoiceClient {
     }
   }
 
+  public sendBookingVerification(challengeId: string, code: string): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !/^\d{6}$/.test(code)) return false;
+    this.ws.send(JSON.stringify({ type: "booking_otp", challenge_id: challengeId, code }));
+    return true;
+  }
+
+  public cancelBookingVerification(challengeId: string): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify({ type: "booking_otp_cancel", challenge_id: challengeId }));
+    return true;
+  }
+
   public sendTextMessage(text: string): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(
@@ -258,6 +283,8 @@ export class VoiceClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    const startEpoch = ++this.startEpoch;
+    this.microphoneRequestPending = false;
     this.manualStop = false;
     this.sessionCompleted = false;
     this.assistantTextSeenInTurn = false;
@@ -272,6 +299,7 @@ export class VoiceClient {
         const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
         if (AudioCtx && !this.audioContext) this.audioContext = new AudioCtx({ sampleRate: 24000 });
         if (this.audioContext?.state === "suspended") await this.audioContext.resume();
+        if (startEpoch !== this.startEpoch || this.manualStop) return;
         if ("speechSynthesis" in window) {
           window.speechSynthesis.cancel();
           const unlockSpeech = new SpeechSynthesisUtterance(" ");
@@ -280,12 +308,14 @@ export class VoiceClient {
         }
       }
     } catch (err: any) {
+      if (startEpoch !== this.startEpoch || this.manualStop) return;
       this.teardownAudio();
       this.setState("error");
       this.onError?.(`Audio output could not be initialized: ${err?.message || "browser audio is unavailable"}`);
       return;
     }
 
+    if (startEpoch !== this.startEpoch || this.manualStop) return;
     if (this.initTimeoutTimer) clearTimeout(this.initTimeoutTimer);
     this.initTimeoutTimer = setTimeout(() => {
       if (!this.isConnected) {
@@ -300,7 +330,15 @@ export class VoiceClient {
 
     const targetUrl = `${this.wsUrl}/${this.sessionId}`;
     console.info(`[VoiceStartDiag] voice_client_start_called websocket_open_attempted url=${targetUrl}`);
-    const socket = new WebSocket(targetUrl);
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(targetUrl);
+    } catch {
+      this.teardownAudio();
+      this.setState("error");
+      this.onError?.("Voice connection could not be opened. Check your network and start a new conversation.");
+      return;
+    }
     this.ws = socket;
     socket.binaryType = "arraybuffer";
     socket.onopen = () => {
@@ -308,6 +346,7 @@ export class VoiceClient {
       console.info(`[VoiceStartDiag] websocket_connected url=${targetUrl}`);
       socket.send(JSON.stringify({
         type: "auth", token: this.accessToken, language: this.language, voice_id: this.voiceId,
+        ...(this.resumeReadContext ? { resume_read_context: true } : {}),
       }));
     };
     socket.onmessage = async (event) => {
@@ -318,6 +357,7 @@ export class VoiceClient {
       }
       if (typeof Blob !== "undefined" && event.data instanceof Blob) {
         const buf = await event.data.arrayBuffer();
+        if (this.ws !== socket || !this.isConnected || this.manualStop || this.sessionCompleted) return;
         this.playAudioChunk(buf);
         return;
       }
@@ -326,6 +366,8 @@ export class VoiceClient {
     socket.onerror = () => {
       if (this.ws !== socket) return;
       console.error(`[VoiceStartDiag] websocket_error url=${targetUrl}`);
+      // For a negotiated recovery, the close event decides whether transport retry is safe.
+      if (this.canRecoverReadContext()) return;
       if (this.initTimeoutTimer) clearTimeout(this.initTimeoutTimer);
       this.initTimeoutTimer = null;
       this.teardownAudio();
@@ -341,9 +383,31 @@ export class VoiceClient {
       this.initTimeoutTimer = null;
       this.isConnected = false;
       this.teardownAudio();
-      if (event.code === 1008) {
+      if (this.bookingVerificationPending) {
+        this.bookingVerificationPending = false;
+        this.onBookingVerification?.({ type: "booking_otp_result", status: "expired", message: "Connection ended. Check My Property Visits before requesting a new verification." });
+      }
+      if (this.resumeReadContext) {
+        this.resumeReadContext = false;
+        this.setState("error");
+        this.onError?.("Search preference recovery unavailable. Start a new conversation and verify any appointment before retrying.");
+      } else if (event.code === 1008) {
         this.setState("error");
         this.onError?.(`Session rejected: ${event.reason || "Authentication token invalid or expired"}`);
+      } else if (event.code === 1006 && this.canRecoverReadContext()) {
+        // One bounded, read-only reconnect. No audio, text, OTP or tool message is replayed.
+        this.reconnectAttempts++;
+        this.resumeReadContext = true;
+        this.startEpoch++;
+        this.microphoneRequestPending = false;
+        this.ws = null;
+        this.setState("connecting");
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          if (this.manualStop || this.sessionCompleted) return;
+          this.state = "idle"; // permit start() to establish a new transport
+          void this.start();
+        }, 1500);
       } else if (
         event.code !== 1000 &&
         this.wasEverConnected &&
@@ -353,13 +417,10 @@ export class VoiceClient {
         this.state !== "error" &&
         this.reconnectAttempts < 2
       ) {
-        this.reconnectAttempts += 1;
-        const delayMs = 750 * this.reconnectAttempts;
-        this.setState("connecting");
-        this.reconnectTimer = setTimeout(() => {
-          this.reconnectTimer = null;
-          void this.start();
-        }, delayMs);
+        // The server does not restore the in-memory conversational or OTP state.
+        // Never silently reconnect to the same session and present a false continuation.
+        this.setState("error");
+        this.onError?.("Voice connection interrupted. Check your network and start a new conversation. Verify any appointment in My Property Visits before retrying.");
       } else if (this.state !== "error" && this.state !== "completed") {
         if (event.code !== 1000) {
           this.setState("error");
@@ -371,8 +432,17 @@ export class VoiceClient {
     };
   }
 
+  private canRecoverReadContext(): boolean {
+    return this.readRecoverySupported && this.wasEverConnected && !this.resumeReadContext &&
+      this.reconnectAttempts === 0 && !this.manualStop && !this.sessionCompleted &&
+      this.state !== "completed" && this.state !== "error";
+  }
+
   private async initializeMicrophone(): Promise<void> {
-    if (this.driverMode !== "nova_sonic" || typeof navigator === "undefined" || !navigator.mediaDevices || this.mediaStream) return;
+    if (this.driverMode !== "nova_sonic" || typeof navigator === "undefined" || !navigator.mediaDevices || this.mediaStream || this.microphoneRequestPending) return;
+    const socket = this.ws;
+    const epoch = this.startEpoch;
+    this.microphoneRequestPending = true;
     try {
       let stream: MediaStream;
       try {
@@ -385,6 +455,10 @@ export class VoiceClient {
         } else {
           throw initialErr;
         }
+      }
+      if (this.ws !== socket || epoch !== this.startEpoch || !this.isConnected || this.manualStop || this.sessionCompleted) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
       }
       this.mediaStream = stream;
       console.info("[VoiceStartDiag] microphone_permission_granted");
@@ -401,7 +475,7 @@ export class VoiceClient {
       }
       if (this.state !== "speaking" && this.state !== "thinking") this.setState("listening");
     } catch (err: any) {
-      if (!this.isConnected) return;
+      if (this.ws !== socket || epoch !== this.startEpoch || !this.isConnected || this.manualStop) return;
       const name = err?.name || "UnknownError";
       const messages: Record<string, string> = {
         NotAllowedError: "Microphone permission was denied. Allow microphone access and retry.",
@@ -415,6 +489,8 @@ export class VoiceClient {
       this.onError?.(messages[name] || `Microphone error (${name}): ${err?.message || "unknown error"}`);
       if (this.ws?.readyState === WebSocket.OPEN) this.ws.close(1011, "Microphone unavailable");
       this.teardownAudio();
+    } finally {
+      if (epoch === this.startEpoch) this.microphoneRequestPending = false;
     }
   }
 
@@ -425,9 +501,19 @@ export class VoiceClient {
           clearTimeout(this.initTimeoutTimer);
           this.initTimeoutTimer = null;
         }
+        if (this.resumeReadContext && msg.read_context_restored !== true) {
+          this.resumeReadContext = false;
+          this.manualStop = true;
+          this.setState("error");
+          this.onError?.("Server did not confirm search preference recovery. Start a new conversation.");
+          this.teardownAudio();
+          this.ws?.close(1000, "Recovery not confirmed");
+          break;
+        }
+        this.readRecoverySupported = msg.read_recovery_supported === true;
+        this.resumeReadContext = false;
         this.isConnected = true;
         this.wasEverConnected = true;
-        this.reconnectAttempts = 0;
         this.lifecyclePhase = "streaming";
         this.lastInteractiveEventAt = Date.now();
         this.lastAudioFrameSentAt = Date.now();
@@ -443,8 +529,9 @@ export class VoiceClient {
         }
         // Await assistant greeting audio; offline preview does not activate the microphone.
         this.onSessionStarted?.(msg.customer_name, msg.session_id);
+        const readyEpoch = this.startEpoch;
         setTimeout(() => {
-          if (this.isConnected && !this.isPlaying && this.state !== "speaking" && this.state !== "thinking") {
+          if (readyEpoch === this.startEpoch && this.isConnected && !this.isPlaying && this.state !== "speaking" && this.state !== "thinking") {
             this.setReadyState();
           }
         }, 3500);
@@ -464,19 +551,39 @@ export class VoiceClient {
         this.onLanguageChange?.(this.language, this.voiceId);
         break;
 
+      case "booking_otp_required":
+      case "booking_otp_result":
+        this.bookingVerificationPending = msg.type === "booking_otp_required" || msg.status === "invalid";
+        this.onBookingVerification?.(msg);
+        break;
+
       case "tool_call_start":
         this.setState("thinking");
         this.onToolStart?.(msg.tool_name);
         break;
 
-      case "tool_call_complete":
-        this.onToolComplete?.(msg.tool_name, msg.success, msg.data || msg);
+      case "tool_call_complete": {
+        const uiTools = new Set(["search_properties", "show_property_images", "query_active_dataset", "query_business_dataset"]);
+        const epoch = typeof msg.turn_epoch === "number" ? msg.turn_epoch : undefined;
+        if (epoch !== undefined && uiTools.has(msg.tool_name)) {
+          if (epoch < this.latestUiToolEpoch) {
+            console.warn(`[TurnSyncDiag] Ignoring stale tool_call_complete tool=${msg.tool_name} epoch=${epoch} latest=${this.latestUiToolEpoch}`);
+            break;
+          }
+          this.latestUiToolEpoch = Math.max(this.latestUiToolEpoch, epoch);
+        }
+        this.onToolComplete?.(msg.tool_name, msg.success, msg.data || msg, msg.turn_id, epoch);
         if (msg.tool_name === "book_site_visit" && msg.success && msg.data?.saved === true) {
           this.onSiteVisitBooked?.(msg.data || msg);
         }
         break;
+      }
 
       case "transcript":
+        if (msg.role === "assistant" && msg.turn_id && this.cancelledTurnIds.has(String(msg.turn_id))) {
+          console.info(`[TurnSyncDiag] Dropping cancelled assistant transcript turn_id=${msg.turn_id}`);
+          break;
+        }
         console.info(
           `[VoiceDiagnostic] transcript source=${msg.source || "unspecified"} role=${msg.role || "unknown"} ` +
           `final=${Boolean(msg.is_final)} driver=${this.driverMode} state=${this.state}`,
@@ -528,6 +635,9 @@ export class VoiceClient {
         break;
 
       case "interrupted":
+        if (msg.turn_id) {
+          this.cancelledTurnIds.add(String(msg.turn_id));
+        }
         this.providerInterruptTriggers++;
         this.stopAudioPlayback("provider_interrupted");
         this.setReadyState();
@@ -800,6 +910,14 @@ export class VoiceClient {
       const int16Array = new Int16Array(arrayBuffer);
       if (int16Array.length === 0) return;
 
+      if (this.activeSources.length === 0 && !this.isPlaying && this.firstAudioReceiptPerfMs === null) {
+        this.firstAudioReceiptPerfMs = performance.now();
+        this.firstPlaybackStartPerfMs = null;
+        console.debug(
+          `[PerfDiag] browser_audio_first_chunk_rx session=${this.sessionId} at_ms=${this.firstAudioReceiptPerfMs.toFixed(2)} bytes=${arrayBuffer.byteLength}`
+        );
+      }
+
       const float32Array = new Float32Array(int16Array.length);
       for (let i = 0; i < int16Array.length; i++) {
         float32Array[i] = int16Array[i] / 32768.0;
@@ -826,6 +944,17 @@ export class VoiceClient {
       }
 
       source.start(startTime);
+      if (this.firstPlaybackStartPerfMs === null) {
+        this.firstPlaybackStartPerfMs = performance.now();
+        const scheduleOffsetMs = Math.max(0, (startTime - currentTime) * 1000);
+        const rxToStartMs =
+          this.firstAudioReceiptPerfMs !== null
+            ? Math.max(0, this.firstPlaybackStartPerfMs - this.firstAudioReceiptPerfMs)
+            : 0;
+        console.debug(
+          `[PerfDiag] browser_audio_playback_scheduled session=${this.sessionId} schedule_offset_ms=${scheduleOffsetMs.toFixed(2)} rx_to_schedule_ms=${rxToStartMs.toFixed(2)}`
+        );
+      }
       this.scheduledEndTime = startTime + audioBuffer.duration;
       this.audioBuffersScheduled++;
       this.scheduledPlaybackDurationSec += audioBuffer.duration;
@@ -842,6 +971,14 @@ export class VoiceClient {
           this.audioContext &&
           this.audioContext.currentTime >= this.scheduledEndTime - 0.08
         ) {
+          if (this.firstPlaybackStartPerfMs !== null) {
+            const playbackCompleteMs = Math.max(0, performance.now() - this.firstPlaybackStartPerfMs);
+            console.debug(
+              `[PerfDiag] browser_audio_playback_complete session=${this.sessionId} duration_ms=${playbackCompleteMs.toFixed(2)}`
+            );
+          }
+          this.firstAudioReceiptPerfMs = null;
+          this.firstPlaybackStartPerfMs = null;
           this.isPlaying = false;
           this.vocalBargeInFrames = 0;
           this.lipSyncEngine.reset();
@@ -948,7 +1085,11 @@ export class VoiceClient {
   }
 
   public stop() {
+    this.startEpoch++;
+    this.microphoneRequestPending = false;
     this.manualStop = true;
+    this.resumeReadContext = false;
+    this.bookingVerificationPending = false;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

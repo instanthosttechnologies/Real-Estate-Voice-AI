@@ -39,7 +39,7 @@ def test_final_approval_executes_once_without_waiting_for_model_tool_request(mon
     orchestrator = VoiceSessionOrchestrator(
         session_id="test-booking-session",
         driver=driver,
-        db=object(),
+        db=SimpleNamespace(get=lambda *a, **kw: None, add=lambda *a: None, commit=lambda: None, refresh=lambda *a: None),
         customer_id=customer_id,
         user_role="customer",
         user_id=customer_id,
@@ -62,11 +62,18 @@ def test_final_approval_executes_once_without_waiting_for_model_tool_request(mon
         "Shall I confirm your appointment?",
         "test-booking-session:turn:1",
     )
+    from app.services import booking_otp
+    sent_emails = []
+    monkeypatch.setattr(booking_otp, "_secret", lambda: b"x" * 32)
+    monkeypatch.setattr(booking_otp, "limit_public_request", lambda *a: True)
+    monkeypatch.setattr(booking_otp.secrets, "randbelow", lambda n: 482951)
+    monkeypatch.setattr(booking_otp, "_send_branded_email", lambda *args: sent_emails.append(args))
     monkeypatch.setattr(
         orchestrator,
-        "_verified_booking_customer",
+        "_proposal_customer",
         lambda: SimpleNamespace(
             id=customer_id,
+            user_id=None,
             full_name="Test Customer",
             phone="9000000000",
             email="test-customer@example.invalid",
@@ -135,18 +142,28 @@ def test_final_approval_executes_once_without_waiting_for_model_tool_request(mon
 
     asyncio.run(orchestrator.run_pipeline(send_text, send_bytes))
 
+    # Verbal approval must issue booking OTP challenge without persisting yet
+    assert len(dispatch_calls) == 0
+    assert orchestrator._booking_otp is not None
+    assert len(sent_emails) == 1
+    assert any(e.get("type") == "booking_otp_required" for e in sent)
+
+    # Confirm with valid 6-digit OTP -> executes dispatch once and sends confirmation email
+    orchestrator.is_active = True
+    asyncio.run(orchestrator.confirm_booking_otp(orchestrator._booking_otp.id, "482951", send_text))
     assert len(dispatch_calls) == 1
     assert dispatch_calls[0]["tool_name"] == "book_site_visit"
     assert dispatch_calls[0]["raw_arguments"]["customer_id"] == str(customer_id)
-    assert dispatch_calls[0]["raw_arguments"]["idempotency_key"]
-    completion_events = [event for event in sent if event.get("type") == "tool_call_complete"]
-    assert len(completion_events) == 2
-    assert all(
-        (event.get("data") or {}).get("visiting_id") == "VIS-TEST-ONCE"
-        for event in completion_events
-    ), [sorted((event.get("data") or {}).keys()) for event in completion_events]
+    assert len(sent_emails) == 2
+    completion_events = [
+        event for event in sent
+        if event.get("type") == "tool_call_complete" and (event.get("data") or {}).get("booking_confirmed") is True
+    ]
+    assert len(completion_events) == 1
+    assert completion_events[0]["data"]["visiting_id"] == "VIS-TEST-ONCE"
     assert len(driver.tool_results) == 1
-    assert driver.tool_results[0]["result"]["data"]["visiting_id"] == "VIS-TEST-ONCE"
+    assert driver.tool_results[0]["result"]["data"].get("saved") is False
+    assert driver.tool_results[0]["result"]["data"].get("booking_confirmed") is False
 
 
 def test_live_confirmation_loop_reproduction_with_fragmented_readback_and_db_persistence(monkeypatch):
@@ -291,13 +308,30 @@ def test_live_confirmation_loop_reproduction_with_fragmented_readback_and_db_per
         async def send_bytes(_data):
             return None
 
+        from app.services import booking_otp
+        sent_emails = []
+        monkeypatch.setattr(booking_otp, "_secret", lambda: b"x" * 32)
+        monkeypatch.setattr(booking_otp, "limit_public_request", lambda *a: True)
+        monkeypatch.setattr(booking_otp.secrets, "randbelow", lambda n: 482951)
+        monkeypatch.setattr(booking_otp, "_send_branded_email", lambda *args: sent_emails.append(args))
+
         asyncio.run(orch.run_pipeline(send_text, send_bytes))
+
+        # Before OTP verification: zero appointments in DB, OTP challenge active
+        assert db.scalars(select(Appointment)).all() == []
+        assert orch._booking_otp is not None
+        assert len(sent_emails) == 1
+
+        # Verify OTP -> commits exactly one appointment + 2 reminders + confirmation email
+        orch.is_active = True
+        asyncio.run(orch.confirm_booking_otp(orch._booking_otp.id, "482951", send_text))
 
         appts = db.scalars(select(Appointment)).all()
         assert len(appts) == 1
         assert appts[0].property_name == "Southpoint Court"
         assert appts[0].visiting_id.startswith("VIS-")
         assert appts[0].booking_status == "confirmed"
+        assert len(sent_emails) == 2
 
         reminders = db.scalars(select(AppointmentReminder)).all()
         assert len(reminders) == 2
@@ -452,16 +486,29 @@ def test_second_live_booking_conversation_perfect_then_confirmed(monkeypatch):
         async def send_bytes(_data):
             return None
 
+        from app.services import booking_otp
+        sent_emails = []
+        monkeypatch.setattr(booking_otp, "_secret", lambda: b"x" * 32)
+        monkeypatch.setattr(booking_otp, "limit_public_request", lambda *a: True)
+        monkeypatch.setattr(booking_otp.secrets, "randbelow", lambda n: 482951)
+        monkeypatch.setattr(booking_otp, "_send_branded_email", lambda *args: sent_emails.append(args))
+
         asyncio.run(orch.run_pipeline(send_text, send_bytes))
 
         # Repeated prep-2 must ask short clarification without wiping proposal
         assert driver.tool_results[1]["result"]["data"]["message"] == "Please say 'Yes' or 'Confirmed' to finalize your visit."
+
+        assert db.scalars(select(Appointment)).all() == []
+        assert orch._booking_otp is not None
+        orch.is_active = True
+        asyncio.run(orch.confirm_booking_otp(orch._booking_otp.id, "482951", send_text))
 
         appts = db.scalars(select(Appointment)).all()
         assert len(appts) == 1
         assert appts[0].property_name == "Southpoint Court"
         assert appts[0].visiting_id.startswith("VIS-")
         assert appts[0].booking_status == "confirmed"
+        assert len(sent_emails) == 2
 
         reminders = db.scalars(select(AppointmentReminder)).all()
         assert len(reminders) == 2

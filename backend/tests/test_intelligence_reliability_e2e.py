@@ -25,6 +25,7 @@ EXCEL_PATH = str(Path(__file__).resolve().parents[2] / "BrainMagic_RealEstate_Up
 def _make_orchestrator():
     orch = object.__new__(VoiceSessionOrchestrator)
     orch.session_id = "test-e2e-reliability"
+    orch.company_id = None  # Explicit platform test context.
     orch.session_state = SessionState(session_id="test-e2e-reliability")
     orch.booking_confirmation = BookingConfirmationGate()
     orch.transcript_entries = []

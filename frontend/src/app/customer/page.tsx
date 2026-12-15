@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ProtectedRoute } from "@/components/ProtectedRoute";
+import BookingVerification, {type BookingChallengeInfo} from "@/components/BookingVerification";
 import { VisitorPass } from "@/components/VisitorPass";
 import { RobotAvatar3D } from "@/components/RobotAvatar3D";
 import { PropertyImageGallery, PropertyGalleryData } from "@/components/PropertyImageGallery";
@@ -13,6 +14,7 @@ import { clearStoredSession, getValidAccessToken, api } from "@/lib/api";
 import {
   attachRichPartToAssistantTurn,
   formatTranscriptText,
+  richPartIdentityKey,
   updateLiveTranscript,
   type LiveTranscriptMessage,
   type TranscriptRichPart,
@@ -146,6 +148,12 @@ export default function CustomerPortal() {
   const [sessionCompletedMessage, setSessionCompletedMessage] = useState<string | null>(null);
   const [conversationPdfError, setConversationPdfError] = useState<string | null>(null);
   const [siteVisitBooking, setSiteVisitBooking] = useState<any | null>(null);
+  const [bookingChallenge, setBookingChallenge] = useState<BookingChallengeInfo | null>(null);
+  const [bookingVerificationStatus, setBookingVerificationStatus] = useState("");
+  const [bookingVerificationBusy, setBookingVerificationBusy] = useState(false);
+  const [bookingNotice, setBookingNotice] = useState("");
+  const bookingMuteRef = useRef<boolean | null>(null);
+  const autoStartRef = useRef(false);
   const [propertyLocation, setPropertyLocation] = useState<any | null>(null);
   const [myPropertyVisits, setMyPropertyVisits] = useState<any[]>([]);
   const [visitsLoading, setVisitsLoading] = useState<boolean>(false);
@@ -223,7 +231,7 @@ export default function CustomerPortal() {
   const [inlineVisibleCounts, setInlineVisibleCounts] = useState<Record<string, number>>({});
   const [expandedPropertyDetails, setExpandedPropertyDetails] = useState<Record<string, boolean>>({});
   const transcriptsRef = useRef<LiveTranscriptMessage[]>([]);
-  const pendingRichPartsRef = useRef<TranscriptRichPart[]>([]);
+  const pendingRichPartsRef = useRef<Array<{ part: TranscriptRichPart; turnId?: string }>>([]);
   const [userScrolledUp, setUserScrolledUp] = useState(false);
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -369,21 +377,43 @@ export default function CustomerPortal() {
     }
   }, [transcripts, userScrolledUp]);
 
-  const attachOrQueueRichPart = (part: TranscriptRichPart) => {
+  const attachOrQueueRichPart = (part: TranscriptRichPart, targetTurnId?: string) => {
     const current = transcriptsRef.current;
+    const matchedAssistant = targetTurnId
+      ? [...current].reverse().find((m) => m.role === "assistant" && m.turnId === targetTurnId)
+      : undefined;
     const last = current[current.length - 1];
-    if (last && last.role === "assistant") {
-      const updated = attachRichPartToAssistantTurn(current, part, last.id);
+    if (matchedAssistant) {
+      const updated = attachRichPartToAssistantTurn(current, part, matchedAssistant.id, targetTurnId);
       transcriptsRef.current = updated;
       setTranscripts(updated);
       return;
     }
-    pendingRichPartsRef.current.push(part);
+    if (last && last.role === "assistant") {
+      const updated = attachRichPartToAssistantTurn(current, part, last.id, targetTurnId || last.turnId);
+      transcriptsRef.current = updated;
+      setTranscripts(updated);
+      return;
+    }
+    const partKey = richPartIdentityKey(part);
+    if (part.kind === "catalogue") {
+      // A newer search completion before assistant speech supersedes any un-spoken intermediate catalogue.
+      pendingRichPartsRef.current = pendingRichPartsRef.current.filter((queued) => queued.part.kind !== "catalogue");
+      pendingRichPartsRef.current.push({ part, turnId: targetTurnId });
+      return;
+    }
+    if (!pendingRichPartsRef.current.some((queued) => richPartIdentityKey(queued.part) === partKey)) {
+      pendingRichPartsRef.current.push({ part, turnId: targetTurnId });
+    }
   };
 
   const downloadConversationPdf = async () => {
-    const entries = transcriptsRef.current.filter((entry) => entry.text.trim().length > 0);
-    if (!entries.length) return;
+    const sourceEntries = transcriptsRef.current.length ? transcriptsRef.current : transcripts;
+    const entries = sourceEntries.filter((entry) => String(entry?.text ?? "").trim().length > 0);
+    if (!entries.length) {
+      setConversationPdfError("No conversation transcript is available to export yet.");
+      return;
+    }
     setConversationPdfError(null);
     try {
       const profile = await api.customer.getProfile().catch(() => ({} as Record<string, any>));
@@ -392,14 +422,30 @@ export default function CustomerPortal() {
         entries,
         sessionId: conversationSessionId,
         startedAt: conversationStartedAt,
-        profile,
+        profile: profile && typeof profile === "object" ? profile : {},
         fallbackName: session?.fullName || customerDisplayName,
         fallbackPhone: session?.phone,
         fallbackEmail: session?.email,
       });
       const safeReference = (conversationSessionId || "conversation").replace(/[^a-zA-Z0-9_-]/g, "_");
-      doc.save(`conversation-${safeReference}.pdf`);
-    } catch {
+      const filename = `conversation-${safeReference}.pdf`;
+      try {
+        doc.save(filename);
+      } catch {
+        const blob = doc.output("blob");
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (err) {
+      const errorName = err instanceof Error ? err.name : typeof err;
+      const errorMessage = err instanceof Error ? err.message : "unknown_pdf_error";
+      console.error("[ConversationPdfDiag] export_failed", { errorName, errorMessage, entryCount: entries.length });
       setConversationPdfError("Unable to create the conversation PDF. Please try again.");
     }
   };
@@ -409,11 +455,11 @@ export default function CustomerPortal() {
     const validToken = await getValidAccessToken();
     if (!validToken) {
       console.warn("[VoiceStartDiag] authentication_check_failed");
-      setErrorMessage("Your session has expired. Please verify with a fresh verification code to continue.");
+      setErrorMessage("Your session has expired. Please complete customer onboarding again.");
       setRobotState("ERROR");
       clearStoredSession();
       setTimeout(() => {
-        router.push("/login?expired=1");
+        router.push("/");
       }, 1500);
       return;
     }
@@ -433,6 +479,10 @@ export default function CustomerPortal() {
     setSessionWarning(null);
     setSessionCompletedMessage(null);
     setSiteVisitBooking(null);
+    setBookingChallenge(null);
+    setBookingNotice("");
+    setBookingVerificationBusy(false);
+    bookingMuteRef.current = null;
     setRobotState("CONNECTING");
     setDriverMode(null);
 
@@ -467,6 +517,17 @@ export default function CustomerPortal() {
       bargeInRmsThreshold: 0.05,
       bargeInConsecutiveFrames: 2,
       onSessionStarted: (serverCustomerName) => {
+        // A reconnected WebSocket cannot reuse an old verification challenge.
+        setBookingChallenge(null);
+        setBookingVerificationBusy(false);
+        setBookingVerificationStatus("");
+        if (bookingMuteRef.current !== null) {
+          if (!bookingMuteRef.current) {
+            voiceClientRef.current?.unmute();
+            setIsMuted(false);
+          }
+          bookingMuteRef.current = null;
+        }
         if (initWatchdogRef.current) {
           clearTimeout(initWatchdogRef.current);
           initWatchdogRef.current = null;
@@ -528,6 +589,33 @@ export default function CustomerPortal() {
           clearStoredSession();
         }
       },
+      onBookingVerification: (msg) => {
+        if (msg.type === "booking_otp_required") {
+          if (bookingMuteRef.current === null) {
+            bookingMuteRef.current = voiceClientRef.current?.getIsMuted() ?? false;
+          }
+          voiceClientRef.current?.mute();
+          setIsMuted(true);
+          setBookingChallenge(msg);
+          setBookingVerificationStatus("");
+          setBookingVerificationBusy(false);
+          setBookingNotice("");
+        } else {
+          setBookingVerificationBusy(false);
+          if (msg.status === "invalid") {
+            setBookingVerificationStatus(msg.message || "Invalid code.");
+            return;
+          }
+          setBookingChallenge(null);
+          setBookingNotice(msg.message || "");
+          setBookingVerificationStatus("");
+          if (bookingMuteRef.current === false) {
+            voiceClientRef.current?.unmute();
+            setIsMuted(false);
+          }
+          bookingMuteRef.current = null;
+        }
+      },
       onSiteVisitBooked: (booking) => {
         const raw = booking as any;
         const payload = { ...raw, ...(raw.data || {}) };
@@ -549,8 +637,8 @@ export default function CustomerPortal() {
         );
 
         const alreadyQueued = pendingRichPartsRef.current.some(
-          part => part.kind === "visitor_pass" &&
-            part.booking.visiting_id === payload.visiting_id
+          queued => queued.part.kind === "visitor_pass" &&
+            queued.part.booking.visiting_id === payload.visiting_id
         );
 
         if (!alreadyAttached && !alreadyQueued) {
@@ -568,7 +656,7 @@ export default function CustomerPortal() {
       onToolStart: (_toolName) => {
         setRobotState("THINKING");
       },
-      onToolComplete: (toolName, success, data) => {
+      onToolComplete: (toolName, success, data, turnId) => {
         const isPropertySearchTool =
           toolName === "search_properties" ||
           ((toolName === "query_active_dataset" || toolName === "query_business_dataset") && data && !data.faq_found);
@@ -591,7 +679,7 @@ export default function CustomerPortal() {
               .catch(() => setActiveOffers([]));
           }
           if (catalogue.length > 0) {
-            attachOrQueueRichPart({ kind: "catalogue", properties: catalogue, showAll: isShowAll });
+            attachOrQueueRichPart({ kind: "catalogue", properties: catalogue, showAll: isShowAll }, turnId);
           }
         }
         if ((toolName === "show_property_images" || toolName === "get_property_details") && data) {
@@ -623,7 +711,7 @@ export default function CustomerPortal() {
             || (projectId ? { project_id: projectId, project_name: data.project_name || data.Project_Name || "Selected property" } : null);
           if (property) {
             setPrimarySelectedProperty(property);
-            attachOrQueueRichPart({ kind: "property", property, gallery });
+            attachOrQueueRichPart({ kind: "property", property, gallery }, turnId);
           }
         }
         if ((toolName === "book_site_visit" || toolName === "reschedule_site_visit" || toolName === "cancel_site_visit") && success) {
@@ -650,13 +738,39 @@ export default function CustomerPortal() {
         setTranscripts(finalized);
       },
       onTranscript: (role, delta, isFinal, turnId) => {
+        if (role === "user" && isFinal) {
+          // Keep queued catalogue/property results across fragmented user speech chunks;
+          // only discard non-catalogue queued items from unrelated older turns.
+          pendingRichPartsRef.current = pendingRichPartsRef.current.filter(
+            (queued) =>
+              queued.part.kind === "catalogue" ||
+              queued.part.kind === "property" ||
+              (turnId ? queued.turnId === turnId : false),
+          );
+        }
         let updated = updateLiveTranscript(transcriptsRef.current, role, delta, isFinal, new Date(), turnId);
         if (role === "assistant" && pendingRichPartsRef.current.length) {
           const currentTurn = updated[updated.length - 1];
-          for (const part of pendingRichPartsRef.current) {
-            updated = attachRichPartToAssistantTurn(updated, part, currentTurn?.id);
+          const resolvedTurnId = turnId || currentTurn?.turnId;
+          const toAttach: Array<{ part: TranscriptRichPart; turnId?: string }> = [];
+          const remaining: Array<{ part: TranscriptRichPart; turnId?: string }> = [];
+          for (const queued of pendingRichPartsRef.current) {
+            if (
+              queued.part.kind === "catalogue" ||
+              queued.part.kind === "property" ||
+              !queued.turnId ||
+              !resolvedTurnId ||
+              queued.turnId === resolvedTurnId
+            ) {
+              toAttach.push(queued);
+            } else {
+              remaining.push(queued);
+            }
           }
-          pendingRichPartsRef.current = [];
+          for (const queued of toAttach) {
+            updated = attachRichPartToAssistantTurn(updated, queued.part, currentTurn?.id, resolvedTurnId || queued.turnId);
+          }
+          pendingRichPartsRef.current = remaining;
         }
         transcriptsRef.current = updated;
         setTranscripts(updated);
@@ -667,7 +781,19 @@ export default function CustomerPortal() {
     await client.start();
   };
 
+  // Onboarding opens the voice page and attempts to start once.
+  useEffect(() => {
+    if (!autoStartRef.current && session?.role === "customer" && new URLSearchParams(window.location.search).get("start") === "1") {
+      autoStartRef.current = true;
+      window.history.replaceState(null, "", window.location.pathname);
+      void handleStartSession();
+    }
+  }, [session?.accessToken]);
+
   const handleStopSession = () => {
+    setBookingChallenge(null);
+    setBookingVerificationBusy(false);
+    bookingMuteRef.current = null;
     if (initWatchdogRef.current) {
       clearTimeout(initWatchdogRef.current);
       initWatchdogRef.current = null;
@@ -721,7 +847,33 @@ export default function CustomerPortal() {
 
   return (
     <ProtectedRoute allowedRoles={["customer", "super_owner"]}>
-      <div className="bm-estate-world bm-voice-page">
+      <div className="bm-estate-world bm-voice-page bm-voice-fit">
+        {bookingNotice && (
+          <div role="status" className="bm-voice-notice max-w-5xl mx-auto my-3 p-3 rounded-xl border bg-white text-slate-800">
+            {bookingNotice}
+          </div>
+        )}
+        {bookingChallenge && (
+          <BookingVerification
+            key={bookingChallenge.challenge_id}
+            challenge={bookingChallenge}
+            status={bookingVerificationStatus}
+            busy={bookingVerificationBusy}
+            onSubmit={(code) => {
+              setBookingVerificationBusy(true);
+              if (!voiceClientRef.current?.sendBookingVerification(bookingChallenge.challenge_id, code)) {
+                setBookingVerificationBusy(false);
+                setBookingVerificationStatus("Connection unavailable. Please reconnect and request the visit again.");
+              }
+            }}
+            onCancel={() => {
+              if (!voiceClientRef.current?.cancelBookingVerification(bookingChallenge.challenge_id)) {
+                setBookingChallenge(null);
+                setBookingVerificationBusy(false);
+              }
+            }}
+          />
+        )}
         <div className="bm-voice-shell">
         {/* Header */}
         <div className="bm-advisor-banner">
@@ -874,7 +1026,7 @@ export default function CustomerPortal() {
                 )}
 
                 {/* Single Continuous Conversation Stream */}
-                <div className="relative mt-3">
+                <div className="relative mt-3 bm-voice-stream-layout">
                   <div
                     ref={transcriptScrollRef}
                     onScroll={(e) => {
@@ -1275,7 +1427,7 @@ export default function CustomerPortal() {
                   )}
                   {/* Bottom listening/microphone bar during active sessions */}
                   {isSessionActive && transcripts.length > 0 && (
-                    <div className="mt-3 px-4 py-2.5 rounded-xl bg-sky-50/80 border border-sky-100 flex items-center justify-between text-xs">
+                    <div className="mt-3 px-4 py-2.5 rounded-xl bg-sky-50/80 border border-sky-100 flex items-center justify-between text-xs bm-voice-listen-bar">
                       <div className="flex items-center space-x-2.5">
                         <span className={`w-2 h-2 rounded-full ${isMuted ? "bg-amber-500" : voiceState === "speaking" ? "bg-sky-500 animate-pulse" : "bg-emerald-500 animate-pulse"}`} />
                         <span className="font-semibold text-slate-700">

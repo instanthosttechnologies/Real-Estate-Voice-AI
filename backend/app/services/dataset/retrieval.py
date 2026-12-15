@@ -1,4 +1,5 @@
 import logging
+import math
 import re
 import uuid
 from datetime import date, datetime
@@ -7,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.dataset import DynamicDataset, DynamicDatasetRecord
-from app.services.dataset.manager import get_active_dataset
+from app.services.dataset.manager import get_active_dataset, build_domain_neutral_voice_summary
 
 logger = logging.getLogger("dataset_retrieval")
 
@@ -63,37 +64,31 @@ def _parse_numeric_value(val: Any) -> Optional[float]:
     Safely parses float/int from strings, currency symbols, commas, and scientific notations.
     Handles multipliers (k, m, lakh, cr) gracefully.
     """
-    if val is None:
+    if val is None or isinstance(val, bool):
         return None
     if isinstance(val, (int, float)):
-        return float(val)
-    s = str(val).strip()
-    if not s:
+        num = float(val)
+        return num if math.isfinite(num) else None
+    # Require a complete numeric value: never interpret a project ID,
+    # model name, ISO date, or number embedded in descriptive text as a price.
+    clean = re.sub(r"[\s,]", "", str(val).strip()).lower()
+    match = re.fullmatch(
+        r"(?:inr|usd|eur|gbp|rs\.?|[₹$€£])?"
+        r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?)"
+        r"(crores?|cr|lakhs?|lacs?|k|m)?", clean,
+    )
+    if not match:
         return None
-    # Clean standard punctuation & currency symbols
-    clean = re.sub(r"[\$₹€£,\s]", "", s)
-    lower = s.lower()
-    mult = 1.0
-    if "cr" in lower or "crore" in lower:
-        mult = 10000000.0
-        clean = re.sub(r"(?i)\s*(cr|crore|crores)", "", clean)
-    elif "lakh" in lower or "lac" in lower:
-        mult = 100000.0
-        clean = re.sub(r"(?i)\s*(lakh|lakhs|lac|lacs)", "", clean)
-    elif "k" in lower and not any(c in lower for c in ("bhk", "sku")):
-        mult = 1000.0
-        clean = re.sub(r"(?i)\s*k", "", clean)
-    elif "m" in lower and not any(c in lower for c in ("miles", "months")):
-        mult = 1000000.0
-        clean = re.sub(r"(?i)\s*m", "", clean)
-
-    match = re.search(r"[-+]?\d*\.?\d+", clean)
-    if match:
-        try:
-            return float(match.group()) * mult
-        except ValueError:
-            return None
-    return None
+    suffix = match.group(2) or ""
+    factor = (10_000_000 if suffix.startswith("crore") or suffix == "cr"
+              else 100_000 if suffix.startswith(("lac", "lakh"))
+              else 1_000 if suffix == "k"
+              else 1_000_000 if suffix == "m" else 1)
+    try:
+        num = float(match.group(1)) * factor
+        return num if math.isfinite(num) else None
+    except (ValueError, OverflowError):
+        return None
 
 
 def _parse_date_value(val: Any) -> Optional[datetime]:
@@ -125,9 +120,11 @@ def _evaluate_filter_condition(cell_val: Any, condition: Any) -> bool:
         return True
 
     if cell_val is None:
-        if isinstance(condition, dict) and condition.get("==") in (None, "", "null"):
-            return True
-        return False
+        # Missing values cannot satisfy an unrelated comparison or a range.
+        return (isinstance(condition, dict) and bool(condition)
+                and all(str(op).strip().lower() in ("==", "eq", "is")
+                        and target in (None, "", "null")
+                        for op, target in condition.items()))
 
     # Normalize string operators like '<= 2000000', '>= 50000', etc.
     if isinstance(condition, str):
@@ -139,6 +136,8 @@ def _evaluate_filter_condition(cell_val: Any, condition: Any) -> bool:
 
     # 1. Operator dictionary
     if isinstance(condition, dict):
+        if not condition:
+            return False
         for op, target in condition.items():
             op_norm = str(op).strip().lower()
 
@@ -194,6 +193,8 @@ def _evaluate_filter_condition(cell_val: Any, condition: Any) -> bool:
                         return False
 
             elif op_norm in ("between", "range"):
+                if not isinstance(target, (list, tuple)) or len(target) != 2:
+                    return False
                 if isinstance(target, (list, tuple)) and len(target) == 2:
                     low_num = _parse_numeric_value(target[0])
                     high_num = _parse_numeric_value(target[1])
@@ -212,10 +213,14 @@ def _evaluate_filter_condition(cell_val: Any, condition: Any) -> bool:
                             return False
 
             elif op_norm in ("in", "any_of"):
-                if isinstance(target, (list, tuple, set)):
-                    target_strs = [str(t).strip().lower() for t in target]
-                    if str(cell_val).strip().lower() not in target_strs:
-                        return False
+                if not isinstance(target, (list, tuple, set)):
+                    return False
+                target_strs = [str(t).strip().lower() for t in target]
+                if str(cell_val).strip().lower() not in target_strs:
+                    return False
+            else:
+                # Unsupported operators must never silently broaden results.
+                return False
         return True
 
     # 2. List or set (in)
@@ -232,7 +237,7 @@ def _evaluate_filter_condition(cell_val: Any, condition: Any) -> bool:
 
     cell_str = str(cell_val).strip().lower()
     target_str = str(condition).strip().lower()
-    return target_str in cell_str or cell_str in target_str
+    return bool(cell_str and target_str) and target_str in cell_str
 
 
 def _score_universal_record(
@@ -293,6 +298,8 @@ def query_universal_dataset(
     conversation_context: Optional[Dict[str, Any]] = None,
     company_id: Optional[uuid.UUID] = None,
     dataset_id: Optional[uuid.UUID] = None,
+    *,
+    allow_inactive_preview: bool = False,
 ) -> Dict[str, Any]:
     """
     Universal, domain-independent query engine for any structured business dataset.
@@ -310,7 +317,7 @@ def query_universal_dataset(
         target_dataset = db.execute(
             select(DynamicDataset).where(DynamicDataset.id == dataset_id)
         ).scalar_one_or_none()
-        if target_dataset and company_id and target_dataset.company_id != company_id:
+        if target_dataset and target_dataset.company_id != company_id:
             raise ValueError("Access denied: Dataset does not belong to authorized company tenant.")
     else:
         target_dataset = get_active_dataset(db, company_id=company_id)
@@ -330,10 +337,16 @@ def query_universal_dataset(
             f"Dataset '{target_dataset.name}' is pending administrator schema approval and cannot be queried."
         )
 
+    # Customer reads must use the currently published version; only the
+    # authorized admin preview may inspect an approved draft.
+    if not target_dataset.is_active or target_dataset.status != "active":
+        if not (allow_inactive_preview and target_dataset.status == "approved"):
+            raise ValueError("Dataset is not currently active for customer queries.")
+
     # Legacy real estate fallback mode
     is_legacy = (
         target_dataset.approved_fields is None
-        and (target_dataset.company_id is None or "real estate" in target_dataset.name.lower())
+        and target_dataset.company_id is None
     )
 
     if not is_legacy and not target_dataset.approved_fields:
@@ -348,6 +361,18 @@ def query_universal_dataset(
     domain: str = target_dataset.domain_name or "properties"
 
     approved_map = {f.lower(): f for f in approved_fields}
+
+    # Refuse unsupported operations instead of silently returning a search.
+    if intent not in {"search", "count", "aggregate", "compare", "details"}:
+        raise ValueError("Unsupported query intent.")
+    if sort_order.lower() not in {"asc", "desc"}:
+        raise ValueError("Unsupported sort order.")
+    if aggregate_op is not None and aggregate_op.lower() not in {"count", "min", "max", "avg", "sum"}:
+        raise ValueError("Unsupported aggregation operation.")
+    if aggregate_op and aggregate_op.lower() != "count" and not aggregate_field:
+        raise ValueError("Numeric aggregation requires an approved field.")
+    if intent == "aggregate" and not aggregate_op:
+        raise ValueError("Aggregation requires an operation.")
 
     # 4. Strict Whitelist Enforcement on Requested Inputs
     canonical_filters: Dict[str, Any] = {}
@@ -412,22 +437,34 @@ def query_universal_dataset(
         and _is_public_actual_project(r.raw_data or {})
     ]
     has_context_selection = False
-    if conversation_context and conversation_context.get("selected_record_id"):
+    if not record_identifiers and conversation_context and conversation_context.get("selected_record_id"):
         ctx_id = str(conversation_context["selected_record_id"]).strip().lower()
         ctx_matches = [
             r for r in candidate_records if str(r.record_identifier).strip().lower() == ctx_id
         ]
-        if ctx_matches:
-            # If user asks specific question about previously selected record
-            candidate_records = ctx_matches
-            has_context_selection = True
+        if len(ctx_matches) != 1:
+            return {
+                "found": False, "total_matches": 0, "records": [],
+                "requires_clarification": True,
+                "voice_grounding": "I cannot uniquely identify the previously selected item in the active dataset. Which item do you mean?",
+            }
+        candidate_records = ctx_matches
+        has_context_selection = True
 
     # 7. Apply Specific Record Identifiers
     if record_identifiers:
-        norm_ids = [str(i).strip().lower() for i in record_identifiers]
+        norm_ids = {str(i).strip().lower() for i in record_identifiers}
         candidate_records = [
             r for r in candidate_records if str(r.record_identifier).strip().lower() in norm_ids
         ]
+        if not norm_ids or "" in norm_ids or len(candidate_records) != len(norm_ids) or {
+            str(r.record_identifier).strip().lower() for r in candidate_records
+        } != norm_ids:
+            return {
+                "found": False, "total_matches": 0, "records": [],
+                "requires_clarification": True,
+                "voice_grounding": "I cannot uniquely identify every requested item in the active dataset. Please confirm the item names.",
+            }
 
     # 8. Apply Dynamic Multi-Field Filtering
     filtered_records: List[DynamicDatasetRecord] = []
@@ -453,7 +490,9 @@ def query_universal_dataset(
             approved_fields if not is_legacy else list(rec.raw_data.keys()),
             display_identifier=display_id,
         )
-        if score > 0 or not query_tokens or has_context_selection:
+        if score > 0 or not query_tokens or has_context_selection or record_identifiers:
+            # Explicit identities are authoritative; free text describes what to
+            # ask about those records, not an implicit identity filter.
             final_score = max(score, 10.0 if has_context_selection else 0.0)
             scored_records.append((final_score, rec))
 
@@ -477,6 +516,14 @@ def query_universal_dataset(
         scored_records.sort(key=lambda x: x[0], reverse=True)
 
     total_matches_count = len(scored_records)
+    if intent == "compare" and record_identifiers and (
+        total_matches_count != len(norm_ids) or limit < total_matches_count or total_matches_count < 2
+    ):
+        return {
+            "found": False, "total_matches": 0, "records": [],
+            "requires_clarification": True,
+            "voice_grounding": "I cannot compare every requested item with these constraints. Please confirm which items to compare.",
+        }
 
     # 11. Handle Aggregations & Counting Intent
     agg_result: Optional[Dict[str, Any]] = None
@@ -581,14 +628,17 @@ def query_universal_dataset(
         disp_val = clean_attrs.get(display_id) if display_id else None
         item_label = str(disp_val) if disp_val else rec.record_identifier
 
+        voice_summary = (rec.voice_summary if is_legacy else
+                         build_domain_neutral_voice_summary(clean_attrs, approved_fields,
+                                                            field_labels, display_id, domain))
         output_records.append({
             "record_id": rec.record_identifier,
             "display_identifier": item_label,
             "relevance_score": score,
-            "voice_summary": rec.voice_summary,
+            "voice_summary": voice_summary,
             "raw_attributes": clean_attrs,
         })
-        spoken_lines.append(rec.voice_summary)
+        spoken_lines.append(voice_summary)
 
     # 14. Handle Comparison Intent
     if intent == "compare" and len(output_records) >= 2:

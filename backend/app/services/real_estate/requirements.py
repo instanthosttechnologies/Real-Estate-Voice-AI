@@ -23,7 +23,10 @@ class ExtractedCustomerRequirements(BaseModel):
     is_budget_scale_ambiguous: bool = False
     ambiguous_budget_value: Optional[int] = None
     desired_amenities: List[str] = Field(default_factory=list)
+    excluded_amenities: List[str] = Field(default_factory=list)
     desired_nearby_facilities: List[str] = Field(default_factory=list)
+    optional_nearby_facilities: List[str] = Field(default_factory=list)
+    requirement_strength: Dict[str, str] = Field(default_factory=dict)  # field -> mandatory|prefer|removed|exclude
     asked_fields: List[str] = Field(default_factory=list)
     skipped_fields: List[str] = Field(default_factory=list)
     no_preference_fields: List[str] = Field(default_factory=list)

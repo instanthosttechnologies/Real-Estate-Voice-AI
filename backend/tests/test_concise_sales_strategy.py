@@ -52,7 +52,7 @@ def enable_demo_mode():
 # --- 1. Initial Greeting Verification ---
 
 def test_initial_greeting_exact_wording():
-    """Verify that the initial greeting matches: 'Welcome! Thank you for being here. I'm your property assistant. How can I help you?'"""
+    """Verify that the initial generic greeting matches: 'Welcome! I'm your property assistant. How can I help you today?'"""
     orch = VoiceSessionOrchestrator(
         session_id="test_greet_exact",
         driver=MockVoiceDriver(),
@@ -61,8 +61,8 @@ def test_initial_greeting_exact_wording():
         user_role="customer",
     )
     preamble = orch._build_system_preamble()
-    assert "Welcome! Thank you for being here. I'm your property assistant. How can I help you?" in preamble
-    assert "1. Initial Greeting: Always say exactly: 'Welcome! Thank you for being here. I'm your property assistant. How can I help you?'" in preamble
+    assert "Welcome! I'm your property assistant. How can I help you today?" in preamble
+    assert "1. Initial Greeting: Always say exactly: 'Welcome! I'm your property assistant. How can I help you today?'" in preamble
 
 
 def test_initial_greeting_with_customer_name():

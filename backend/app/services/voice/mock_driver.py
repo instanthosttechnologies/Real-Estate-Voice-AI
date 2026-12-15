@@ -5,6 +5,7 @@ import math
 import struct
 import uuid
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional
+from app.services import company_advisor
 from app.services.voice.base import (
     AudioFormat,
     AudioOutputPayload,
@@ -175,6 +176,13 @@ class MockVoiceDriver(VoiceDriver):
                 "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
             )
 
+        if [t.get("toolSpec", {}).get("name") for t in tools] == ["query_business_dataset"]:
+            greeting = "Welcome! How can I help you with the published catalogue today?"
+
+        if "READ-ONLY CONNECTION RECOVERY:" in prompt_preamble:
+            from app.services.voice.recovery import RECOVERY_NOTICE
+            greeting = RECOVERY_NOTICE
+
         await queue.put(
             VoiceServerEvent(
                 event_type=VoiceEventType.TRANSCRIPT_DELTA,
@@ -248,6 +256,22 @@ class MockVoiceDriver(VoiceDriver):
                     ),
                 )
             )
+            return
+
+        # Company read-only sessions advertise only the universal query tool.
+        # Do not run platform-specific mock intent detection in this mode.
+        names = {t.get("toolSpec", {}).get("name") for t in self._session_tools.get(session_id, [])}
+        if "query_business_dataset" in names and names <= {"query_business_dataset", company_advisor.TOOL_NAME}:
+            advisor = company_advisor.TOOL_NAME in names and company_advisor.explicit_advisor_request(clean_text)
+            await queue.put(VoiceServerEvent(
+                event_type=VoiceEventType.TOOL_USE_REQUEST,
+                session_id=session_id,
+                tool_request_payload=ToolUseRequestPayload(
+                    tool_name=company_advisor.TOOL_NAME if advisor else "query_business_dataset",
+                    tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
+                    arguments={} if advisor else {"query": clean_text},
+                ),
+            ))
             return
 
         # 3. Conversational intent detection for natural simulation
@@ -543,6 +567,9 @@ class MockVoiceDriver(VoiceDriver):
                         reply = "इस शहर और श्रेणी में कोई प्रकाशित, सत्यापित लिस्टिंग नहीं मिली।"
                     else:
                         reply = data.get("voice_grounding") or "I couldn't find any published, verified listings matching those details."
+            elif tool_name == "query_business_dataset" and {t.get("toolSpec", {}).get("name") for t in self._session_tools.get(session_id, [])} <= {"query_business_dataset", company_advisor.TOOL_NAME}:
+                reply = data.get("voice_grounding") if data.get("found") else "No matching information is available in the published catalogue."
+                reply = reply or "Please clarify the catalogue information you need."
             elif tool_name == "show_property_images":
                 reply = "ज़रूर, ये रही तस्वीरें।" if is_hindi else "Sure, here are the pictures."
             elif tool_name == "get_property_price":
@@ -591,11 +618,13 @@ class MockVoiceDriver(VoiceDriver):
                     reply = "यह केवल एक सिमुलेशन था; आपकी विज़िट सेव या कन्फर्म नहीं हुई है।" if is_hindi else "This was only a simulation; your site visit was not saved or confirmed."
                 else:
                     reply = data.get("spoken_confirmation") or "Your site visit has been saved and confirmed."
-            elif tool_name in ["transfer_to_human", "request_human_handoff"]:
-                reply = (
-                    f"मैंने आपकी प्राथमिकता टिकट #{data.get('handoff_ticket_id', data.get('ticket_id', 'QUEUED'))} दर्ज कर दी है। वरिष्ठ सलाहकार आपसे संपर्क करेंगे।" if is_hindi else
-                    f"I have logged a priority handoff ticket #{data.get('handoff_ticket_id', data.get('ticket_id', 'QUEUED'))}. A senior property specialist will follow up with you directly."
-                )
+            elif tool_name in ["transfer_to_human", "request_human_handoff", company_advisor.TOOL_NAME]:
+                ticket = data.get("handoff_ticket_id")
+                if data.get("saved") is not True or not ticket:
+                    reply = "आपका अनुरोध सहेजा नहीं गया है।" if is_hindi else "Your handoff request was not saved."
+                else:
+                    reply = (f"आपका अनुरोध टिकट #{ticket} के साथ दर्ज किया गया है। संपर्क की पुष्टि नहीं हुई है।" if is_hindi else
+                             f"Your request was recorded with ticket #{ticket}. A callback has not been confirmed.")
             else:
                 reply = f"अनुरोध निष्पादित: {json.dumps(data)[:200]}" if is_hindi else f"I have executed the request. Details: {json.dumps(data)[:200]}"
 

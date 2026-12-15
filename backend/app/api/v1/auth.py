@@ -136,6 +136,7 @@ def _customer_session_claims(
             claims.get("role") == "customer"
             and claims.get("is_verified") is False
             and claims.get("sub") == str(customer_id)
+            and claims.get("guest_onboarding") is not True
         )
         if not valid:
             raise ValueError("Invalid customer onboarding session")
@@ -186,12 +187,25 @@ def _customer_token(customer: Customer, verified: bool) -> str:
         # A fresh, unpredictable identifier binds the OTP challenge to this
         # particular onboarding token, rather than any token for the account.
         claims["otp_session"] = str(uuid.uuid4())
+        claims["guest_onboarding"] = True
     return create_access_token(data=claims)
 
 
 # ============================================================
 # 1. CUSTOMER ONBOARDING
 # ============================================================
+
+_ONBOARD_IDEMPOTENCY_LOCK = None
+_ONBOARD_IDEMPOTENCY: dict[tuple[str, str], tuple[float, CustomerSessionResponse]] = {}
+
+
+def _get_onboard_lock():
+    global _ONBOARD_IDEMPOTENCY_LOCK
+    if _ONBOARD_IDEMPOTENCY_LOCK is None:
+        import threading
+        _ONBOARD_IDEMPOTENCY_LOCK = threading.Lock()
+    return _ONBOARD_IDEMPOTENCY_LOCK
+
 
 @router.post(
     "/customer-session",
@@ -203,44 +217,32 @@ def onboard_customer(
     db: Session = Depends(get_db),
     req: Request = None,
 ):
-    """Start an unverified onboarding session without leaking stored PII."""
-    clean_phone = request.phone
+    """Start an unverified onboarding session (new or existing email-only) without leaking stored PII."""
+    mode = getattr(request, "onboarding_mode", "new") or "new"
+    clean_phone = (request.phone or "").strip() if mode == "new" else ""
     clean_email = request.email.strip().lower()
-    clean_name = request.full_name.strip()
+    clean_name = (request.full_name or "").strip() if mode == "new" else ""
+    from app.services.booking_otp import limit_public_request
+    client_ip = req.client.host if req and req.client else "unknown"
+    submission_id = (getattr(request, "submission_id", None) or "").strip()
+    if submission_id:
+        import time
+        now_m = time.monotonic()
+        with _get_onboard_lock():
+            expired = [k for k, (ts, _) in _ONBOARD_IDEMPOTENCY.items() if now_m - ts > 120.0]
+            for k in expired:
+                _ONBOARD_IDEMPOTENCY.pop(k, None)
+            cached = _ONBOARD_IDEMPOTENCY.get((client_ip, submission_id))
+            if cached and now_m - cached[0] <= 120.0:
+                return cached[1]
+    if not limit_public_request("onboard:" + client_ip, 30, 60):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again shortly.")
 
-    # Never resolve by email OR phone alone: doing so could bind a claimant to
-    # an unrelated existing account if the two identifiers disagree.
-    phone_candidates = _phone_lookup_candidates(clean_phone)
-    by_phone_matches = db.execute(
-        select(Customer).where(Customer.phone.in_(phone_candidates))
-    ).scalars().all()
-    by_phone = by_phone_matches[0] if len(by_phone_matches) == 1 else None
-    by_email_matches = db.execute(
-        select(Customer).where(func.lower(func.trim(Customer.email)) == clean_email)
-    ).scalars().all()
-    by_email = by_email_matches[0] if len(by_email_matches) == 1 else None
-
-    if (len(by_phone_matches) > 1
-            or len(by_email_matches) > 1
-            or (by_phone and (by_phone.email or "").strip().lower() != clean_email)
-            or (by_email and _phone_identity(by_email.phone) != _phone_identity(clean_phone))
-            or (by_phone and by_email and by_phone.id != by_email.id)):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="These contact details cannot be used together. Contact support.",
-        )
-
-    customer = by_phone or by_email
-    if customer is None:
-        customer = Customer(
-            full_name=clean_name,
-            phone=clean_phone,
-            email=clean_email,
-            is_verified=False,
-        )
-        db.add(customer)
-        db.commit()
-        db.refresh(customer)
+    # A visitor is a new independent identity on every onboarding, never a lookup/merge of old PII.
+    customer = Customer(full_name=clean_name, phone=clean_phone, email=clean_email, is_verified=False)
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
 
     token = _customer_token(customer, verified=False)
     client_ip = req.client.host if req and getattr(req, "client", None) else None
@@ -252,21 +254,28 @@ def onboard_customer(
         resource_type="customer",
         resource_id=str(customer.id),
         ip_address=client_ip,
-        meta_info={"phone_suffix": clean_phone[-4:], "is_verified": False},
+        meta_info={"mode": mode, "phone_suffix": clean_phone[-4:] if clean_phone else "", "is_verified": False},
     )
 
-    return CustomerSessionResponse(
+    resp = CustomerSessionResponse(
         access_token=token,
         token_type="bearer",
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         customer_id=customer.id,
-        # Only echo the caller's input, NEVER the existing DB profile details.
+        # Only echo the caller's input, NEVER existing DB profile details.
         full_name=clean_name,
         phone=clean_phone,
         email=clean_email,
         role="customer",
         is_verified=False,
     )
+    if submission_id:
+        import time
+        with _get_onboard_lock():
+            if len(_ONBOARD_IDEMPOTENCY) >= 5000:
+                _ONBOARD_IDEMPOTENCY.clear()
+            _ONBOARD_IDEMPOTENCY[(req.client.host if req and req.client else "unknown", submission_id)] = (time.monotonic(), resp)
+    return resp
 
 
 @router.post("/development-session", status_code=status.HTTP_200_OK)

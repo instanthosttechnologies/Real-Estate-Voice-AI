@@ -445,7 +445,7 @@ export const api = {
       return res.json();
     },
 
-    async customerOnboard(data: { full_name: string; phone: string; email: string }) {
+    async customerOnboard(data: { onboarding_mode?: "new" | "existing"; full_name?: string; phone?: string; email: string; submission_id?: string }) {
       let res: Response;
       try {
         res = await fetch(`${API_BASE}/auth/customer-session`, {

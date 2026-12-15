@@ -90,7 +90,7 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "when a successful booking result has already been returned. "
         "Only announce success when saved and booking_confirmed "
         "are both true. "
-        "Never promise later external verification. "
+        "A verbal yes only approves the proposal. If otp_required is true or status is otp_required, ask the customer to use the secure verification window. Never request the code in normal speech. "
         "Reject duplicate active visits to the same property. "
         "Different properties may be booked by the same customer "
         "at the same date and time."
@@ -106,11 +106,11 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "Cancel an existing site visit appointment and record the cancellation reason."
     ),
     "transfer_to_human": (
-        "Queue an internal escalation ticket for a human property specialist callback. "
-        "Does not bridge a live phone call; queues an urgent callback ticket."
+        "Record an internal escalation request for human review. "
+        "Does not send a notification, guarantee a callback or bridge a live phone call."
     ),
     "request_human_handoff": (
-        "Alias for transfer_to_human. Queues an urgent escalation ticket for human specialist follow-up."
+        "Alias for transfer_to_human. Records an internal escalation request for human review."
     ),
 }
 
@@ -232,5 +232,75 @@ def get_agent_tools_spec(active_dataset: Optional[Any] = None) -> List[Dict[str,
             }
         }
         tools_spec.append(tool_def)
+
+    tools_spec.append(
+        {
+            "toolSpec": {
+                "name": "get_session_preferences",
+                "description": (
+                    "Retrieve the customer's authoritative original (initial) requirements, "
+                    "current active preferences, previous search requirements, removed restrictions, "
+                    "compared/recommended properties, image history, or explicitly restore original requirements. "
+                    "Always call this tool before answering memory/preference questions. Never guess from memory."
+                ),
+                "inputSchema": {
+                    "json": {
+                        "type": "object",
+                        "properties": {
+                            "scope": {
+                                "type": "string",
+                                "description": (
+                                    "Which memory view to retrieve: 'original', 'current', 'previous', "
+                                    "'removed', 'compared', 'recommended', 'images', 'restore_original', or 'all'."
+                                ),
+                                "enum": [
+                                    "original",
+                                    "current",
+                                    "previous",
+                                    "removed",
+                                    "compared",
+                                    "recommended",
+                                    "images",
+                                    "restore_original",
+                                    "all",
+                                ],
+                            }
+                        },
+                        "required": [],
+                    }
+                },
+            }
+        }
+    )
+    tools_spec.append(
+        {
+            "toolSpec": {
+                "name": "resolve_customer_correction",
+                "description": (
+                    "Handle customer corrections such as 'you missed the third property', "
+                    "'that price is incorrect', 'i asked for all villas', 'you forgot my original requirements', "
+                    "'that is not what I asked', or 'show me the remaining options'. "
+                    "Rechecks authoritative dataset and session memory before replying."
+                ),
+                "inputSchema": {
+                    "json": {
+                        "type": "object",
+                        "properties": {
+                            "disputed_claim": {
+                                "type": "string",
+                                "description": "The customer's correction or disputed statement.",
+                            },
+                            "correction_area": {
+                                "type": "string",
+                                "description": "Area of correction: 'comparison', 'search', 'price', 'details', 'memory', 'images', or 'general'.",
+                                "enum": ["comparison", "search", "price", "details", "memory", "images", "general"],
+                            },
+                        },
+                        "required": ["disputed_claim"],
+                    }
+                },
+            }
+        }
+    )
 
     return tools_spec

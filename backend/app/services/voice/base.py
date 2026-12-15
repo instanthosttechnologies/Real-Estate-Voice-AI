@@ -29,6 +29,7 @@ class AudioOutputPayload:
     sample_rate: int = 24000
     channels: int = 1
     format: str = "pcm_s16le"
+    turn_id: Optional[str] = None
 
 
 @dataclass

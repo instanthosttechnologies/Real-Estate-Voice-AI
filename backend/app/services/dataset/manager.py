@@ -1,4 +1,7 @@
 import hashlib
+import copy
+import threading
+from functools import wraps
 import json
 import logging
 import re
@@ -9,12 +12,35 @@ from sqlalchemy import desc, func, select, update
 from sqlalchemy.orm import Session
 
 from app.db.base import utc_now
-from app.models.company import Company
 from app.models.dataset import DynamicDataset, DynamicDatasetRecord
 from app.schemas.dataset import DatasetApprovalRequest
 from app.services.dataset.inspector import inspect_dataset_workbook
 
 logger = logging.getLogger("dataset_manager")
+
+# Dataset writes share a process lock (including SQLite StaticPool users).
+# A scoped no-op UPDATE additionally reserves the existing namespace rows
+# until transaction end for independent database connections. This is not a
+# schema-level uniqueness constraint; all publication writers must use it.
+_publication_lock = threading.RLock()
+
+
+def _serialize_publication(fn):
+    @wraps(fn)
+    def wrapped(db, dataset_id, company_id=None, *args, **kwargs):
+        with _publication_lock:
+            try:
+                db.execute(
+                    update(DynamicDataset)
+                    .where(DynamicDataset.company_id == company_id)
+                    .values(is_active=DynamicDataset.is_active)
+                    .execution_options(synchronize_session=False)
+                )
+                return fn(db, dataset_id, company_id, *args, **kwargs)
+            except BaseException:
+                db.rollback()
+                raise
+    return wrapped
 
 
 def _normalize_string(val: Any) -> str:
@@ -118,12 +144,7 @@ def upload_and_import_dataset(
     """
     file_hash = hashlib.sha256(file_bytes).hexdigest()
 
-    # Resolve company fallback for test/single-tenant backward compatibility
-    if company_id is None:
-        first_comp = db.execute(select(Company)).scalars().first()
-        if first_comp:
-            company_id = first_comp.id
-
+    # None is the platform namespace, never an arbitrary company.
     # 1. Domain-agnostic inspection
     inspection = inspect_dataset_workbook(file_bytes, filename)
     meta = inspection["metadata_registry"]
@@ -208,6 +229,7 @@ def upload_and_import_dataset(
     return dataset
 
 
+@_serialize_publication
 def approve_dataset_schema(
     db: Session,
     dataset_id: uuid.UUID,
@@ -225,15 +247,15 @@ def approve_dataset_schema(
     - Unapproved fields are completely stripped from search tokens and voice summaries.
     - Sets dataset status to 'approved'.
     """
-    stmt = select(DynamicDataset).where(DynamicDataset.id == dataset_id)
-    if company_id is not None:
-        stmt = stmt.where(DynamicDataset.company_id == company_id)
-    dataset = db.execute(stmt).scalar_one_or_none()
+    stmt = select(DynamicDataset).where(
+        DynamicDataset.id == dataset_id, DynamicDataset.company_id == company_id
+    )
+    dataset = db.execute(stmt.execution_options(populate_existing=True)).scalar_one_or_none()
 
     if not dataset:
         raise ValueError(f"Dataset {dataset_id} not found for this authorized company.")
 
-    meta = dataset.metadata_registry or {}
+    meta = copy.deepcopy(dataset.metadata_registry or {})
     primary_sheet = dataset.primary_sheet
     sheet_meta = meta.get("worksheets", {}).get(primary_sheet, {})
     available_cols = [c["column_name"] for c in sheet_meta.get("columns", [])]
@@ -257,7 +279,13 @@ def approve_dataset_schema(
     dataset.display_identifier = approval.display_identifier
     dataset.domain_name = approval.domain_name
     dataset.welcome_greeting = approval.welcome_greeting
-    dataset.status = "approved"
+    # Re-approval must not unpublish the current version or erase history.
+    if dataset.is_active:
+        dataset.status = "active"
+    elif dataset.activated_at is not None and dataset.status in ("active", "archived", "rolled_back"):
+        dataset.status = "rolled_back" if dataset.status == "rolled_back" else "archived"
+    else:
+        dataset.status = "approved"
 
     # Store approved schema in metadata_registry
     meta["approved_schema"] = {
@@ -286,8 +314,8 @@ def approve_dataset_schema(
             display_identifier=approval.display_identifier,
             domain_name=approval.domain_name,
         )
-        if approval.display_identifier in rec.raw_data:
-            rec.record_identifier = str(rec.raw_data[approval.display_identifier])[:255]
+        identifier = rec.raw_data.get(approval.display_identifier)
+        rec.record_identifier = (str(identifier).strip() if identifier is not None else "")[:255] or f"row_{rec.row_index}"
 
     db.commit()
     db.refresh(dataset)
@@ -298,6 +326,7 @@ def approve_dataset_schema(
     return dataset
 
 
+@_serialize_publication
 def activate_dataset(
     db: Session,
     dataset_id: uuid.UUID,
@@ -311,18 +340,12 @@ def activate_dataset(
     - Company A's activation NEVER touches or deactivates Company B's datasets.
     - Fails if the dataset status is 'pending_approval' (cannot activate unreviewed schema).
     """
-    if company_id is None:
-        target = db.get(DynamicDataset, dataset_id)
-        if not target:
-            raise ValueError(f"Dataset {dataset_id} not found.")
-        company_id = target.company_id
-    else:
-        target = db.execute(
-            select(DynamicDataset).where(
-                DynamicDataset.id == dataset_id,
-                DynamicDataset.company_id == company_id,
-            )
-        ).scalar_one_or_none()
+    target = db.execute(
+        select(DynamicDataset).where(
+            DynamicDataset.id == dataset_id,
+            DynamicDataset.company_id == company_id,
+        ).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
 
     if not target:
         raise ValueError(f"Dataset {dataset_id} not found for this authorized company.")
@@ -333,17 +356,18 @@ def activate_dataset(
         )
 
     # 1. Deactivate existing active datasets belonging ONLY to this company
-    deact_stmt = update(DynamicDataset).where(DynamicDataset.is_active == True)
+    deact_stmt = update(DynamicDataset).where(DynamicDataset.is_active == True, DynamicDataset.id != dataset_id)
     if company_id is not None:
         deact_stmt = deact_stmt.where(DynamicDataset.company_id == company_id)
     else:
         deact_stmt = deact_stmt.where(DynamicDataset.company_id.is_(None))
-    db.execute(deact_stmt.values(is_active=False))
+    db.execute(deact_stmt.values(is_active=False, status="archived"))
 
     # 2. Activate target dataset
+    if not target.is_active or target.activated_at is None:
+        target.activated_at = datetime.now(timezone.utc)
     target.is_active = True
     target.status = "active"
-    target.activated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(target)
 
@@ -353,6 +377,7 @@ def activate_dataset(
     return target
 
 
+@_serialize_publication
 def rollback_dataset(
     db: Session,
     dataset_id: uuid.UUID,
@@ -362,36 +387,36 @@ def rollback_dataset(
     Rolls back an active dataset and reverts to the previously approved version
     within the authorized company boundary.
     """
-    if company_id is None:
-        target = db.get(DynamicDataset, dataset_id)
-        if not target:
-            raise ValueError(f"Dataset {dataset_id} not found.")
-        company_id = target.company_id
-    else:
-        target = db.execute(
-            select(DynamicDataset).where(
-                DynamicDataset.id == dataset_id,
-                DynamicDataset.company_id == company_id,
-            )
-        ).scalar_one_or_none()
+    target = db.execute(
+        select(DynamicDataset).where(
+            DynamicDataset.id == dataset_id,
+            DynamicDataset.company_id == company_id,
+        ).execution_options(populate_existing=True)
+    ).scalar_one_or_none()
 
     if not target:
         raise ValueError(f"Dataset {dataset_id} not found for this authorized company.")
 
-    target.is_active = False
-    target.status = "rolled_back"
+    if not target.is_active or target.status != "active":
+        raise ValueError("Only the currently active dataset can be rolled back.")
 
-    # Find previous approved or active version of dataset within the same company
+    # Find a previously published version, never an approved but unpublished draft.
     prev_stmt = select(DynamicDataset).where(
         DynamicDataset.id != dataset_id,
-        DynamicDataset.status.in_(["approved", "active", "archived"]),
+        DynamicDataset.status.in_(["active", "archived"]),
+        DynamicDataset.is_active == False,
+        DynamicDataset.activated_at.is_not(None),
     )
     if company_id is not None:
         prev_stmt = prev_stmt.where(DynamicDataset.company_id == company_id)
     else:
         prev_stmt = prev_stmt.where(DynamicDataset.company_id.is_(None))
-    prev = db.execute(prev_stmt.order_by(desc(DynamicDataset.version))).scalars().first()
+    prev = db.execute(prev_stmt.order_by(
+        desc(DynamicDataset.activated_at), desc(DynamicDataset.created_at), DynamicDataset.id
+    )).scalars().first()
 
+    target.is_active = False
+    target.status = "rolled_back"
     reverted_to = None
     if prev:
         prev.is_active = True
@@ -419,9 +444,9 @@ def get_active_dataset(
     """
     Retrieves the currently active dataset.
     If company_id is provided, strictly filters by company.
-    If company_id is None, returns the first active dataset (backward compatibility).
+    If company_id is None, retrieves only platform-owned datasets.
     """
-    stmt = select(DynamicDataset).where(DynamicDataset.is_active == True)
-    if company_id:
-        stmt = stmt.where(DynamicDataset.company_id == company_id)
+    stmt = select(DynamicDataset).where(
+        DynamicDataset.is_active == True, DynamicDataset.company_id == company_id
+    )
     return db.execute(stmt).scalars().first()

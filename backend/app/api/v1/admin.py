@@ -29,6 +29,26 @@ from app.schemas.admin import (
 router = APIRouter(prefix="/admin", tags=["Admin Portal"])
 
 
+class CompanyAdvisorRequestItem(BaseModel):
+    ticket_id: str
+    recorded_at: datetime
+    requester_user_id: uuid.UUID
+    status: str
+    notification_sent: bool
+
+
+@router.get("/company-advisor-requests", response_model=list[CompanyAdvisorRequestItem])
+def get_company_advisor_requests(
+    limit: int = Query(50, ge=1, le=100),
+    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    db: Session = Depends(get_db),
+):
+    from app.services.company_advisor import list_requests
+    if current_user.company_id is None:
+        raise HTTPException(status_code=403, detail="A company-scoped staff account is required.")
+    return list_requests(db, current_user.company_id, limit)
+
+
 def format_seconds_to_duration(seconds: int) -> str:
     """Formats an integer number of seconds into human-readable duration."""
     if seconds <= 0:

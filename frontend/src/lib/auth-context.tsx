@@ -16,7 +16,7 @@ interface AuthContextType {
   isLoading: boolean;
   developmentAutoLogin: () => Promise<boolean>;
   login: (email: string, pass: string, isAdminLogin?: boolean) => Promise<UserSession>;
-  customerOnboard: (fullName: string, phone: string, email: string) => Promise<UserSession>;
+  customerOnboard: (fullName: string, phone: string, email: string, mode?: "new" | "existing", submissionId?: string) => Promise<UserSession>;
   requestOtp: (phone?: string, channel?: "email" | "sms", token?: string) => Promise<OtpDeliveryResponse>;
   readDevelopmentOtp: (token?: string) => Promise<string>;
   verifyOtp: (otpCode: string, phone?: string, channel?: "email" | "sms", token?: string) => Promise<UserSession>;
@@ -79,8 +79,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return userSession;
   };
 
-  const customerOnboard = async (fullName: string, phone: string, email: string): Promise<UserSession> => {
-    const data = await api.auth.customerOnboard({ full_name: fullName, phone, email });
+  const customerOnboard = async (fullName: string, phone: string, email: string, mode: "new" | "existing" = "new", submissionId?: string): Promise<UserSession> => {
+    const data = await api.auth.customerOnboard({
+      onboarding_mode: mode,
+      full_name: mode === "new" ? fullName : undefined,
+      phone: mode === "new" ? phone : undefined,
+      email,
+      submission_id: submissionId,
+    });
     const userSession: UserSession = {
       userId: data.customer_id,
       customerId: data.customer_id,

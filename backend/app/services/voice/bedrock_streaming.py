@@ -538,6 +538,7 @@ class BedrockNovaSonicParser:
             try:
                 audio_bytes = base64.b64decode(raw_b64)
                 sample_rate = audio_info.get("sampleRateHertz", 24000)
+                origin_turn_id = str(audio_info.get("contentName") or audio_info.get("completionId") or "").strip() or None
                 return VoiceServerEvent(
                     event_type=VoiceEventType.AUDIO_OUTPUT,
                     session_id=session_id,
@@ -546,6 +547,7 @@ class BedrockNovaSonicParser:
                         sample_rate=sample_rate,
                         channels=1,
                         format="pcm_s16le",
+                        turn_id=origin_turn_id,
                     ),
                 )
             except Exception as e:

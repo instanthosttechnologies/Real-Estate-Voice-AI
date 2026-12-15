@@ -20,6 +20,7 @@ const suites = [
   path.join(__dirname, "stage8_4_voice_lifecycle.test.mjs"),
   path.join(__dirname, "conversation_pdf.test.mjs"),
   path.join(__dirname, "p0_voice_audio_playback_recovery.test.mjs"),
+  path.join(__dirname, "phase14_voice_lifecycle.test.mjs"),
 ];
 
 let allPassed = true;

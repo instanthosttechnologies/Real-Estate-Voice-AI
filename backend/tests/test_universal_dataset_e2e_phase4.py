@@ -414,6 +414,7 @@ def test_nova_sonic_offline_orchestrator_integration(tenant_fixture):
         session_id=session_id,
         driver=mock_driver,
         db=db,
+        company_id=comp_a.id,
     )
 
     sys_prompt = orchestrator._build_system_preamble()

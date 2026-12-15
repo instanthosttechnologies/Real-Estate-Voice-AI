@@ -254,6 +254,8 @@ def create_appointment(
     idempotency key support, and automatic 24h / 1h admin reminder scheduling.
     """
     actor_type, actor_obj = actor
+    if actor_type == "customer":
+        raise HTTPException(status_code=403, detail="Confirm your visit using the booking verification code in the voice assistant.")
     try:
         return svc_book_appointment(
             db,
@@ -301,6 +303,8 @@ def reschedule_appointment(
     Reschedules an appointment to a new date and time slot, preserving Visiting ID and updating reminders.
     """
     actor_type, actor_obj = actor
+    if actor_type == "customer":
+        raise HTTPException(status_code=403, detail="Confirm your visit using the booking verification code in the voice assistant.")
     try:
         return svc_reschedule_appointment(
             db,
@@ -329,6 +333,8 @@ def cancel_appointment(
     Cancels an appointment, marks status as 'cancelled', and cancels future reminders.
     """
     actor_type, actor_obj = actor
+    if actor_type == "customer":
+        raise HTTPException(status_code=403, detail="Confirm your visit using the booking verification code in the voice assistant.")
     try:
         return svc_cancel_appointment(
             db,

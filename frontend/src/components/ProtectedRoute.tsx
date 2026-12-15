@@ -16,7 +16,7 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
 
   useEffect(() => {
     if (!isLoading && !session) {
-      router.push("/login");
+      router.push(allowedRoles.includes("customer") ? "/" : "/login");
     }
   }, [session, isLoading, router]);
 

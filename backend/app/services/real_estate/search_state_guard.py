@@ -13,6 +13,17 @@ def build_authoritative_list_arguments(
 
     low = str(utterance or "").strip().lower()
 
+    budget_reset_requested = bool(
+        re.search(
+            r"\b(?:"
+            r"(?:without|no|don['\u2019]?t\s+have|remove|clear|drop|ignore)\s+(?:any\s+)?budget(?:\s+(?:limits?|restrictions?|caps?|constraints?))?|"
+            r"budget\s+(?:doesn['\u2019]?t|does\s+not)\s+matter|"
+            r"any\s+budget"
+            r")\b",
+            low,
+        )
+    )
+
     reset_requested = bool(
         re.search(
             r"\b(?:"
@@ -119,19 +130,20 @@ def build_authoritative_list_arguments(
             "configuration_type",
         )
 
-    add(
-        "max_budget",
-        float(req.budget_max)
-        if req.budget_max is not None else None,
-        "budget_max",
-    )
+    if not budget_reset_requested:
+        add(
+            "max_budget",
+            float(req.budget_max)
+            if req.budget_max is not None else None,
+            "budget_max",
+        )
 
-    add(
-        "min_budget",
-        float(req.budget_min)
-        if req.budget_min is not None else None,
-        "budget_min",
-    )
+        add(
+            "min_budget",
+            float(req.budget_min)
+            if req.budget_min is not None else None,
+            "budget_min",
+        )
 
     add(
         "min_carpet_area",

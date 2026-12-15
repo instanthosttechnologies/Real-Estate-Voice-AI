@@ -12,7 +12,7 @@ export function Navbar() {
   const pathname = usePathname();
   // The public welcome and OTP steps draw their own reference-matched header.
   // Keep the unverified customer's one-time-code flow unobscured.
-  if (!session || (session.role === "customer" && !session.isVerified)) return null;
+  if (!session || pathname === "/" || (session.role === "customer" && pathname !== "/customer")) return null;
 
   const label = {
     customer: "Customer Portal",

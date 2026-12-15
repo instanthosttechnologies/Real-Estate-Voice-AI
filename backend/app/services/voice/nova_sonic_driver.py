@@ -444,6 +444,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
             return
 
         session_meta = self._active_sessions[session_id]
+        if session_meta.get("lifecycle_phase") in {"error", "closed", "renewing"}:
+            return
         connection: Optional[BedrockStreamConnection] = session_meta.get("connection")
 
         # Rate matching / resampling if incoming format differs from configured stream input rate
@@ -481,7 +483,10 @@ class AmazonNovaSonicDriver(VoiceDriver):
         else:
             logger.debug(f"Offline mode: buffered {len(audio_bytes)} audio bytes for session {session_id}")
 
-    async def send_text_input(self, session_id: str, text: str) -> None:
+    async def send_booking_notice(self, session_id: str, notice: str) -> None:
+        await self.send_text_input(session_id, "Server booking notice (verified by application): " + notice + " Speak only the customer-facing status once. Do not call another tool.", echo=False)
+
+    async def send_text_input(self, session_id: str, text: str, *, echo: bool = True) -> None:
         """Sends user text into the Amazon Nova 2.5 Sonic session."""
         if session_id not in self._session_queues:
             raise ValueError(f"Session {session_id} not initialized.")
@@ -491,47 +496,56 @@ class AmazonNovaSonicDriver(VoiceDriver):
         prompt_name = session_meta.get("prompt_name", f"prompt_{session_id}")
         content_name = f"user_text_{uuid.uuid4().hex[:8]}"
 
-        # 1. Echo user transcript to client
-        queue = self._session_queues[session_id]
-        await queue.put(
-            VoiceServerEvent(
-                event_type=VoiceEventType.TRANSCRIPT_DELTA,
-                session_id=session_id,
-                transcript_payload=TranscriptDeltaPayload(
-                    role="user",
-                    delta=text.strip(),
-                    is_final=True,
-                ),
+        if echo:
+            # 1. Echo user transcript to client
+            queue = self._session_queues[session_id]
+            await queue.put(
+                VoiceServerEvent(
+                    event_type=VoiceEventType.TRANSCRIPT_DELTA,
+                    session_id=session_id,
+                    transcript_payload=TranscriptDeltaPayload(
+                        role="user",
+                        delta=text.strip(),
+                        is_final=True,
+                    ),
+                )
             )
-        )
 
         # 2. Forward to Bedrock stream if connected
         if connection:
-            await connection.send_event({
-                "event": {
-                    "contentStart": {
-                        "promptName": prompt_name,
-                        "contentName": content_name,
-                        "type": "TEXT",
-                        "role": "USER",
+            async def send_sequence():
+                await connection.send_event({
+                    "event": {
+                        "contentStart": {
+                            "promptName": prompt_name,
+                            "contentName": content_name,
+                            "type": "TEXT",
+                            "role": "USER",
+                        }
                     }
-                }
-            })
-            await connection.send_event(
-                BedrockNovaSonicSerializer.serialize_text_input(
-                    prompt_name=prompt_name,
-                    content_name=content_name,
-                    text=text,
+                })
+                await connection.send_event(
+                    BedrockNovaSonicSerializer.serialize_text_input(
+                        prompt_name=prompt_name,
+                        content_name=content_name,
+                        text=text,
+                    )
                 )
-            )
-            await connection.send_event(
-                BedrockNovaSonicSerializer.serialize_content_end(
-                    prompt_name=prompt_name,
-                    content_name=content_name,
+                await connection.send_event(
+                    BedrockNovaSonicSerializer.serialize_content_end(
+                        prompt_name=prompt_name,
+                        content_name=content_name,
+                    )
                 )
-            )
-            session_meta["last_interactive_event_at"] = datetime.now(timezone.utc)
-            session_meta["last_sent_event"] = "textInput"
+                session_meta["last_interactive_event_at"] = datetime.now(timezone.utc)
+                session_meta["last_sent_event"] = "textInput"
+
+            lock = session_meta.get("stream_lock")
+            if lock:
+                async with lock:
+                    await send_sequence()
+            else:
+                await send_sequence()
 
     async def send_tool_result(
         self,
@@ -548,6 +562,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
             raise ValueError(f"Session {session_id} not initialized.")
 
         session_meta = self._active_sessions[session_id]
+        if session_meta.get("lifecycle_phase") in {"error", "closed", "renewing"}:
+            return
         connection: Optional[BedrockStreamConnection] = session_meta.get("connection")
         prompt_name = session_meta["prompt_name"]
 

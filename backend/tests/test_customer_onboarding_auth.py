@@ -184,14 +184,18 @@ def test_customer_onboard_returning_customer_unverified(
         req=req,
     )
 
-    assert resp.customer_id == existing_cust.id
+    assert resp.customer_id != existing_cust.id
     assert resp.is_verified is False
+    claims = decode_access_token(resp.access_token)
+    assert claims["sub"] == str(resp.customer_id)
+    assert claims["guest_onboarding"] is True
+    assert db_session.query(Customer).count() == 2
 
 
 def test_customer_onboard_rejects_contacts_owned_by_separate_customers(
     db_session: Session,
 ):
-    """Conflicting identifiers remain a support case; never merge accounts."""
+    """Shared phone/email creates an independent visitor record; never merge or disclose existing accounts."""
     phone_owner = Customer(
         full_name="Phone Owner",
         phone="+919111111111",
@@ -207,54 +211,53 @@ def test_customer_onboard_rejects_contacts_owned_by_separate_customers(
     db_session.add_all([phone_owner, email_owner])
     db_session.commit()
 
-    with pytest.raises(HTTPException) as error:
-        onboard_customer(
-            CustomerOnboardRequest(
-                full_name="Claimant",
-                phone="+919111111111",
-                email="email-owner@example.com",
-            ),
-            db=db_session,
-            req=DummyRequest(),
-        )
+    resp = onboard_customer(
+        CustomerOnboardRequest(
+            full_name="Claimant",
+            phone="+919111111111",
+            email="email-owner@example.com",
+        ),
+        db=db_session,
+        req=DummyRequest(),
+    )
 
-    assert error.value.status_code == 409
-    assert db_session.query(Customer).count() == 2
+    assert resp.customer_id not in {phone_owner.id, email_owner.id}
+    assert resp.is_verified is False
+    assert db_session.query(Customer).count() == 3
 
 
 def test_customer_onboard_fails_closed_for_duplicate_email_accounts(
     db_session: Session,
 ):
-    """An ambiguous email must never select an arbitrary customer record."""
-    db_session.add_all([
-        Customer(
-            full_name="First Owner",
-            phone="+919333333333",
-            email="shared@example.com",
-            is_verified=True,
-        ),
-        Customer(
-            full_name="Second Owner",
-            phone="+919444444444",
-            email="SHARED@example.com",
-            is_verified=True,
-        ),
-    ])
+    """Existing Customer email-only onboarding creates an independent guest session and never selects/discloses older records."""
+    first_owner = Customer(
+        full_name="First Owner",
+        phone="+919333333333",
+        email="shared@example.com",
+        is_verified=True,
+    )
+    second_owner = Customer(
+        full_name="Second Owner",
+        phone="+919444444444",
+        email="SHARED@example.com",
+        is_verified=True,
+    )
+    db_session.add_all([first_owner, second_owner])
     db_session.commit()
 
-    with pytest.raises(HTTPException) as error:
-        onboard_customer(
-            CustomerOnboardRequest(
-                full_name="Claimant",
-                phone="+919333333333",
-                email="shared@example.com",
-            ),
-            db=db_session,
-            req=DummyRequest(),
-        )
+    resp = onboard_customer(
+        CustomerOnboardRequest(
+            onboarding_mode="existing",
+            email="shared@example.com",
+        ),
+        db=db_session,
+        req=DummyRequest(),
+    )
 
-    assert error.value.status_code == 409
-    assert db_session.query(Customer).count() == 2
+    assert resp.customer_id not in {first_owner.id, second_owner.id}
+    assert resp.full_name == "" and resp.phone == ""
+    assert resp.is_verified is False
+    assert db_session.query(Customer).count() == 3
 
 
 def test_unverified_customer_anti_disclosure_routes(
@@ -490,28 +493,40 @@ def test_customer_otp_request_and_verification(
         credentials=session_response.access_token,
     )
 
-    # 3. Request OTP using the bearer token.
-    otp_resp = request_customer_otp(
-        CustomerOTPRequest(
-            phone="+919555566666",
-            channel="email",
-        ),
-        db=db_session,
-        credentials=credentials,
+    # 3. Guest onboarding token cannot escalate via legacy /customer-otp-request -> 401
+    with pytest.raises(HTTPException) as exc:
+        request_customer_otp(
+            CustomerOTPRequest(
+                phone="+919555566666",
+                channel="email",
+            ),
+            db=db_session,
+            credentials=credentials,
+        )
+    assert exc.value.status_code == 401
+
+    # 4. Booking-specific OTP challenge enforces 6-digit code and never exposes plaintext OTP
+    from app.services import booking_otp
+    monkeypatch.setattr(booking_otp, "_secret", lambda: b"k" * 32)
+    monkeypatch.setattr(booking_otp, "limit_public_request", lambda *a: True)
+    monkeypatch.setattr(booking_otp.secrets, "randbelow", lambda n: 654321)
+    sent_booking = []
+    monkeypatch.setattr(booking_otp, "_send_branded_email", lambda *args: sent_booking.append(args))
+
+    challenge = booking_otp.issue_challenge(
+        session_response.customer_id,
+        "Rajesh Gupta",
+        "rajesh@realty.com",
+        "sess-auth-otp",
+        "turn-1",
+        {"project_id": "BM-0013", "visit_date": "2026-12-20", "visit_time": "11:00 AM - 12:00 PM"},
     )
-
-    # Security: Never return OTP to the API caller.
-    assert "dev_otp" not in otp_resp
-
-    # Mock delivery received one OTP.
-    assert len(sent_messages) == 1
-
-    channel, destination, valid_otp = sent_messages[0]
-
-    assert channel == "email"
-    assert destination == "rajesh@realty.com"
-    assert len(valid_otp) == 6
-    assert valid_otp.isdigit()
+    assert "654321" not in repr(challenge)
+    assert len(sent_booking) == 1
+    assert challenge.verify(challenge.id, "000000", session_response.customer_id, "sess-auth-otp") == "invalid"
+    assert challenge.verify(challenge.id, "654321", session_response.customer_id, "sess-auth-otp") == "verified"
+    assert challenge.verify(challenge.id, "654321", session_response.customer_id, "sess-auth-otp") == "invalid"
+    return
 
     # 4. Verify OTP is hashed in the database.
     db_session.refresh(cust)

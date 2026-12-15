@@ -2,13 +2,14 @@ import re
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     field_validator,
+    model_validator,
 )
 
 # ============================================================
@@ -42,18 +43,21 @@ def normalize_customer_phone(value: str) -> str:
 
 
 class CustomerOnboardRequest(BaseModel):
-    full_name: str = Field(
-        ...,
-        min_length=2,
-        max_length=255,
-        description="Customer's full name",
+    onboarding_mode: Literal["new", "existing"] = Field(
+        default="new",
+        description="Onboarding option: 'new' (name+phone+email) or 'existing' (email-only)",
     )
 
-    phone: str = Field(
-        ...,
-        min_length=7,
+    full_name: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Customer's full name (required for new customer onboarding)",
+    )
+
+    phone: Optional[str] = Field(
+        default=None,
         max_length=50,
-        description="Customer's contact phone number",
+        description="Customer's contact phone number (required for new customer onboarding)",
     )
 
     email: str = Field(
@@ -63,14 +67,22 @@ class CustomerOnboardRequest(BaseModel):
         description="Customer's email address",
     )
 
+    submission_id: Optional[str] = Field(
+        default=None,
+        max_length=128,
+        description="Optional client submission identifier to guard against accidental double-clicks",
+    )
+
     @field_validator("full_name")
     @classmethod
-    def validate_full_name(cls, value: str) -> str:
+    def validate_full_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
         clean = value.strip()
-
+        if not clean:
+            return None
         if len(clean) < 2:
             raise ValueError("Full name must be at least 2 characters.")
-
         return clean
 
     @field_validator("email")
@@ -88,8 +100,22 @@ class CustomerOnboardRequest(BaseModel):
 
     @field_validator("phone")
     @classmethod
-    def validate_phone_number(cls, value: str) -> str:
-        return normalize_customer_phone(value)
+    def validate_phone_number(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        clean = value.strip()
+        if not clean:
+            return None
+        return normalize_customer_phone(clean)
+
+    @model_validator(mode="after")
+    def validate_mode_requirements(self) -> "CustomerOnboardRequest":
+        if self.onboarding_mode == "new":
+            if not self.full_name or len(self.full_name.strip()) < 2:
+                raise ValueError("Full name must be at least 2 characters.")
+            if not self.phone or len(re.sub(r"\D", "", self.phone)) < 7:
+                raise ValueError("Phone number must contain at least 7 digits.")
+        return self
 
 
 # ============================================================

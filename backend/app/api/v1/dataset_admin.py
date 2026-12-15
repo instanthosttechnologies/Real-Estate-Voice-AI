@@ -355,6 +355,7 @@ def preview_dataset_query_endpoint(
             sort_by=req.sort_by,
             sort_order=req.sort_order,
             limit=req.limit or 5,
+            allow_inactive_preview=True,
         )
         return DatasetPreviewQueryResponse(
             dataset_id=str(result.get("dataset_id") or (req.dataset_id or "")),
@@ -394,9 +395,9 @@ def get_dataset_by_id(
         current_user, db, requested_company_id=company_id, allow_platform_for_super_owner=True
     )
 
-    stmt = select(DynamicDataset).where(DynamicDataset.id == dataset_id)
-    if tenant_company_id is not None:
-        stmt = stmt.where(DynamicDataset.company_id == tenant_company_id)
+    stmt = select(DynamicDataset).where(
+        DynamicDataset.id == dataset_id, DynamicDataset.company_id == tenant_company_id
+    )
 
     d = db.execute(stmt).scalar_one_or_none()
 

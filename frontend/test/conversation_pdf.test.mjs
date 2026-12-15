@@ -8,7 +8,8 @@ const customer = fs.readFileSync(path.join(root, "src/app/customer/page.tsx"), "
 const pdfHelper = fs.readFileSync(path.join(root, "src/lib/conversation-pdf.ts"), "utf8");
 
 assert.match(customer, /Download full conversation PDF/);
-assert.match(customer, /transcriptsRef\.current\.filter/);
+assert.match(customer, /transcriptsRef\.current/);
+assert.match(customer, /sourceEntries\.filter/);
 assert.match(pdfHelper, /Complete conversation transcript/);
 assert.match(pdfHelper, /doc\.splitTextToSize/);
 assert.match(pdfHelper, /doc\.addPage\(\)/);

@@ -149,7 +149,7 @@ def test_approval_contract_and_data_leakage_prevention(db_session):
     activate_dataset(db=db_session, dataset_id=ds.id, company_id=company.id)
 
     # Retrieval query: Verify raw_attributes returned to AI strictly filters out unapproved fields
-    search_res = query_dynamic_dataset(db_session, query_text="Toyota Camry", dataset_id=ds.id)
+    search_res = query_dynamic_dataset(db_session, query_text="Toyota Camry", dataset_id=ds.id, company_id=company.id)
     assert len(search_res["records"]) > 0
     top_match = search_res["records"][0]
     raw_attrs = top_match["raw_attributes"]
