@@ -1,4 +1,5 @@
 """Bounded, same-worker recovery of read-only search preferences after transport loss."""
+import hashlib
 import json
 import math
 import re
@@ -58,6 +59,60 @@ def explicit_history_restore(text):
     ))
 
 
+def _identity_digest(name):
+    if not isinstance(name, str) or not name.strip() or len(name) > 512:
+        return None
+    return hashlib.sha256(" ".join(name.casefold().split()).encode("utf-8")).hexdigest()
+
+
+def sanitize_references(references):
+    """Bounded exact project IDs and name fingerprints; never old catalogue facts."""
+    if not isinstance(references, list):
+        return []
+    safe = []
+    seen = set()
+    for item in references[:3]:
+        if not isinstance(item, dict):
+            continue
+        pid, fingerprint = item.get("project_id"), item.get("identity_digest")
+        if (not isinstance(pid, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", pid)
+                or not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint)
+                or pid in seen):
+            continue
+        seen.add(pid)
+        safe.append({"project_id": pid, "identity_digest": fingerprint})
+    return safe
+
+
+def capture_references(properties):
+    return sanitize_references([
+        {"project_id": item.get("project_id"), "identity_digest": _identity_digest(item.get("project_name"))}
+        for item in properties[:3] if isinstance(item, dict)
+    ])
+
+
+def explicit_recommendation_recall(text):
+    normalized = " ".join(re.sub(r"[.!?,]", " ", str(text or "").lower()).split())
+    return bool(re.fullmatch(
+        r"(?:please )?(?:show|list|repeat|tell me|what were) (?:me )?(?:my |the )?(?:previous recommendations|recommendations before (?:the )?(?:disconnect|disconnection|connection was interrupted))(?: please)?",
+        normalized,
+    ))
+
+
+def revalidate_references(references, catalogue):
+    """Current exact published record only. No fuzzy lookup, preview or ID replacement."""
+    safe = sanitize_references(references)
+    valid = []
+    for item in safe:
+        pid = item["project_id"]
+        record = catalogue.projects.get(pid)
+        if (not isinstance(record, dict) or not catalogue._is_publishable_project(record)
+                or _identity_digest(record.get("Project_Name")) != item["identity_digest"]):
+            continue
+        valid.append({"project_id": pid, "project_name": record["Project_Name"]})
+    return valid, len(safe) - len(valid)
+
+
 RECOVERY_NOTICE = ("Your connection was interrupted. Any available search preferences have been restored. "
                    "Please repeat your property question or selection. Any pending visit verification "
                    "must be requested again; check My Property Visits before retrying a booking.")
@@ -73,7 +128,7 @@ class ReadRecoveryStore:
             if entry[0] <= now:
                 del self._entries[key]
 
-    def save(self, session_id, scope, requirements, turn_counter, turn_epoch, history=None):
+    def save(self, session_id, scope, requirements, turn_counter, turn_epoch, history=None, references=None):
         if len(scope or ()) != 4 or not scope[0] or scope[2] is not None:
             return False
         # Explicit schema only; no arbitrary state, transcript or transaction object.
@@ -86,13 +141,17 @@ class ReadRecoveryStore:
         # Preserve existing preference recovery even if optional history exceeds the cap.
         if len(serialized.encode("utf-8")) + len(serialized_history.encode("utf-8")) > 16384:
             serialized_history = "{}"
+        safe_refs = sanitize_references(references)
+        serialized_refs = json.dumps(safe_refs)
+        if sum(len(v.encode("utf-8")) for v in (serialized, serialized_history, serialized_refs)) > 16384:
+            serialized_refs = "[]"
         with self._lock:
             now = self.clock()
             self._prune(now)
             existing = self._entries.get(session_id)
             if existing is not None and existing[1] != scope:
                 return False
-            self._entries[session_id] = (now + self.ttl, scope, serialized, int(turn_counter), int(turn_epoch), serialized_history)
+            self._entries[session_id] = (now + self.ttl, scope, serialized, int(turn_counter), int(turn_epoch), serialized_history, serialized_refs)
             self._entries.move_to_end(session_id)
             while len(self._entries) > self.capacity:
                 self._entries.popitem(last=False)
@@ -109,6 +168,9 @@ class ReadRecoveryStore:
         history = json.loads(entry[5])
         if history:
             result["history"] = history
+        refs = json.loads(entry[6])
+        if refs:
+            result["references"] = refs
         return result
 
     def discard(self, session_id, scope):

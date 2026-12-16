@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1 import admin, appointments, auth, customer, dataset_admin, ingestion, super_owner, voice_diag, voice_ws
+from app.api.v1 import admin, appointments, auth, company_gallery, company_visits, customer, dataset_admin, ingestion, super_owner, voice_diag, voice_ws
 from app.core.config import settings, validate_production_security
 from app.db.session import SessionLocal, sync_engine
 from app.services.real_estate.appointment_booking_service import dispatch_due_reminders
@@ -105,6 +105,8 @@ app.include_router(customer.router)  # Root alias for /customer/*
 app.include_router(ingestion.router, prefix=settings.API_V1_STR)
 app.include_router(dataset_admin.router, prefix=settings.API_V1_STR)
 app.include_router(admin.router, prefix=settings.API_V1_STR)
+app.include_router(company_visits.router, prefix=settings.API_V1_STR)
+app.include_router(company_gallery.router, prefix=settings.API_V1_STR)
 app.include_router(appointments.router, prefix=settings.API_V1_STR)
 app.include_router(appointments.router)  # Root alias for /appointments/*
 app.include_router(super_owner.router, prefix=settings.API_V1_STR)

@@ -14,7 +14,8 @@ sync_connect_args = {}
 sync_pool_kwargs = {}
 if "sqlite" in sync_db_url:
     sync_connect_args["check_same_thread"] = False
-    sync_pool_kwargs["poolclass"] = StaticPool
+    if sync_db_url.endswith(":memory:") or sync_db_url in ("sqlite://", "sqlite+pysqlite://"):
+        sync_pool_kwargs["poolclass"] = StaticPool
 
 sync_engine = create_engine(
     sync_db_url,

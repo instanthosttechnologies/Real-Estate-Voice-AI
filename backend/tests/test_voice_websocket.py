@@ -826,3 +826,46 @@ def test_r10_abnormal_disconnect_restores_historical_search_filters(auth_tokens,
         assert state.removed_requirements['budget_max']=='10000000'
         assert state.selected_property is None and seen[1]._booking_otp is None
         ws.send_json({'type':'stop'})
+
+
+def test_r14_recall_revalidates_previous_recommendations_after_reconnect(auth_tokens, monkeypatch):
+    from app.api.v1 import voice_ws
+    from app.services.voice.recovery import ReadRecoveryStore
+    from app.services.real_estate.demo_dataset import DemoDatasetService
+    monkeypatch.setattr(voice_ws, 'read_recovery', ReadRecoveryStore())
+    svc=DemoDatasetService.get_instance()
+    pid, project=next((pid,p) for pid,p in svc.projects.items() if svc._is_publishable_project(p))
+    original=voice_ws.VoiceSessionOrchestrator
+    seen=[]
+    def capture(**kwargs):
+        orch=original(**kwargs); seen.append(orch)
+        if len(seen)==1:
+            orch.session_state.recommended_properties=[{'project_id':pid,'project_name':project['Project_Name'],'price':'old value'}]
+        return orch
+    monkeypatch.setattr(voice_ws, 'VoiceSessionOrchestrator', capture)
+    sid='r14_recall_'+uuid.uuid4().hex
+    auth={'type':'auth','token':auth_tokens['customer']}
+    client=TestClient(app)
+    with client.websocket_connect('/ws/voice/'+sid) as ws:
+        ws.receive=_receive_with_timeout.__get__(ws,type(ws))
+        ws.send_json(auth)
+        assert ws.receive_json()['read_recovery_supported']
+        ws.close(code=1006)
+    with client.websocket_connect('/ws/voice/'+sid) as ws:
+        ws.receive=_receive_with_timeout.__get__(ws,type(ws))
+        ws.send_json({**auth,'resume_read_context':True})
+        assert ws.receive_json()['read_context_restored']
+        assert not seen[1].session_state.recommended_properties
+        ws.send_json({'type':'text','content':'Show my previous recommendations.'})
+        for _ in range(40):
+            frame=ws.receive()
+            if 'text' not in frame: continue
+            event=json.loads(frame['text'])
+            if event.get('type')=='transcript' and 'Earlier recommendations still published' in event.get('delta',''):
+                assert project['Project_Name'] in event['delta']
+                assert 'old value' not in event['delta']
+                break
+        else: pytest.fail('Revalidated recommendation summary missing')
+        assert not seen[1].session_state.recommended_properties
+        assert seen[1].session_state.selected_property is None and seen[1]._booking_otp is None
+        ws.send_json({'type':'stop'})

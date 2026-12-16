@@ -30,7 +30,12 @@ export function Navbar() {
         </Link>
         <div className="bm-navbar-actions">
           {(session.role === "admin" || session.role === "super_owner") && (
-            <Link href="/admin/calendar" className="bm-navbar-calendar">Calendar</Link>
+            <>
+              <Link href="/admin/calendar" className="bm-navbar-calendar">Calendar</Link>
+              <Link href="/admin/advisor-requests" className="bm-navbar-calendar">Advisor requests</Link>
+              <Link href="/admin/visit-requests" className="bm-navbar-calendar">Visit requests</Link>
+              <Link href="/admin/property-gallery" className="bm-navbar-calendar">Property gallery</Link>
+            </>
           )}
           <span className="bm-navbar-role"><UserRound size={18} aria-hidden="true" />{label}</span>
           <span className="bm-navbar-user"><UserRound size={18} aria-hidden="true" /><span>{session.email}</span></span>

@@ -18,8 +18,18 @@ from app.models.refresh_token import RefreshToken
 from app.models.ingestion import IngestionBatch, IngestionRecord
 from app.models.dataset import DynamicDataset, DynamicDatasetRecord
 
+from app.models.company_visit_request import CompanyVisitRequest, CompanyVisitReservation
+from app.models.company_visit_crm import CompanyVisitCRM
+
+from app.models.company_gallery import CompanyGalleryImage
+from app.models.voice_read_checkpoint import VoiceReadCheckpoint
+
 __all__ = [
+    "CompanyGalleryImage",
     "Base",
+    "CompanyVisitRequest",
+    "CompanyVisitReservation",
+    "CompanyVisitCRM",
     "User",
     "Company",
     "Location",

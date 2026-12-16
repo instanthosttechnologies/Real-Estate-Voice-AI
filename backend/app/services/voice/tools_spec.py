@@ -241,7 +241,8 @@ def get_agent_tools_spec(active_dataset: Optional[Any] = None) -> List[Dict[str,
                     "Retrieve the customer's authoritative original (initial) requirements, "
                     "current active preferences, previous search requirements, removed restrictions, "
                     "compared/recommended properties, image history, or explicitly restore original requirements. "
-                    "Always call this tool before answering memory/preference questions. Never guess from memory."
+                    "Always call this tool before answering memory/preference questions. Never guess from memory. "
+                    "After reconnection, use recovered_recommendations only for an explicit request to check earlier recommendations."
                 ),
                 "inputSchema": {
                     "json": {
@@ -251,7 +252,7 @@ def get_agent_tools_spec(active_dataset: Optional[Any] = None) -> List[Dict[str,
                                 "type": "string",
                                 "description": (
                                     "Which memory view to retrieve: 'original', 'current', 'previous', "
-                                    "'removed', 'compared', 'recommended', 'images', 'restore_original', or 'all'."
+                                    "'removed', 'compared', 'recommended', 'images', 'restore_original', 'recovered_recommendations', or 'all'."
                                 ),
                                 "enum": [
                                     "original",
@@ -262,6 +263,7 @@ def get_agent_tools_spec(active_dataset: Optional[Any] = None) -> List[Dict[str,
                                     "recommended",
                                     "images",
                                     "restore_original",
+                                    "recovered_recommendations",
                                     "all",
                                 ],
                             }

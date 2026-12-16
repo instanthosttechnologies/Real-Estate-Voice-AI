@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, utc_now
 from app.db.types import GUID, JSONCompat
@@ -58,6 +58,7 @@ class DynamicDatasetRecord(Base):
     normalized search tokens and voice summaries to Admin-approved fields.
     """
     __tablename__ = "dynamic_dataset_records"
+    __table_args__ = (Index("ix_dynamic_records_dataset_identifier", "dataset_id", "record_identifier"),)
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     dataset_id: Mapped[uuid.UUID] = mapped_column(

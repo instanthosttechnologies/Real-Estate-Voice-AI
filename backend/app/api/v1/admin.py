@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_role
+from app.api.deps import require_role, require_platform_role
 from app.db.session import get_db
 from app.models.conversation import Conversation
 from app.models.customer import Customer
@@ -47,6 +47,50 @@ def get_company_advisor_requests(
     if current_user.company_id is None:
         raise HTTPException(status_code=403, detail="A company-scoped staff account is required.")
     return list_requests(db, current_user.company_id, limit)
+
+
+@router.post("/company-advisor-requests/{ticket_id}/acknowledge", response_model=CompanyAdvisorRequestItem)
+def acknowledge_company_advisor_request(
+    ticket_id: str,
+    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    db: Session = Depends(get_db),
+):
+    from app.services.company_advisor import acknowledge_request, AdvisorAcknowledgementError
+    if current_user.company_id is None:
+        raise HTTPException(status_code=403, detail="A company-scoped staff account is required.")
+    try:
+        return acknowledge_request(db, staff_id=current_user.id,
+            company_id=current_user.company_id, ticket_id=ticket_id)
+    except AdvisorAcknowledgementError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+class AdvisorAssignmentItem(BaseModel):
+    ticket_id: str
+    state: str
+    assigned_to_me: bool
+    assignee_active: bool
+    notification_sent: bool
+
+
+@router.get("/company-advisor-assignments", response_model=list[AdvisorAssignmentItem])
+def company_advisor_assignments(limit: int = Query(100, ge=1, le=100), current_user: User = Depends(require_role(["admin", "super_owner"])), db: Session = Depends(get_db)):
+    from app.services.company_advisor_assignment import list_assignments, Error
+    try:
+        return list_assignments(db, current_user.id, current_user.company_id, limit)
+    except Error as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@router.post("/company-advisor-assignments/{ticket_id}/{operation}", response_model=AdvisorAssignmentItem)
+def company_advisor_assignment_action(ticket_id: str, operation: str, confirmed: bool = Query(...), current_user: User = Depends(require_role(["admin", "super_owner"])), db: Session = Depends(get_db)):
+    from app.services.company_advisor_assignment import change, ASSIGN, CLOSE, Error
+    if not confirmed or operation not in ("assign-to-me", "close"):
+        raise HTTPException(422, "Explicit internal action confirmation required.")
+    try:
+        return change(db, staff_id=current_user.id, company=current_user.company_id, ticket=ticket_id, action=ASSIGN if operation=="assign-to-me" else CLOSE)
+    except Error as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
 
 
 def format_seconds_to_duration(seconds: int) -> str:
@@ -100,7 +144,7 @@ class AdminDashboardSummaryResponse(BaseModel):
 
 @router.get("/dashboard-summary", response_model=AdminDashboardSummaryResponse)
 def get_admin_dashboard_summary(
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -141,7 +185,7 @@ def list_conversation_priority_table(
     date_to: Optional[datetime] = None,
     limit: int = 50,
     offset: int = 0,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -204,7 +248,7 @@ def list_total_customer_details_table(
     lead_priority: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -272,7 +316,7 @@ def list_registered_customers(
     status_filter: Optional[str] = None,
     limit: int = 15,
     offset: int = 0,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -371,7 +415,7 @@ def list_customer_priority_ranking(
     priority_filter: Optional[str] = None,
     limit: int = 15,
     offset: int = 0,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -523,7 +567,7 @@ def list_customer_priority_ranking(
 @router.get("/customers/{customer_id}/details", response_model=AdminCustomerDetailResponse)
 def get_customer_operational_details(
     customer_id: uuid.UUID,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -686,7 +730,7 @@ class CreateOfferRequest(BaseModel):
 @router.get("/offers")
 def list_admin_offers(
     db: Session = Depends(get_db),
-    current_admin: User = Depends(require_role(["admin", "super_owner", "super_admin", "sales_manager"])),
+    current_admin: User = Depends(require_platform_role(["admin", "super_owner", "super_admin", "sales_manager"])),
 ):
     from app.models.offer import PropertyOffer
     offers = db.execute(select(PropertyOffer).order_by(PropertyOffer.created_at.desc())).scalars().all()
@@ -716,7 +760,7 @@ def list_admin_offers(
 def create_admin_offer(
     payload: CreateOfferRequest,
     db: Session = Depends(get_db),
-    current_admin: User = Depends(require_role(["admin", "super_owner", "super_admin", "sales_manager"])),
+    current_admin: User = Depends(require_platform_role(["admin", "super_owner", "super_admin", "sales_manager"])),
 ):
     from app.services.real_estate.offer_service import OfferService
     offer = OfferService.create_offer(

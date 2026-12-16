@@ -21,6 +21,10 @@ const suites = [
   path.join(__dirname, "conversation_pdf.test.mjs"),
   path.join(__dirname, "p0_voice_audio_playback_recovery.test.mjs"),
   path.join(__dirname, "phase14_voice_lifecycle.test.mjs"),
+  path.join(__dirname, "phase14_advisor_queue.test.mjs"),
+  path.join(__dirname, "phase14_company_visits_ui.test.mjs"),
+  path.join(__dirname, "phase14_company_gallery_ui.test.mjs"),
+  path.join(__dirname, "phase14_final_batch.test.mjs"),
 ];
 
 let allPassed = true;

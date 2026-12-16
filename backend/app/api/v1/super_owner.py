@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_role
+from app.api.deps import require_platform_role
 from app.core.security import decrypt_transcript
 from app.db.session import get_db
 from app.models.audit_log import AuditLog
@@ -24,7 +24,7 @@ router = APIRouter(prefix="/super-owner", tags=["Platform Super Owner"])
 def read_private_transcript(
     session_id: str,
     request: Request,
-    current_user: User = Depends(require_role(["super_owner"])),
+    current_user: User = Depends(require_platform_role(["super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -82,7 +82,7 @@ def read_private_transcript(
 def stream_private_audio(
     session_id: str,
     request: Request,
-    current_user: User = Depends(require_role(["super_owner"])),
+    current_user: User = Depends(require_platform_role(["super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -129,7 +129,7 @@ def list_system_audit_logs(
     resource_type: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
-    current_user: User = Depends(require_role(["super_owner"])),
+    current_user: User = Depends(require_platform_role(["super_owner"])),
     db: Session = Depends(get_db),
 ):
     """

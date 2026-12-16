@@ -18,7 +18,7 @@ from app.models.customer import Customer
 from app.models.user import User
 from app.services.voice.factory import get_voice_driver
 from app.services.voice.orchestrator import VoiceSessionOrchestrator
-from app.services.voice.recovery import read_recovery
+from app.services.voice.recovery import read_recovery, capture_references
 
 logger = logging.getLogger("voice_websocket")
 
@@ -347,7 +347,19 @@ async def voice_websocket_endpoint(
     recovery_scope = (customer_id, audit_user_id, company_id, is_verified)
     eligible_recovery = user_role == "customer" and company_id is None and customer_id is not None
     checkpoint = None
-    if resume_requested:
+    shared = None
+    if user_role == "customer" and customer_id is not None and getattr(settings, "VOICE_SHARED_READ_RECOVERY", False) and not settings.DRY_RUN_TEST_MODE:
+        from app.services.voice.shared_recovery import SharedReadRecovery
+        # Release the authentication read transaction before taking a shared write claim.
+        db.rollback()
+        shared = SharedReadRecovery(db.get_bind(), session_id, recovery_scope)
+        accepted, checkpoint = shared.claim(resume_requested)
+        if not accepted:
+            db.close()
+            _release_voice_session(session_id)
+            await websocket.close(code=1008, reason="Shared voice recovery or session claim unavailable. Start a new conversation.")
+            return
+    elif resume_requested:
         checkpoint = read_recovery.take(session_id, recovery_scope) if eligible_recovery else None
         if checkpoint is None:
             db.close()
@@ -378,6 +390,7 @@ async def voice_websocket_endpoint(
             voice_id=initial_voice_id,
             english_only=True,
         )
+        orchestrator._enforce_current_voice_scope = True
         if checkpoint is not None:
             orchestrator.restore_read_preferences(checkpoint)
         await orchestrator.start()
@@ -444,13 +457,14 @@ async def voice_websocket_endpoint(
             msg = receive_task.result()
             if msg.get("type") == "websocket.disconnect":
                 client_disconnected = True
-                if eligible_recovery and msg.get("code") not in (1000, 1001) and orchestrator.is_active:
+                if eligible_recovery and msg.get("code") not in (1000, 1001) and orchestrator.is_active and orchestrator.current_voice_scope_valid():
                     # Copy only the schema and counters, before pipeline cleanup clears state.
                     recovery_snapshot = (orchestrator.session_state.requirements.model_copy(deep=True),
                                          orchestrator._turn_counter, orchestrator._turn_epoch,
                                          {"initial": copy.deepcopy(orchestrator.session_state.initial_requirements),
                                           "previous": copy.deepcopy(orchestrator.session_state.previous_search_requirements),
-                                          "removed": copy.deepcopy(orchestrator.session_state.removed_requirements)})
+                                          "removed": copy.deepcopy(orchestrator.session_state.removed_requirements)},
+                                         capture_references(orchestrator.session_state.recommended_properties))
                 logger.info(
                     f"[VoiceWS] Client disconnected from session {session_id[:8]}... "
                     f"Total audio frames received: {audio_frames_received}"
@@ -476,6 +490,9 @@ async def voice_websocket_endpoint(
 
             # Process JSON control / text messages
             elif "text" in msg and msg["text"]:
+                if not orchestrator.current_voice_scope_valid():
+                    await websocket.send_text(json.dumps({"type":"error","message":"Account access changed. Sign in again."}))
+                    break
                 try:
                     payload_json = json.loads(msg["text"])
                     msg_type = payload_json.get("type", "text")
@@ -554,7 +571,10 @@ async def voice_websocket_endpoint(
             await _cancel_and_join(pipeline_task, cancel=not getattr(orchestrator, "_is_closed", False))
             if orchestrator is not None:
                 await orchestrator.close()
-            if recovery_snapshot is not None:
+            if shared is not None:
+                if not shared.release(recovery_snapshot):
+                    logger.warning("Shared voice claim cleanup requires reconciliation.")
+            elif recovery_snapshot is not None:
                 read_recovery.save(session_id, recovery_scope, *recovery_snapshot)
         except Exception as e:
             logger.warning(f"Error closing orchestrator for {session_id}: {e}")

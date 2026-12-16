@@ -45,7 +45,8 @@ def resolve_tenant_company(
        - Any arbitrary requested_company_id parameter supplied by an Admin is rejected.
        - Fails closed (403 Forbidden) if the user account is not associated with an authorized company.
     2. Super Owner (role='super_owner'):
-       - May target a specific company if provided, or defaults to their associated company / primary registered company.
+       - Company-linked super owners are restricted to their own company.
+       - Unlinked platform super owners may target a company, or default to the primary registered company.
        - When no tenant company exists, allows platform-level dataset management if allow_platform_for_super_owner=True.
     """
     if current_user.role == "admin":
@@ -63,6 +64,10 @@ def resolve_tenant_company(
         return current_user.company_id
 
     elif current_user.role == "super_owner":
+        if current_user.company_id is not None:
+            if requested_company_id is not None and requested_company_id != current_user.company_id:
+                raise HTTPException(status_code=403, detail="Company-scoped staff cannot access another company.")
+            return current_user.company_id
         if requested_company_id:
             comp = db.get(Company, requested_company_id)
             if not comp:
@@ -71,8 +76,6 @@ def resolve_tenant_company(
                     detail=f"Target company {requested_company_id} does not exist.",
                 )
             return comp.id
-        if current_user.company_id:
-            return current_user.company_id
         # Fall back to first company
         first_comp = db.execute(select(Company)).scalars().first()
         if first_comp:
@@ -317,7 +320,7 @@ def list_available_companies(
     db: Session = Depends(get_db),
 ):
     """Lists companies accessible to the user."""
-    if current_user.role == "admin":
+    if current_user.role == "admin" or current_user.company_id is not None:
         if not current_user.company_id:
             return []
         c = db.get(Company, current_user.company_id)

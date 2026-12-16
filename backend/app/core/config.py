@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     AWS_BEDROCK_STREAM_MAX_DURATION_SECONDS: int = 360  # 360s (6 min) max per AWS stream before auto-renewal
     MAX_STREAM_RENEWALS: int = 20  # Allow up to 20 consecutive stream renewals (~2 hours continuous)
     SESSION_EXPIRY_WARNING_SECONDS: int = 30  # Advance warning at 9m30s (570s) before completion at 10m (600s)
+    VOICE_SHARED_READ_RECOVERY: bool = False  # Enable only after migration 0013 and multi-worker acceptance
     DRY_RUN_TEST_MODE: bool = True  # Development safety default: never persist voice or appointment test data
     DIAGNOSTIC_MINIMAL_VOICE_MODE: bool = False  # When True, starts Nova Sonic with zero tools and minimal prompt
     BEDROCK_MODEL_ID: str = "amazon.nova-2-5-sonic"

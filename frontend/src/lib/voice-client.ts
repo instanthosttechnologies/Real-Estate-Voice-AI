@@ -104,6 +104,7 @@ export class VoiceClient {
   private onToolComplete?: (toolName: string, success: boolean, data: any, turnId?: string, turnEpoch?: number) => void;
   private onSessionWarning?: (message: string, remainingSeconds: number) => void;
   private latestUiToolEpoch: number = 0;
+  private latestCompanyUserTurnId: string | null = null;
   private cancelledTurnIds: Set<string> = new Set();
   private onSessionCompleted?: (message: string) => void;
   private onTranscript?: (role: "user" | "assistant", delta: string, isFinal: boolean, turnId?: string) => void;
@@ -151,7 +152,12 @@ export class VoiceClient {
 
   private setState(state: VoiceState) {
     this.state = state;
+    if (["connecting", "completed", "error", "idle"].includes(state)) { this.latestCompanyUserTurnId = null; this.clearCompanyGallery(); }
     this.onStateChange?.(state);
+  }
+
+  private clearCompanyGallery(): void {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("brainmagic-company-gallery-clear"));
   }
 
   private setReadyState(): void {
@@ -563,7 +569,7 @@ export class VoiceClient {
         break;
 
       case "tool_call_complete": {
-        const uiTools = new Set(["search_properties", "show_property_images", "query_active_dataset", "query_business_dataset"]);
+        const uiTools = new Set(["search_properties", "show_property_images", "query_active_dataset", "query_business_dataset", "show_company_property_images"]);
         const epoch = typeof msg.turn_epoch === "number" ? msg.turn_epoch : undefined;
         if (epoch !== undefined && uiTools.has(msg.tool_name)) {
           if (epoch < this.latestUiToolEpoch) {
@@ -571,6 +577,19 @@ export class VoiceClient {
             break;
           }
           this.latestUiToolEpoch = Math.max(this.latestUiToolEpoch, epoch);
+        }
+        if (msg.tool_name === "show_company_property_images") {
+          if (this.cancelledTurnIds.has(String(msg.turn_id)) || (this.latestCompanyUserTurnId && msg.turn_id !== this.latestCompanyUserTurnId)) break;
+          this.clearCompanyGallery();
+          if (msg.success === true && epoch !== undefined && epoch > 0 && !this.cancelledTurnIds.has(String(msg.turn_id)) && this.isConnected &&
+              typeof window !== "undefined" && typeof msg.data?.property_identifier === "string" &&
+              /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(msg.data.property_identifier)) {
+            try {
+              if (window.localStorage.getItem("accessToken") === this.accessToken)
+                window.dispatchEvent(new CustomEvent("brainmagic-company-gallery", {detail: {property_identifier: msg.data.property_identifier}}));
+            } catch { /* No authenticated browser session; do not display. */ }
+          }
+          break;
         }
         this.onToolComplete?.(msg.tool_name, msg.success, msg.data || msg, msg.turn_id, epoch);
         if (msg.tool_name === "book_site_visit" && msg.success && msg.data?.saved === true) {
@@ -580,6 +599,11 @@ export class VoiceClient {
       }
 
       case "transcript":
+        if (msg.role === "user") {
+          if (typeof msg.turn_id === "string") this.latestCompanyUserTurnId=msg.turn_id;
+          if (typeof msg.turn_epoch === "number") this.latestUiToolEpoch=Math.max(this.latestUiToolEpoch,msg.turn_epoch);
+          this.clearCompanyGallery();
+        }
         if (msg.role === "assistant" && msg.turn_id && this.cancelledTurnIds.has(String(msg.turn_id))) {
           console.info(`[TurnSyncDiag] Dropping cancelled assistant transcript turn_id=${msg.turn_id}`);
           break;
@@ -635,6 +659,7 @@ export class VoiceClient {
         break;
 
       case "interrupted":
+        this.clearCompanyGallery();
         if (msg.turn_id) {
           this.cancelledTurnIds.add(String(msg.turn_id));
         }
