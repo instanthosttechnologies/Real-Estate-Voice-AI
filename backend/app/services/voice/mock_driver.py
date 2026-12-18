@@ -5,7 +5,7 @@ import math
 import struct
 import uuid
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional
-from app.services import company_advisor, company_visit_voice, company_gallery_voice
+from app.services import company_advisor, company_visit_voice, company_gallery_voice, company_search_memory_voice, company_model_voice
 from app.services.voice.base import (
     AudioFormat,
     AudioOutputPayload,
@@ -261,17 +261,19 @@ class MockVoiceDriver(VoiceDriver):
         # Company read-only sessions advertise only the universal query tool.
         # Do not run platform-specific mock intent detection in this mode.
         names = {t.get("toolSpec", {}).get("name") for t in self._session_tools.get(session_id, [])}
-        if "query_business_dataset" in names and names <= {"query_business_dataset", company_advisor.TOOL_NAME, company_visit_voice.TOOL_NAME, company_gallery_voice.TOOL_NAME}:
+        if "query_business_dataset" in names and names <= {"query_business_dataset", company_advisor.TOOL_NAME, company_visit_voice.TOOL_NAME, company_gallery_voice.TOOL_NAME, company_search_memory_voice.TOOL_NAME, company_model_voice.TOOL_NAME}:
             advisor = company_advisor.TOOL_NAME in names and company_advisor.explicit_advisor_request(clean_text)
             visit = company_visit_voice.TOOL_NAME in names and company_visit_voice.parse_confirmation(clean_text) is not None
-            gallery = company_gallery_voice.TOOL_NAME in names and company_gallery_voice.parse_request(clean_text) is not None
+            gallery = company_gallery_voice.TOOL_NAME in names and company_gallery_voice.is_gallery_request(clean_text)
+            memory = company_search_memory_voice.TOOL_NAME in names and company_search_memory_voice.explicit_recall(clean_text)
+            models = company_model_voice.TOOL_NAME in names and company_model_voice.explicit_query(clean_text) is not None
             await queue.put(VoiceServerEvent(
                 event_type=VoiceEventType.TOOL_USE_REQUEST,
                 session_id=session_id,
                 tool_request_payload=ToolUseRequestPayload(
-                    tool_name=company_advisor.TOOL_NAME if advisor else company_visit_voice.TOOL_NAME if visit else company_gallery_voice.TOOL_NAME if gallery else "query_business_dataset",
+                    tool_name=company_advisor.TOOL_NAME if advisor else company_visit_voice.TOOL_NAME if visit else company_gallery_voice.TOOL_NAME if gallery else company_search_memory_voice.TOOL_NAME if memory else company_model_voice.TOOL_NAME if models else "query_business_dataset",
                     tool_use_id=f"mock_call_{uuid.uuid4().hex[:8]}",
-                    arguments={} if advisor or visit or gallery else {"query": clean_text},
+                    arguments={} if advisor or visit or gallery or memory or models else {"query": clean_text},
                 ),
             ))
             return
@@ -582,7 +584,7 @@ class MockVoiceDriver(VoiceDriver):
                         reply = "इस शहर और श्रेणी में कोई प्रकाशित, सत्यापित लिस्टिंग नहीं मिली।"
                     else:
                         reply = data.get("voice_grounding") or "I couldn't find any published, verified listings matching those details."
-            elif tool_name == "query_business_dataset" and {t.get("toolSpec", {}).get("name") for t in self._session_tools.get(session_id, [])} <= {"query_business_dataset", company_advisor.TOOL_NAME, company_visit_voice.TOOL_NAME, company_gallery_voice.TOOL_NAME}:
+            elif tool_name == "query_business_dataset" and {t.get("toolSpec", {}).get("name") for t in self._session_tools.get(session_id, [])} <= {"query_business_dataset", company_advisor.TOOL_NAME, company_visit_voice.TOOL_NAME, company_gallery_voice.TOOL_NAME, company_search_memory_voice.TOOL_NAME, company_model_voice.TOOL_NAME}:
                 reply = data.get("voice_grounding") if data.get("found") else "No matching information is available in the published catalogue."
                 reply = reply or "Please clarify the catalogue information you need."
             elif tool_name == "show_property_images":
@@ -633,6 +635,10 @@ class MockVoiceDriver(VoiceDriver):
                     reply = "यह केवल एक सिमुलेशन था; आपकी विज़िट सेव या कन्फर्म नहीं हुई है।" if is_hindi else "This was only a simulation; your site visit was not saved or confirmed."
                 else:
                     reply = data.get("spoken_confirmation") or "Your site visit has been saved and confirmed."
+            elif tool_name == company_model_voice.TOOL_NAME:
+                reply = "Amazon AI reviewed the published catalogue. " + (" ".join(str(r.get("voice_summary", "")) for r in data.get("records", [])[:2]) if data.get("found") else "No matching published information was found.")
+            elif tool_name == company_search_memory_voice.TOOL_NAME:
+                reply = "I recalled your saved preferences. " + (" ".join(str(r.get("voice_summary", "")) for r in data.get("records", [])[:2]) if data.get("found") else "No current properties match them.")
             elif tool_name == company_gallery_voice.TOOL_NAME:
                 reply = data.get("customer_message") or "No published gallery was retrieved."
             elif tool_name == company_visit_voice.TOOL_NAME:

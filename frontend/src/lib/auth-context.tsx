@@ -1,27 +1,39 @@
 "use client";
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   api,
   clearStoredSession,
   getStoredSession,
+  inferSessionRoleFromPath,
   OtpDeliveryResponse,
   setStoredSession,
   UserSession,
 } from "./api";
 
+export interface LoginResult {
+  session?: UserSession;
+  otpRequired?: boolean;
+  challengeId?: string;
+  otpExpiresIn?: number;
+}
+
 interface AuthContextType {
   session: UserSession | null;
   isLoading: boolean;
   developmentAutoLogin: () => Promise<boolean>;
-  login: (email: string, pass: string, isAdminLogin?: boolean) => Promise<UserSession>;
+  login: (email: string, pass: string, isAdminLogin?: boolean, expectedRole?: "admin" | "super_owner") => Promise<UserSession & { otpRequired?: boolean; challengeId?: string; otpExpiresIn?: number }>;
+  verifySuperOwnerOtp: (email: string, challengeId: string, otpCode: string) => Promise<UserSession>;
   customerOnboard: (fullName: string, phone: string, email: string, mode?: "new" | "existing", submissionId?: string) => Promise<UserSession>;
+  registerSendOtp: (fullName: string, phone: string, email: string, mode?: "new" | "existing") => Promise<UserSession>;
+  registerResendOtp: () => Promise<{ otp_expires_at: string; ttl_seconds: number; message: string }>;
+  registerVerifyOtp: (otpCode: string) => Promise<UserSession>;
   requestOtp: (phone?: string, channel?: "email" | "sms", token?: string) => Promise<OtpDeliveryResponse>;
   readDevelopmentOtp: (token?: string) => Promise<string>;
   verifyOtp: (otpCode: string, phone?: string, channel?: "email" | "sms", token?: string) => Promise<UserSession>;
   register: (email: string, pass: string, role?: string, full_name?: string, phone?: string) => Promise<any>;
-  logout: () => Promise<void>;
+  logout: (targetRole?: "customer" | "admin" | "super_owner") => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -30,14 +42,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<UserSession | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
-    const saved = getStoredSession();
-    if (saved) {
-      setSession(saved);
-    }
+    const inferredRole = inferSessionRoleFromPath(pathname || "/");
+    const saved = getStoredSession(inferredRole);
+    setSession(saved);
     setIsLoading(false);
-  }, []);
+  }, [pathname]);
 
   const developmentAutoLogin = useCallback(async (): Promise<boolean> => {
     const data = await api.auth.developmentSession();
@@ -56,8 +68,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, []);
 
-  const login = async (email: string, pass: string, isAdminLogin = false): Promise<UserSession> => {
-    const data = await api.auth.login({ email, password: pass, is_admin_login: isAdminLogin });
+  const login = async (
+    email: string,
+    pass: string,
+    isAdminLogin = false,
+    expectedRole?: "admin" | "super_owner"
+  ): Promise<UserSession & { otpRequired?: boolean; challengeId?: string; otpExpiresIn?: number }> => {
+    const data = await api.auth.login({
+      email,
+      password: pass,
+      is_admin_login: isAdminLogin,
+      expected_role: expectedRole,
+    });
+    if (data.otp_required && data.challenge_id) {
+      return {
+        userId: data.user_id,
+        email,
+        role: data.role,
+        accessToken: "",
+        otpRequired: true,
+        challengeId: data.challenge_id,
+        otpExpiresIn: data.otp_expires_in || 300,
+      };
+    }
     const userSession: UserSession = {
       userId: data.user_id,
       email,
@@ -76,6 +109,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } else if (userSession.role === "super_owner") {
       router.push("/super-owner");
     }
+    return userSession;
+  };
+
+  const verifySuperOwnerOtp = async (email: string, challengeId: string, otpCode: string): Promise<UserSession> => {
+    const data = await api.auth.superOwnerOtpVerify(challengeId, otpCode);
+    const userSession: UserSession = {
+      userId: data.user_id,
+      email,
+      role: "super_owner",
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+    };
+    setStoredSession(userSession);
+    setSession(userSession);
+    router.push("/super-owner");
     return userSession;
   };
 
@@ -101,6 +149,69 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession(userSession);
     // Instruction 5: Do not redirect customers to the protected dashboard before successful verification
     return userSession;
+  };
+
+  const registerSendOtp = async (
+    fullName: string,
+    phone: string,
+    email: string,
+    mode: "new" | "existing" = "new"
+  ): Promise<UserSession> => {
+    const payload =
+      mode === "existing"
+        ? { mode: "existing" as const, email }
+        : { mode: "new" as const, full_name: fullName, phone, email };
+    const data = await api.auth.registerSendOtp(payload);
+    const userSession: UserSession = {
+      userId: data.customer_id,
+      customerId: data.customer_id,
+      email: data.email || email,
+      fullName: mode === "new" ? fullName : undefined,
+      phone: mode === "new" ? phone : undefined,
+      role: "customer",
+      accessToken: data.access_token,
+      isVerified: false,
+      otpExpiresAt: data.otp_expires_at,
+      isReturningCustomer: Boolean(data.is_returning_customer),
+    };
+    setStoredSession(userSession);
+    setSession(userSession);
+    return userSession;
+  };
+
+  const registerResendOtp = async () => {
+    const data = await api.auth.registerResendOtp(session?.accessToken);
+    if (session) {
+      const updated: UserSession = { ...session, otpExpiresAt: data.otp_expires_at };
+      setStoredSession(updated);
+      setSession(updated);
+    }
+    return data;
+  };
+
+  const registerVerifyOtp = async (otpCode: string): Promise<UserSession> => {
+    const data = await api.auth.registerVerifyOtp(otpCode, session?.accessToken);
+    const verifiedSession: UserSession = {
+      userId: data.customer_id,
+      customerId: data.customer_id,
+      email: data.email || session?.email || "",
+      fullName: data.full_name || session?.fullName || "",
+      phone: data.phone || session?.phone || "",
+      role: "customer",
+      accessToken: data.access_token,
+      isVerified: true,
+      isReturningCustomer: Boolean(data.is_returning_customer),
+    };
+    setStoredSession(verifiedSession);
+    setSession(verifiedSession);
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage.setItem("bm_spotlight_pending", "1");
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return verifiedSession;
   };
 
   const requestOtp = async (
@@ -161,16 +272,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return res;
   };
 
-  const logout = async () => {
-    if (session?.refreshToken) {
-      await api.auth.logout(session.refreshToken);
-    } else {
-      clearStoredSession();
+  const logout = async (targetRole?: "customer" | "admin" | "super_owner") => {
+    const roleToClear = targetRole || session?.role || inferSessionRoleFromPath(pathname || "/");
+    const roleSession = getStoredSession(roleToClear);
+    if (roleSession?.refreshToken) {
+      await api.auth.logout(roleSession.refreshToken).catch(() => {});
     }
+    clearStoredSession(roleToClear);
     setSession(null);
-    // Fully leave the protected tree before its route guard can redirect the
-    // just-cleared session to /login. The welcome page remains the logout target.
-    window.location.replace("/");
+    const targetUrl =
+      roleToClear === "super_owner"
+        ? "/super-owner/login"
+        : roleToClear === "admin"
+        ? "/admin/login"
+        : "/";
+    window.location.replace(targetUrl);
   };
 
   return (
@@ -180,7 +296,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         developmentAutoLogin,
         login,
+        verifySuperOwnerOtp,
         customerOnboard,
+        registerSendOtp,
+        registerResendOtp,
+        registerVerifyOtp,
         requestOtp,
         readDevelopmentOtp,
         verifyOtp,

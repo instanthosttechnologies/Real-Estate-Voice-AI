@@ -67,6 +67,17 @@ class Settings(BaseSettings):
     AWS_BEDROCK_STREAM_MAX_DURATION_SECONDS: int = 360  # 360s (6 min) max per AWS stream before auto-renewal
     MAX_STREAM_RENEWALS: int = 20  # Allow up to 20 consecutive stream renewals (~2 hours continuous)
     SESSION_EXPIRY_WARNING_SECONDS: int = 30  # Advance warning at 9m30s (570s) before completion at 10m (600s)
+    COMPANY_DURABLE_AI_METRICS_ENABLED: bool = False
+    COMPANY_AI_RETENTION_ENABLED: bool = False
+    COMPANY_AWS_MODEL_AGENTS_ENABLED: bool = False
+    COMPANY_AWS_VOICE_AGENTS_ENABLED: bool = False  # Explicit loopback voice consent only
+    COMPANY_AWS_PLANNER_MODEL: str = "amazon.nova-2-lite-v1:0"
+    COMPANY_AWS_REVIEWER_MODEL: str = "amazon.nova-2-lite-v1:0"
+    COMPANY_MCP_BRIDGE_ENABLED: bool = False
+    COMPANY_SEMANTIC_SEARCH_ENABLED: bool = False
+    COMPANY_AWS_REASONING_REGION: Optional[str] = None
+    COMPANY_AWS_EMBEDDING_REGION: Optional[str] = None
+    VOICE_ACTIVE_READ_SNAPSHOTS: bool = False  # Explicit fresh-session preference recovery; never steal active claims
     VOICE_SHARED_READ_RECOVERY: bool = False  # Enable only after migration 0013 and multi-worker acceptance
     DRY_RUN_TEST_MODE: bool = True  # Development safety default: never persist voice or appointment test data
     DIAGNOSTIC_MINIMAL_VOICE_MODE: bool = False  # When True, starts Nova Sonic with zero tools and minimal prompt

@@ -15,7 +15,9 @@ class SuperOwnerTranscriptResponse(BaseModel):
 
 class SuperOwnerAudioStreamResponse(BaseModel):
     session_id: str
-    audio_stream_url: str
+    audio_available: bool = False
+    audio_stream_url: Optional[str] = None
+    message: Optional[str] = None
     access_audited: bool = True
     expires_in_seconds: int = 60
 

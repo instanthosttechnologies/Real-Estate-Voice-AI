@@ -1,0 +1,322 @@
+[
+  {
+    "id": "H40-001",
+    "category": "answer_completeness",
+    "project_id": "BM-0101",
+    "project_name": "Pearl Villa Enclave",
+    "city": "Chennai",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-002",
+    "category": "image_selection",
+    "project_id": "BM-0103",
+    "project_name": "Aster Villa Estates",
+    "city": "Hyderabad",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-003",
+    "category": "historical_memory",
+    "project_id": "BM-0105",
+    "project_name": "Lakefront Villa Enclave",
+    "city": "Pune",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-004",
+    "category": "search_consistency",
+    "project_id": "BM-0107",
+    "project_name": "Orchard Villa Estates",
+    "city": "Bengaluru",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-005",
+    "category": "answer_completeness",
+    "project_id": "BM-0109",
+    "project_name": "Meridian Villa Enclave",
+    "city": "New Delhi",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-006",
+    "category": "image_selection",
+    "project_id": "BM-0111",
+    "project_name": "Cedarbrook Villa Estates",
+    "city": "Chennai",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-007",
+    "category": "historical_memory",
+    "project_id": "BM-0113",
+    "project_name": "Cobalt Villa Enclave",
+    "city": "Hyderabad",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-008",
+    "category": "search_consistency",
+    "project_id": "BM-0115",
+    "project_name": "Azure Villa Estates",
+    "city": "Pune",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-009",
+    "category": "answer_completeness",
+    "project_id": "BM-0117",
+    "project_name": "Brookfield Villa Enclave",
+    "city": "Bengaluru",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-010",
+    "category": "image_selection",
+    "project_id": "BM-0119",
+    "project_name": "Oakstone Villa Estates",
+    "city": "New Delhi",
+    "property_type": "Villa"
+  },
+  {
+    "id": "H40-011",
+    "category": "historical_memory",
+    "project_id": "BM-0121",
+    "project_name": "Sterling District",
+    "city": "Hyderabad",
+    "property_type": "Integrated Township"
+  },
+  {
+    "id": "H40-012",
+    "category": "search_consistency",
+    "project_id": "BM-0123",
+    "project_name": "Skylark Business Park",
+    "city": "Mumbai",
+    "property_type": "Residential + Commercial"
+  },
+  {
+    "id": "H40-013",
+    "category": "answer_completeness",
+    "project_id": "BM-0125",
+    "project_name": "Clearwater Integrated Park",
+    "city": "Bengaluru",
+    "property_type": "Apartment + Retail"
+  },
+  {
+    "id": "H40-014",
+    "category": "image_selection",
+    "project_id": "BM-0127",
+    "project_name": "Northgate Hub",
+    "city": "Pune",
+    "property_type": "Integrated Township"
+  },
+  {
+    "id": "H40-015",
+    "category": "historical_memory",
+    "project_id": "BM-0129",
+    "project_name": "Summit Green City",
+    "city": "Chennai",
+    "property_type": "Residential + Commercial"
+  },
+  {
+    "id": "H40-016",
+    "category": "search_consistency",
+    "project_id": "BM-0131",
+    "project_name": "Pearl District",
+    "city": "Coimbatore",
+    "property_type": "Apartment + Retail"
+  },
+  {
+    "id": "H40-017",
+    "category": "answer_completeness",
+    "project_id": "BM-0133",
+    "project_name": "Aster Business Park",
+    "city": "New Delhi",
+    "property_type": "Integrated Township"
+  },
+  {
+    "id": "H40-018",
+    "category": "image_selection",
+    "project_id": "BM-0135",
+    "project_name": "Lakefront Integrated Park",
+    "city": "Hyderabad",
+    "property_type": "Retail + Office"
+  },
+  {
+    "id": "H40-019",
+    "category": "historical_memory",
+    "project_id": "BM-0137",
+    "project_name": "Orchard Hub",
+    "city": "Mumbai",
+    "property_type": "Mixed-use Commercial"
+  },
+  {
+    "id": "H40-020",
+    "category": "search_consistency",
+    "project_id": "BM-0139",
+    "project_name": "Meridian Green City",
+    "city": "Bengaluru",
+    "property_type": "Office + Retail"
+  },
+  {
+    "id": "H40-021",
+    "category": "answer_completeness",
+    "project_id": "BM-0141",
+    "project_name": "Cedarbrook District",
+    "city": "Pune",
+    "property_type": "Retail + Office"
+  },
+  {
+    "id": "H40-022",
+    "category": "image_selection",
+    "project_id": "BM-0143",
+    "project_name": "Cobalt Business Park",
+    "city": "Chennai",
+    "property_type": "Mixed-use Commercial"
+  },
+  {
+    "id": "H40-023",
+    "category": "historical_memory",
+    "project_id": "BM-0145",
+    "project_name": "Azure Integrated Park",
+    "city": "Coimbatore",
+    "property_type": "Office + Retail"
+  },
+  {
+    "id": "H40-024",
+    "category": "search_consistency",
+    "project_id": "BM-0147",
+    "project_name": "Brookfield Hub",
+    "city": "Hyderabad",
+    "property_type": "Industrial + Logistics"
+  },
+  {
+    "id": "H40-025",
+    "category": "answer_completeness",
+    "project_id": "BM-0149",
+    "project_name": "Oakstone Green City",
+    "city": "Chennai",
+    "property_type": "Industrial + Logistics"
+  },
+  {
+    "id": "H40-026",
+    "category": "image_selection",
+    "project_id": "BM-0151",
+    "project_name": "Ivory District",
+    "city": "Mumbai",
+    "property_type": "Residential Plots"
+  },
+  {
+    "id": "H40-027",
+    "category": "historical_memory",
+    "project_id": "BM-0153",
+    "project_name": "Maplewood Business Park",
+    "city": "Bengaluru",
+    "property_type": "Villa Plots"
+  },
+  {
+    "id": "H40-028",
+    "category": "search_consistency",
+    "project_id": "BM-0155",
+    "project_name": "Willow Integrated Park",
+    "city": "Pune",
+    "property_type": "Residential Plots"
+  },
+  {
+    "id": "H40-029",
+    "category": "answer_completeness",
+    "project_id": "BM-0157",
+    "project_name": "Amberfield Hub",
+    "city": "Chennai",
+    "property_type": "Villa Plots"
+  },
+  {
+    "id": "H40-030",
+    "category": "image_selection",
+    "project_id": "BM-0159",
+    "project_name": "Marina Green City",
+    "city": "Coimbatore",
+    "property_type": "Residential Plots"
+  },
+  {
+    "id": "H40-031",
+    "category": "historical_memory",
+    "project_id": "BM-0161",
+    "project_name": "Bluecrest District",
+    "city": "New Delhi",
+    "property_type": "Villa Plots"
+  },
+  {
+    "id": "H40-032",
+    "category": "search_consistency",
+    "project_id": "BM-0163",
+    "project_name": "Sapphire Business Park",
+    "city": "Hyderabad",
+    "property_type": "Residential Plots"
+  },
+  {
+    "id": "H40-033",
+    "category": "answer_completeness",
+    "project_id": "BM-0165",
+    "project_name": "Asterwood Integrated Park",
+    "city": "Mumbai",
+    "property_type": "High-Street Retail"
+  },
+  {
+    "id": "H40-034",
+    "category": "image_selection",
+    "project_id": "BM-0167",
+    "project_name": "Emerald Hub",
+    "city": "Bengaluru",
+    "property_type": "Office Building"
+  },
+  {
+    "id": "H40-035",
+    "category": "historical_memory",
+    "project_id": "BM-0169",
+    "project_name": "Riverstone Green City",
+    "city": "Pune",
+    "property_type": "High-Street Retail"
+  },
+  {
+    "id": "H40-036",
+    "category": "search_consistency",
+    "project_id": "BM-0171",
+    "project_name": "Sterling District 171",
+    "city": "Chennai",
+    "property_type": "Office Building"
+  },
+  {
+    "id": "H40-037",
+    "category": "answer_completeness",
+    "project_id": "BM-0173",
+    "project_name": "Skylark Business Park 173",
+    "city": "Coimbatore",
+    "property_type": "High-Street Retail"
+  },
+  {
+    "id": "H40-038",
+    "category": "image_selection",
+    "project_id": "BM-0175",
+    "project_name": "Clearwater Integrated Park 175",
+    "city": "New Delhi",
+    "property_type": "Office Building"
+  },
+  {
+    "id": "H40-039",
+    "category": "historical_memory",
+    "project_id": "BM-0177",
+    "project_name": "Northgate Hub 177",
+    "city": "Hyderabad",
+    "property_type": "High-Street Retail"
+  },
+  {
+    "id": "H40-040",
+    "category": "search_consistency",
+    "project_id": "BM-0179",
+    "project_name": "Summit Green City 179",
+    "city": "Mumbai",
+    "property_type": "Office Building"
+  }
+]

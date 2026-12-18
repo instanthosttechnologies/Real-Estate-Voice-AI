@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool, StrictInt
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.orm import Session
 
@@ -91,6 +91,48 @@ def company_advisor_assignment_action(ticket_id: str, operation: str, confirmed:
         return change(db, staff_id=current_user.id, company=current_user.company_id, ticket=ticket_id, action=ASSIGN if operation=="assign-to-me" else CLOSE)
     except Error as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+class AdvisorTransferInput(BaseModel):
+    model_config={'extra':'forbid'}
+    target_staff_id: uuid.UUID
+    expected_revision: StrictInt
+    confirmed_transfer: StrictBool
+
+
+@router.get("/company-advisor-transfer/{ticket_id}")
+def advisor_transfer_details(ticket_id: str, current_user: User = Depends(require_role(["super_owner"])), db: Session = Depends(get_db)):
+    from app.services.company_advisor_assignment import transfer_details, Error
+    try:return transfer_details(db,current_user.id,current_user.company_id,ticket_id)
+    except Error as exc:raise HTTPException(exc.status_code,str(exc)) from exc
+
+
+@router.post("/company-advisor-transfer/{ticket_id}")
+def advisor_transfer(ticket_id: str,payload:AdvisorTransferInput,current_user: User = Depends(require_role(["super_owner"])),db:Session=Depends(get_db)):
+    from app.services.company_advisor_assignment import transfer, Error
+    if not payload.confirmed_transfer or not 0<=payload.expected_revision<16:raise HTTPException(422,'Explicit transfer confirmation and valid revision required.')
+    try:return transfer(db,staff_id=current_user.id,company=current_user.company_id,ticket=ticket_id,target=payload.target_staff_id,expected_revision=payload.expected_revision)
+    except Error as exc:raise HTTPException(exc.status_code,str(exc)) from exc
+
+
+@router.post("/company-semantic-index/rebuild")
+def rebuild_company_semantic_index(confirmed: bool = Query(...), current_user: User = Depends(require_role(["admin", "super_owner"])), db: Session = Depends(get_db)):
+    from app.services.dataset.semantic_vectors import build_index
+    if not confirmed:
+        raise HTTPException(422, "Explicit semantic index rebuild confirmation required.")
+    if current_user.company_id is None:
+        raise HTTPException(403, "Company staff required.")
+    try:
+        return build_index(db, current_user.company_id, current_user)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(503, "Semantic index unavailable.") from exc
 
 
 def format_seconds_to_duration(seconds: int) -> str:

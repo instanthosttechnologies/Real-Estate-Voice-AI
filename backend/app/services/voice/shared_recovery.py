@@ -1,6 +1,7 @@
 """Database-backed, one-use recovery of disconnected platform search preferences.
 Active claims never expire automatically: an orphan requires operational reconciliation.
 No transaction replay, provider state, transcript restoration or automatic crash takeover.
+Optional active snapshots can be consumed into a distinct fresh session; the old claim is never stolen.
 """
 import hashlib
 import json
@@ -27,6 +28,7 @@ class SharedReadRecovery:
         try:
             with Session(self.bind) as db:
                 db.execute(delete(Row).where(Row.state=='ready',Row.expires_at<=now))
+                db.execute(update(Row).where(Row.state=='active',Row.expires_at>0,Row.expires_at<=now).values(ciphertext='',expires_at=0))
                 row=db.get(Row,self.session_key)
                 checkpoint=None
                 if row is None:
@@ -68,3 +70,47 @@ class SharedReadRecovery:
                 db.commit();self.claimed=False
                 return changed.rowcount==1
         except SQLAlchemyError: return False
+
+
+    def store_active(self,snapshot):
+        """Persist a verified platform read checkpoint without releasing ownership."""
+        if not self.claimed or self.scope[2] is not None or self.scope[3] is not True: return False
+        try:
+            temp=ReadRecoveryStore()
+            if not temp.save('validated',self.scope,*snapshot): return False
+            checkpoint=temp.take('validated',self.scope)
+            encoded=encrypt_transcript(json.dumps({'session_key':self.session_key,'scope_key':self.scope_key,'checkpoint':checkpoint},ensure_ascii=False))
+            with Session(self.bind) as db:
+                changed=db.execute(update(Row).where(Row.session_key==self.session_key,Row.scope_key==self.scope_key,
+                    Row.owner==self.owner,Row.state=='active').values(expires_at=int(self.clock())+120,ciphertext=encoded))
+                db.commit();return changed.rowcount==1
+        except (SQLAlchemyError,ValueError,TypeError,KeyError,OverflowError):return False
+
+    def claim_from_active(self,source_session_id):
+        """Consume an unexpired read snapshot into a *new* independent session.
+        The source may have crashed or still be alive. Never release or transfer its
+        ownership, transcript or pending actions. No automatic retry or takeover.
+        """
+        if self.claimed or self.scope[2] is not None or self.scope[3] is not True: return False,None
+        if not isinstance(source_session_id,str) or not 1<=len(source_session_id)<=255 or not source_session_id.isprintable():return False,None
+        source_key=hashlib.sha256(source_session_id.encode()).hexdigest()
+        if source_key==self.session_key:return False,None
+        now=int(self.clock())
+        try:
+            with Session(self.bind) as db:
+                if db.get(Row,self.session_key) is not None:return False,None
+                row=db.get(Row,source_key)
+                if row is None or row.scope_key!=self.scope_key or row.state!='active' or row.expires_at<=now or not row.ciphertext:return False,None
+                data=json.loads(decrypt_transcript(row.ciphertext))
+                if data.get('session_key')!=source_key or data.get('scope_key')!=self.scope_key:return False,None
+                payload=data['checkpoint'];temp=ReadRecoveryStore()
+                if not temp.save('validated',self.scope,payload['requirements'],payload['turn_counter'],payload['turn_epoch'],payload.get('history'),payload.get('references')):return False,None
+                checkpoint=temp.take('validated',self.scope)
+                changed=db.execute(update(Row).where(Row.session_key==source_key,Row.scope_key==self.scope_key,Row.owner==row.owner,
+                    Row.state=='active',Row.expires_at>now,Row.ciphertext==row.ciphertext).values(ciphertext='',expires_at=0))
+                if changed.rowcount!=1:return False,None
+                db.execute(delete(Row).where(Row.state=='ready',Row.expires_at<=now))
+                if db.scalar(select(func.count()).select_from(Row))>=4096:return False,None
+                db.add(Row(session_key=self.session_key,scope_key=self.scope_key,owner=self.owner,state='active',expires_at=0,ciphertext=''))
+                db.commit();self.claimed=True;return True,checkpoint
+        except (SQLAlchemyError,ValueError,TypeError,KeyError,AttributeError,OverflowError):return False,None

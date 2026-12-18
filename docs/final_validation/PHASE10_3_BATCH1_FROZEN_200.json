@@ -1,0 +1,4082 @@
+[
+  {
+    "id": "B1-001",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Westbrook Haven"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0001",
+        "project_name": "Westbrook Haven"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0001",
+      "project_name": "Westbrook Haven",
+      "area_sqft": 1330
+    }
+  },
+  {
+    "id": "B1-002",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Cobalt Estate"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0002",
+        "project_name": "Cobalt Estate"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0002",
+      "project_name": "Cobalt Estate",
+      "area_sqft": 970
+    }
+  },
+  {
+    "id": "B1-003",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Palm Residency"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0003",
+        "project_name": "Palm Residency"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0003",
+      "project_name": "Palm Residency",
+      "area_sqft": 1490
+    }
+  },
+  {
+    "id": "B1-004",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Azure Grande"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0004",
+        "project_name": "Azure Grande"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0004",
+      "project_name": "Azure Grande",
+      "area_sqft": 2230
+    }
+  },
+  {
+    "id": "B1-005",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Olive Arcade"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0005",
+        "project_name": "Olive Arcade"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0005",
+      "project_name": "Olive Arcade",
+      "area_sqft": 750
+    }
+  },
+  {
+    "id": "B1-006",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Brookfield Point"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0006",
+        "project_name": "Brookfield Point"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0006",
+      "project_name": "Brookfield Point",
+      "area_sqft": 1200
+    }
+  },
+  {
+    "id": "B1-007",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Dawnridge Terraces"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0007",
+        "project_name": "Dawnridge Terraces"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0007",
+      "project_name": "Dawnridge Terraces",
+      "area_sqft": 1830
+    }
+  },
+  {
+    "id": "B1-008",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Oakstone Gardens"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0008",
+        "project_name": "Oakstone Gardens"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0008",
+      "project_name": "Oakstone Gardens",
+      "area_sqft": 1870
+    }
+  },
+  {
+    "id": "B1-009",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Evergreen Park"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0009",
+        "project_name": "Evergreen Park"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0009",
+      "project_name": "Evergreen Park",
+      "area_sqft": 640
+    }
+  },
+  {
+    "id": "B1-010",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Ivory Crest"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0010",
+        "project_name": "Ivory Crest"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0010",
+      "project_name": "Ivory Crest",
+      "area_sqft": 1030
+    }
+  },
+  {
+    "id": "B1-011",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Pearl Villa Enclave"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0101",
+        "project_name": "Pearl Villa Enclave"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0101",
+      "project_name": "Pearl Villa Enclave",
+      "area_sqft": 2090
+    }
+  },
+  {
+    "id": "B1-012",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Stonebridge Garden Villas"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0102",
+        "project_name": "Stonebridge Garden Villas"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0102",
+      "project_name": "Stonebridge Garden Villas",
+      "area_sqft": 2930
+    }
+  },
+  {
+    "id": "B1-013",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Aster Villa Estates"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0103",
+        "project_name": "Aster Villa Estates"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0103",
+      "project_name": "Aster Villa Estates",
+      "area_sqft": 3100
+    }
+  },
+  {
+    "id": "B1-014",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Coral Villas"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0104",
+        "project_name": "Coral Villas"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0104",
+      "project_name": "Coral Villas",
+      "area_sqft": 4330
+    }
+  },
+  {
+    "id": "B1-015",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Lakefront Villa Enclave"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0105",
+        "project_name": "Lakefront Villa Enclave"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0105",
+      "project_name": "Lakefront Villa Enclave",
+      "area_sqft": 2610
+    }
+  },
+  {
+    "id": "B1-016",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Parkside Garden Villas"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0106",
+        "project_name": "Parkside Garden Villas"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0106",
+      "project_name": "Parkside Garden Villas",
+      "area_sqft": 3610
+    }
+  },
+  {
+    "id": "B1-017",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Orchard Villa Estates"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0107",
+        "project_name": "Orchard Villa Estates"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0107",
+      "project_name": "Orchard Villa Estates",
+      "area_sqft": 3650
+    }
+  },
+  {
+    "id": "B1-018",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Crescent Villas"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0108",
+        "project_name": "Crescent Villas"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0108",
+      "project_name": "Crescent Villas",
+      "area_sqft": 2220
+    }
+  },
+  {
+    "id": "B1-019",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Lakefront Integrated Park"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0135",
+        "project_name": "Lakefront Integrated Park"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0135",
+      "project_name": "Lakefront Integrated Park",
+      "area_sqft": 2850
+    }
+  },
+  {
+    "id": "B1-020",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Parkside District"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0136",
+        "project_name": "Parkside District"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0136",
+      "project_name": "Parkside District",
+      "area_sqft": 3300
+    }
+  },
+  {
+    "id": "B1-021",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Orchard Hub"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0137",
+        "project_name": "Orchard Hub"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0137",
+      "project_name": "Orchard Hub",
+      "area_sqft": 3750
+    }
+  },
+  {
+    "id": "B1-022",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Crescent Business Park"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0138",
+        "project_name": "Crescent Business Park"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0138",
+      "project_name": "Crescent Business Park",
+      "area_sqft": 4200
+    }
+  },
+  {
+    "id": "B1-023",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Olive District"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0146",
+        "project_name": "Olive District"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0146",
+      "project_name": "Olive District",
+      "area_sqft": 11900
+    }
+  },
+  {
+    "id": "B1-024",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Brookfield Hub"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0147",
+        "project_name": "Brookfield Hub"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0147",
+      "project_name": "Brookfield Hub",
+      "area_sqft": 13700
+    }
+  },
+  {
+    "id": "B1-025",
+    "category": "answer_completeness",
+    "turns": [
+      "Tell me the price, area, furnishing and locality of Dawnridge Business Park"
+    ],
+    "tool": [
+      "get_property_details",
+      {
+        "unit_id": "BM-0148",
+        "project_name": "Dawnridge Business Park"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0148",
+      "project_name": "Dawnridge Business Park",
+      "area_sqft": 15500
+    }
+  },
+  {
+    "id": "B1-026",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Westbrook Haven, Oakstone Gardens and Maplewood Avenue"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0001",
+          "BM-0008",
+          "BM-0012"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0001",
+        "BM-0008",
+        "BM-0012"
+      ]
+    }
+  },
+  {
+    "id": "B1-027",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Azure Grande and Meadow Enclave"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0004",
+          "BM-0011"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0004",
+        "BM-0011"
+      ]
+    }
+  },
+  {
+    "id": "B1-028",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Dawnridge Terraces and Willow Vista"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0007",
+          "BM-0014"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0007",
+        "BM-0014"
+      ]
+    }
+  },
+  {
+    "id": "B1-029",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Ivory Crest and Horizon Square"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0010",
+          "BM-0017"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0010",
+        "BM-0017"
+      ]
+    }
+  },
+  {
+    "id": "B1-030",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Southpoint Court and Bluecrest Haven"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0013",
+          "BM-0020"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0013",
+        "BM-0020"
+      ]
+    }
+  },
+  {
+    "id": "B1-031",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Amberfield Residences, Rosewood Grande and Silverline Arcade"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0016",
+          "BM-0023",
+          "BM-0027"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0016",
+        "BM-0023",
+        "BM-0027"
+      ]
+    }
+  },
+  {
+    "id": "B1-032",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Cloudnine Heights and Emerald Terraces"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0019",
+          "BM-0026"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0019",
+        "BM-0026"
+      ]
+    }
+  },
+  {
+    "id": "B1-033",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Sapphire Residency and Springvale Crest"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0022",
+          "BM-0029"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0022",
+        "BM-0029"
+      ]
+    }
+  },
+  {
+    "id": "B1-034",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Suncrest Point and Skylark Court"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0025",
+          "BM-0032"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0025",
+        "BM-0032"
+      ]
+    }
+  },
+  {
+    "id": "B1-035",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Riverstone Park and Verdant Residences"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0028",
+          "BM-0035"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0028",
+        "BM-0035"
+      ]
+    }
+  },
+  {
+    "id": "B1-036",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Greenwich Avenue, Summit Heights and Aster Haven"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0031",
+          "BM-0038",
+          "BM-0042"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0031",
+        "BM-0038",
+        "BM-0042"
+      ]
+    }
+  },
+  {
+    "id": "B1-037",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Clearwater Meadows and Stonebridge Residency"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0034",
+          "BM-0041"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0034",
+        "BM-0041"
+      ]
+    }
+  },
+  {
+    "id": "B1-038",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Everbloom Living and Lakefront Point"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0037",
+          "BM-0044"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0037",
+        "BM-0044"
+      ]
+    }
+  },
+  {
+    "id": "B1-039",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Pearl Woods and Crescent Park"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0040",
+          "BM-0047"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0040",
+        "BM-0047"
+      ]
+    }
+  },
+  {
+    "id": "B1-040",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Coral Estate and Cedarbrook Avenue"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0043",
+          "BM-0050"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0043",
+        "BM-0050"
+      ]
+    }
+  },
+  {
+    "id": "B1-041",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Orchard Arcade, Palm Meadows and Dawnridge Residences"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0046",
+          "BM-0053",
+          "BM-0057"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0046",
+        "BM-0053",
+        "BM-0057"
+      ]
+    }
+  },
+  {
+    "id": "B1-042",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Grandview Gardens and Brookfield Living"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0049",
+          "BM-0056"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0049",
+        "BM-0056"
+      ]
+    }
+  },
+  {
+    "id": "B1-043",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Cobalt Enclave and Evergreen Woods"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0052",
+          "BM-0059"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0052",
+        "BM-0059"
+      ]
+    }
+  },
+  {
+    "id": "B1-044",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Olive Vista and Maplewood Estate"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0055",
+          "BM-0062"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0055",
+        "BM-0062"
+      ]
+    }
+  },
+  {
+    "id": "B1-045",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Oakstone Square and Harbor Arcade"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0058",
+          "BM-0065"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0058",
+        "BM-0065"
+      ]
+    }
+  },
+  {
+    "id": "B1-046",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Meadow Haven, Marina Gardens and Sapphire Avenue"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0061",
+          "BM-0068",
+          "BM-0072"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0061",
+        "BM-0068",
+        "BM-0072"
+      ]
+    }
+  },
+  {
+    "id": "B1-047",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Willow Grande and Goldleaf Enclave"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0064",
+          "BM-0071"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0064",
+        "BM-0071"
+      ]
+    }
+  },
+  {
+    "id": "B1-048",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Horizon Terraces and Asterwood Vista"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0067",
+          "BM-0074"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0067",
+        "BM-0074"
+      ]
+    }
+  },
+  {
+    "id": "B1-049",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Bluecrest Crest and Silverline Square"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0070",
+          "BM-0077"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0070",
+        "BM-0077"
+      ]
+    }
+  },
+  {
+    "id": "B1-050",
+    "category": "multi_comparison",
+    "turns": [
+      "Compare Rosewood Court and Sterling Haven"
+    ],
+    "tool": [
+      "compare_properties",
+      {
+        "unit_ids": [
+          "BM-0073",
+          "BM-0080"
+        ]
+      }
+    ],
+    "expected": {
+      "pids": [
+        "BM-0073",
+        "BM-0080"
+      ]
+    }
+  },
+  {
+    "id": "B1-051",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Westbrook Haven"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0001",
+        "project_name": "Westbrook Haven"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0001",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-052",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior pictures of Cobalt Estate"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0002",
+        "project_name": "Cobalt Estate"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0002",
+      "categories": [
+        "exterior"
+      ]
+    }
+  },
+  {
+    "id": "B1-053",
+    "category": "image_selection",
+    "turns": [
+      "Show me interior pictures of Palm Residency"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0003",
+        "project_name": "Palm Residency"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0003",
+      "categories": [
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-054",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Azure Grande"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0004",
+        "project_name": "Azure Grande"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0004",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-055",
+    "category": "image_selection",
+    "turns": [
+      "Show me the front elevation of exteriors and interiors picture of Olive Arcade"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0005",
+        "project_name": "Olive Arcade"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0005",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-056",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior and interior views of Brookfield Point"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0006",
+        "project_name": "Brookfield Point"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0006",
+      "categories": [
+        "exterior",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-057",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Dawnridge Terraces"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0007",
+        "project_name": "Dawnridge Terraces"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0007",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-058",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior pictures of Oakstone Gardens"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0008",
+        "project_name": "Oakstone Gardens"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0008",
+      "categories": [
+        "exterior"
+      ]
+    }
+  },
+  {
+    "id": "B1-059",
+    "category": "image_selection",
+    "turns": [
+      "Show me interior pictures of Evergreen Park"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0009",
+        "project_name": "Evergreen Park"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0009",
+      "categories": [
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-060",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Ivory Crest"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0010",
+        "project_name": "Ivory Crest"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0010",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-061",
+    "category": "image_selection",
+    "turns": [
+      "Show me the front elevation of exteriors and interiors picture of Meadow Enclave"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0011",
+        "project_name": "Meadow Enclave"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0011",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-062",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior and interior views of Maplewood Avenue"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0012",
+        "project_name": "Maplewood Avenue"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0012",
+      "categories": [
+        "exterior",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-063",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Southpoint Court"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0013",
+        "project_name": "Southpoint Court"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0013",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-064",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior pictures of Willow Vista"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0014",
+        "project_name": "Willow Vista"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0014",
+      "categories": [
+        "exterior"
+      ]
+    }
+  },
+  {
+    "id": "B1-065",
+    "category": "image_selection",
+    "turns": [
+      "Show me interior pictures of Harbor Meadows"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0015",
+        "project_name": "Harbor Meadows"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0015",
+      "categories": [
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-066",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Amberfield Residences"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0016",
+        "project_name": "Amberfield Residences"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0016",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-067",
+    "category": "image_selection",
+    "turns": [
+      "Show me the front elevation of exteriors and interiors picture of Horizon Square"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0017",
+        "project_name": "Horizon Square"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0017",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-068",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior and interior views of Marina Living"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0018",
+        "project_name": "Marina Living"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0018",
+      "categories": [
+        "exterior",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-069",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Cloudnine Heights"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0019",
+        "project_name": "Cloudnine Heights"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0019",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-070",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior pictures of Bluecrest Haven"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0020",
+        "project_name": "Bluecrest Haven"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0020",
+      "categories": [
+        "exterior"
+      ]
+    }
+  },
+  {
+    "id": "B1-071",
+    "category": "image_selection",
+    "turns": [
+      "Show me interior pictures of Goldleaf Woods"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0021",
+        "project_name": "Goldleaf Woods"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0021",
+      "categories": [
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-072",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Sapphire Residency"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0022",
+        "project_name": "Sapphire Residency"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0022",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-073",
+    "category": "image_selection",
+    "turns": [
+      "Show me the front elevation of exteriors and interiors picture of Rosewood Grande"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0023",
+        "project_name": "Rosewood Grande"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0023",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-074",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior and interior views of Asterwood Estate"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0024",
+        "project_name": "Asterwood Estate"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0024",
+      "categories": [
+        "exterior",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-075",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Suncrest Point"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0025",
+        "project_name": "Suncrest Point"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0025",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-076",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior pictures of Emerald Terraces"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0026",
+        "project_name": "Emerald Terraces"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0026",
+      "categories": [
+        "exterior"
+      ]
+    }
+  },
+  {
+    "id": "B1-077",
+    "category": "image_selection",
+    "turns": [
+      "Show me interior pictures of Silverline Arcade"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0027",
+        "project_name": "Silverline Arcade"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0027",
+      "categories": [
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-078",
+    "category": "image_selection",
+    "turns": [
+      "show me the front elevation of exteriors and",
+      "interiors picture of Riverstone Park"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0028",
+        "project_name": "Riverstone Park"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0028",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-079",
+    "category": "image_selection",
+    "turns": [
+      "Show me the front elevation of exteriors and interiors picture of Springvale Crest"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0029",
+        "project_name": "Springvale Crest"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0029",
+      "categories": [
+        "exterior",
+        "front_elevation",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-080",
+    "category": "image_selection",
+    "turns": [
+      "Show me exterior and interior views of Sterling Gardens"
+    ],
+    "tool": [
+      "show_property_images",
+      {
+        "image_filter": "INTERIOR",
+        "project_id": "BM-0030",
+        "project_name": "Sterling Gardens"
+      }
+    ],
+    "expected": {
+      "project_id": "BM-0030",
+      "categories": [
+        "exterior",
+        "interior"
+      ]
+    }
+  },
+  {
+    "id": "B1-081",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Brookfield Point",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0006",
+          "project_name": "Brookfield Point"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0006",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-082",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Dawnridge Terraces",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0007",
+          "project_name": "Dawnridge Terraces"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0007",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-083",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Oakstone Gardens",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0008",
+          "project_name": "Oakstone Gardens"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0008",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-084",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Evergreen Park",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0009",
+          "project_name": "Evergreen Park"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0009",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-085",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Ivory Crest",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0010",
+          "project_name": "Ivory Crest"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0010",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-086",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Meadow Enclave",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0011",
+          "project_name": "Meadow Enclave"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0011",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-087",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Maplewood Avenue",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0012",
+          "project_name": "Maplewood Avenue"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0012",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-088",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Southpoint Court",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0013",
+          "project_name": "Southpoint Court"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0013",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-089",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Willow Vista",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0014",
+          "project_name": "Willow Vista"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0014",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-090",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Harbor Meadows",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0015",
+          "project_name": "Harbor Meadows"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0015",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-091",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Amberfield Residences",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0016",
+          "project_name": "Amberfield Residences"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0016",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-092",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Horizon Square",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0017",
+          "project_name": "Horizon Square"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0017",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-093",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Marina Living",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0018",
+          "project_name": "Marina Living"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0018",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-094",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Cloudnine Heights",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0019",
+          "project_name": "Cloudnine Heights"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0019",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-095",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Bluecrest Haven",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0020",
+          "project_name": "Bluecrest Haven"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0020",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-096",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Goldleaf Woods",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0021",
+          "project_name": "Goldleaf Woods"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0021",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-097",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Sapphire Residency",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0022",
+          "project_name": "Sapphire Residency"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0022",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-098",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Rosewood Grande",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0023",
+          "project_name": "Rosewood Grande"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0023",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-099",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Asterwood Estate",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0024",
+          "project_name": "Asterwood Estate"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0024",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-100",
+    "category": "missing_image_correction",
+    "turns": [
+      "Show me the front elevation, exterior and interior pictures of Suncrest Point",
+      "Front elevation and exteriors are missing"
+    ],
+    "two_tools": [
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR",
+          "project_id": "BM-0025",
+          "project_name": "Suncrest Point"
+        }
+      ],
+      [
+        "show_property_images",
+        {
+          "image_filter": "INTERIOR"
+        }
+      ]
+    ],
+    "expected": {
+      "project_id": "BM-0025",
+      "missing_cats": [
+        "exterior",
+        "front_elevation"
+      ]
+    }
+  },
+  {
+    "id": "B1-101",
+    "category": "general_self_correction",
+    "subtype": "compare_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "You missed the third property"
+    ],
+    "expected": {
+      "subtype": "compare_correction"
+    }
+  },
+  {
+    "id": "B1-102",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "I asked for all villas without budget restrictions"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-103",
+    "category": "general_self_correction",
+    "subtype": "memory_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Please check again, you forgot my original requirements"
+    ],
+    "expected": {
+      "subtype": "memory_correction"
+    }
+  },
+  {
+    "id": "B1-104",
+    "category": "general_self_correction",
+    "subtype": "search_remaining",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Show me the remaining options"
+    ],
+    "expected": {
+      "subtype": "search_remaining"
+    }
+  },
+  {
+    "id": "B1-105",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "That is not what I asked, show me all Chennai villas"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-106",
+    "category": "general_self_correction",
+    "subtype": "compare_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "You missed the third property"
+    ],
+    "expected": {
+      "subtype": "compare_correction"
+    }
+  },
+  {
+    "id": "B1-107",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "I asked for all villas without budget restrictions"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-108",
+    "category": "general_self_correction",
+    "subtype": "memory_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Please check again, you forgot my original requirements"
+    ],
+    "expected": {
+      "subtype": "memory_correction"
+    }
+  },
+  {
+    "id": "B1-109",
+    "category": "general_self_correction",
+    "subtype": "search_remaining",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Show me the remaining options"
+    ],
+    "expected": {
+      "subtype": "search_remaining"
+    }
+  },
+  {
+    "id": "B1-110",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "That is not what I asked, show me all Chennai villas"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-111",
+    "category": "general_self_correction",
+    "subtype": "compare_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "You missed the third property"
+    ],
+    "expected": {
+      "subtype": "compare_correction"
+    }
+  },
+  {
+    "id": "B1-112",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "I asked for all villas without budget restrictions"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-113",
+    "category": "general_self_correction",
+    "subtype": "memory_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Please check again, you forgot my original requirements"
+    ],
+    "expected": {
+      "subtype": "memory_correction"
+    }
+  },
+  {
+    "id": "B1-114",
+    "category": "general_self_correction",
+    "subtype": "search_remaining",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Show me the remaining options"
+    ],
+    "expected": {
+      "subtype": "search_remaining"
+    }
+  },
+  {
+    "id": "B1-115",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "That is not what I asked, show me all Chennai villas"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-116",
+    "category": "general_self_correction",
+    "subtype": "compare_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "You missed the third property"
+    ],
+    "expected": {
+      "subtype": "compare_correction"
+    }
+  },
+  {
+    "id": "B1-117",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "I asked for all villas without budget restrictions"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-118",
+    "category": "general_self_correction",
+    "subtype": "memory_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Please check again, you forgot my original requirements"
+    ],
+    "expected": {
+      "subtype": "memory_correction"
+    }
+  },
+  {
+    "id": "B1-119",
+    "category": "general_self_correction",
+    "subtype": "search_remaining",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Show me the remaining options"
+    ],
+    "expected": {
+      "subtype": "search_remaining"
+    }
+  },
+  {
+    "id": "B1-120",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "That is not what I asked, show me all Chennai villas"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-121",
+    "category": "general_self_correction",
+    "subtype": "compare_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "You missed the third property"
+    ],
+    "expected": {
+      "subtype": "compare_correction"
+    }
+  },
+  {
+    "id": "B1-122",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "I asked for all villas without budget restrictions"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-123",
+    "category": "general_self_correction",
+    "subtype": "memory_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Please check again, you forgot my original requirements"
+    ],
+    "expected": {
+      "subtype": "memory_correction"
+    }
+  },
+  {
+    "id": "B1-124",
+    "category": "general_self_correction",
+    "subtype": "search_remaining",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Show me the remaining options"
+    ],
+    "expected": {
+      "subtype": "search_remaining"
+    }
+  },
+  {
+    "id": "B1-125",
+    "category": "general_self_correction",
+    "subtype": "search_correction",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore preferably nearby school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "That is not what I asked, show me all Chennai villas"
+    ],
+    "expected": {
+      "subtype": "search_correction"
+    }
+  },
+  {
+    "id": "B1-126",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What was my original property preference?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "original"
+      }
+    ],
+    "expected": {
+      "scope": "original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-127",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What am I searching for now?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "current"
+      }
+    ],
+    "expected": {
+      "scope": "current",
+      "must_have": [
+        "Chennai",
+        "Villa"
+      ]
+    }
+  },
+  {
+    "id": "B1-128",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What were my previous requirements?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "previous"
+      }
+    ],
+    "expected": {
+      "scope": "previous",
+      "must_have": [
+        "Bengaluru"
+      ]
+    }
+  },
+  {
+    "id": "B1-129",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What restrictions did I remove?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "removed"
+      }
+    ],
+    "expected": {
+      "scope": "removed",
+      "must_have": [
+        "budget_max"
+      ]
+    }
+  },
+  {
+    "id": "B1-130",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Return to my original requirements"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "restore_original"
+      }
+    ],
+    "expected": {
+      "scope": "restore_original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-131",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What was my original property preference?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "original"
+      }
+    ],
+    "expected": {
+      "scope": "original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-132",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What am I searching for now?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "current"
+      }
+    ],
+    "expected": {
+      "scope": "current",
+      "must_have": [
+        "Chennai",
+        "Villa"
+      ]
+    }
+  },
+  {
+    "id": "B1-133",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What were my previous requirements?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "previous"
+      }
+    ],
+    "expected": {
+      "scope": "previous",
+      "must_have": [
+        "Bengaluru"
+      ]
+    }
+  },
+  {
+    "id": "B1-134",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What restrictions did I remove?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "removed"
+      }
+    ],
+    "expected": {
+      "scope": "removed",
+      "must_have": [
+        "budget_max"
+      ]
+    }
+  },
+  {
+    "id": "B1-135",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Return to my original requirements"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "restore_original"
+      }
+    ],
+    "expected": {
+      "scope": "restore_original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-136",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What was my original property preference?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "original"
+      }
+    ],
+    "expected": {
+      "scope": "original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-137",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What am I searching for now?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "current"
+      }
+    ],
+    "expected": {
+      "scope": "current",
+      "must_have": [
+        "Chennai",
+        "Villa"
+      ]
+    }
+  },
+  {
+    "id": "B1-138",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What were my previous requirements?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "previous"
+      }
+    ],
+    "expected": {
+      "scope": "previous",
+      "must_have": [
+        "Bengaluru"
+      ]
+    }
+  },
+  {
+    "id": "B1-139",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What restrictions did I remove?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "removed"
+      }
+    ],
+    "expected": {
+      "scope": "removed",
+      "must_have": [
+        "budget_max"
+      ]
+    }
+  },
+  {
+    "id": "B1-140",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Return to my original requirements"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "restore_original"
+      }
+    ],
+    "expected": {
+      "scope": "restore_original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-141",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What was my original property preference?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "original"
+      }
+    ],
+    "expected": {
+      "scope": "original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-142",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What am I searching for now?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "current"
+      }
+    ],
+    "expected": {
+      "scope": "current",
+      "must_have": [
+        "Chennai",
+        "Villa"
+      ]
+    }
+  },
+  {
+    "id": "B1-143",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What were my previous requirements?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "previous"
+      }
+    ],
+    "expected": {
+      "scope": "previous",
+      "must_have": [
+        "Bengaluru"
+      ]
+    }
+  },
+  {
+    "id": "B1-144",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What restrictions did I remove?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "removed"
+      }
+    ],
+    "expected": {
+      "scope": "removed",
+      "must_have": [
+        "budget_max"
+      ]
+    }
+  },
+  {
+    "id": "B1-145",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Return to my original requirements"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "restore_original"
+      }
+    ],
+    "expected": {
+      "scope": "restore_original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-146",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What was my original property preference?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "original"
+      }
+    ],
+    "expected": {
+      "scope": "original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-147",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What am I searching for now?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "current"
+      }
+    ],
+    "expected": {
+      "scope": "current",
+      "must_have": [
+        "Chennai",
+        "Villa"
+      ]
+    }
+  },
+  {
+    "id": "B1-148",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What were my previous requirements?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "previous"
+      }
+    ],
+    "expected": {
+      "scope": "previous",
+      "must_have": [
+        "Bengaluru"
+      ]
+    }
+  },
+  {
+    "id": "B1-149",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "What restrictions did I remove?"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "removed"
+      }
+    ],
+    "expected": {
+      "scope": "removed",
+      "must_have": [
+        "budget_max"
+      ]
+    }
+  },
+  {
+    "id": "B1-150",
+    "category": "historical_memory",
+    "turns": [
+      "Show me all 2 or 3 BHK apartments in Bangalore within 1 crore",
+      "preferably nearby a school",
+      "Show me all villas in Chennai without any budget restrictions",
+      "Return to my original requirements"
+    ],
+    "tool": [
+      "get_session_preferences",
+      {
+        "scope": "restore_original"
+      }
+    ],
+    "expected": {
+      "scope": "restore_original",
+      "must_have": [
+        "Bengaluru",
+        "2 or 3 BHK",
+        "School"
+      ]
+    }
+  },
+  {
+    "id": "B1-151",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Bengaluru without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Bengaluru",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Bengaluru",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-152",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Chennai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Chennai",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Chennai",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-153",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Hyderabad without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Hyderabad",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Hyderabad",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-154",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Pune without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Pune",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Pune",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-155",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Mumbai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Mumbai",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Mumbai",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-156",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Bengaluru without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Bengaluru",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Bengaluru",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-157",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Chennai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Chennai",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Chennai",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-158",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Hyderabad without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Hyderabad",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Hyderabad",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-159",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Pune without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Pune",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Pune",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-160",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Mumbai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Mumbai",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Mumbai",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-161",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Bengaluru without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Bengaluru",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Bengaluru",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-162",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Chennai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Chennai",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Chennai",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-163",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Hyderabad without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Hyderabad",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Hyderabad",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-164",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Pune without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Pune",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Pune",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-165",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Mumbai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Mumbai",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Mumbai",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-166",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Bengaluru without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Bengaluru",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Bengaluru",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-167",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Chennai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Chennai",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Chennai",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-168",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Hyderabad without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Hyderabad",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Hyderabad",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-169",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Pune without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Pune",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Pune",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-170",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Mumbai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Mumbai",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Mumbai",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-171",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Bengaluru without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Bengaluru",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Bengaluru",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-172",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Chennai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Chennai",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Chennai",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-173",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Hyderabad without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Hyderabad",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Hyderabad",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-174",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all apartments in Pune without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Pune",
+        "property_type": "Apartment",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Pune",
+      "property_type": "Apartment"
+    }
+  },
+  {
+    "id": "B1-175",
+    "category": "search_consistency",
+    "turns": [
+      "Show me all villas in Mumbai without any budget restrictions"
+    ],
+    "tool": [
+      "search_properties",
+      {
+        "city": "Mumbai",
+        "property_type": "Villa",
+        "show_all": true,
+        "max_budget": 10000000.0,
+        "required_amenities": [
+          "Covered Parking"
+        ]
+      }
+    ],
+    "expected": {
+      "city": "Mumbai",
+      "property_type": "Villa"
+    }
+  },
+  {
+    "id": "B1-176",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Westbrook Haven"
+    ],
+    "expected": {
+      "project_id": "BM-0001",
+      "kind": "stale_tool"
+    }
+  },
+  {
+    "id": "B1-177",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Oakstone Gardens"
+    ],
+    "expected": {
+      "project_id": "BM-0008",
+      "kind": "interrupted"
+    }
+  },
+  {
+    "id": "B1-178",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Harbor Meadows"
+    ],
+    "expected": {
+      "project_id": "BM-0015",
+      "kind": "failed_lookup"
+    }
+  },
+  {
+    "id": "B1-179",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Sapphire Residency"
+    ],
+    "expected": {
+      "project_id": "BM-0022",
+      "kind": "duplicate_catalogue"
+    }
+  },
+  {
+    "id": "B1-180",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Springvale Crest"
+    ],
+    "expected": {
+      "project_id": "BM-0029",
+      "kind": "recommendation_fallback"
+    }
+  },
+  {
+    "id": "B1-181",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Northgate Vista"
+    ],
+    "expected": {
+      "project_id": "BM-0036",
+      "kind": "stale_tool"
+    }
+  },
+  {
+    "id": "B1-182",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Coral Estate"
+    ],
+    "expected": {
+      "project_id": "BM-0043",
+      "kind": "interrupted"
+    }
+  },
+  {
+    "id": "B1-183",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Cedarbrook Avenue"
+    ],
+    "expected": {
+      "project_id": "BM-0050",
+      "kind": "failed_lookup"
+    }
+  },
+  {
+    "id": "B1-184",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Dawnridge Residences"
+    ],
+    "expected": {
+      "project_id": "BM-0057",
+      "kind": "duplicate_catalogue"
+    }
+  },
+  {
+    "id": "B1-185",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Willow Grande"
+    ],
+    "expected": {
+      "project_id": "BM-0064",
+      "kind": "recommendation_fallback"
+    }
+  },
+  {
+    "id": "B1-186",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Goldleaf Enclave"
+    ],
+    "expected": {
+      "project_id": "BM-0071",
+      "kind": "stale_tool"
+    }
+  },
+  {
+    "id": "B1-187",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Riverstone Living"
+    ],
+    "expected": {
+      "project_id": "BM-0078",
+      "kind": "interrupted"
+    }
+  },
+  {
+    "id": "B1-188",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Verdant Point"
+    ],
+    "expected": {
+      "project_id": "BM-0085",
+      "kind": "failed_lookup"
+    }
+  },
+  {
+    "id": "B1-189",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Aster Court"
+    ],
+    "expected": {
+      "project_id": "BM-0092",
+      "kind": "duplicate_catalogue"
+    }
+  },
+  {
+    "id": "B1-190",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Grandview Square"
+    ],
+    "expected": {
+      "project_id": "BM-0099",
+      "kind": "recommendation_fallback"
+    }
+  },
+  {
+    "id": "B1-191",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Parkside Garden Villas"
+    ],
+    "expected": {
+      "project_id": "BM-0106",
+      "kind": "stale_tool"
+    }
+  },
+  {
+    "id": "B1-192",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Cobalt Villa Enclave"
+    ],
+    "expected": {
+      "project_id": "BM-0113",
+      "kind": "interrupted"
+    }
+  },
+  {
+    "id": "B1-193",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Evergreen Villas"
+    ],
+    "expected": {
+      "project_id": "BM-0120",
+      "kind": "failed_lookup"
+    }
+  },
+  {
+    "id": "B1-194",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Northgate Hub"
+    ],
+    "expected": {
+      "project_id": "BM-0127",
+      "kind": "duplicate_catalogue"
+    }
+  },
+  {
+    "id": "B1-195",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Coral Green City"
+    ],
+    "expected": {
+      "project_id": "BM-0134",
+      "kind": "recommendation_fallback"
+    }
+  },
+  {
+    "id": "B1-196",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Cedarbrook District"
+    ],
+    "expected": {
+      "project_id": "BM-0141",
+      "kind": "stale_tool"
+    }
+  },
+  {
+    "id": "B1-197",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Dawnridge Business Park"
+    ],
+    "expected": {
+      "project_id": "BM-0148",
+      "kind": "interrupted"
+    }
+  },
+  {
+    "id": "B1-198",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Willow Integrated Park"
+    ],
+    "expected": {
+      "project_id": "BM-0155",
+      "kind": "failed_lookup"
+    }
+  },
+  {
+    "id": "B1-199",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Goldleaf Hub"
+    ],
+    "expected": {
+      "project_id": "BM-0162",
+      "kind": "duplicate_catalogue"
+    }
+  },
+  {
+    "id": "B1-200",
+    "category": "sync_and_dedup",
+    "turns": [
+      "Show me Riverstone Green City"
+    ],
+    "expected": {
+      "project_id": "BM-0169",
+      "kind": "recommendation_fallback"
+    }
+  }
+]

@@ -962,13 +962,13 @@ class DemoDatasetService:
                 if req_furn and req_furn not in cur_furn:
                     continue
 
-            if proj.get("is_updated_catalog") and (bhk is not None or allowed_bhks):
+            allowed_set = set(int(x) for x in (allowed_bhks or ([bhk] if bhk is not None else [])) if x is not None)
+            if proj.get("is_updated_catalog") and allowed_set:
                 featured_match = re.search(
                     r"\b(\d+)\s*bhk\b",
                     str(proj.get("Featured_BHK") or ""),
                     flags=re.IGNORECASE,
                 )
-                allowed_set = set(allowed_bhks or ([bhk] if bhk is not None else []))
                 if not featured_match or int(featured_match.group(1)) not in allowed_set:
                     continue
 
@@ -992,7 +992,7 @@ class DemoDatasetService:
                 except (ValueError, TypeError):
                     cfg_bhk_int = None
                 
-                if bhk is not None and cfg_bhk_int != bhk:
+                if allowed_set and cfg_bhk_int not in allowed_set:
                     continue
                 matching_cfgs.append(cfg)
 
@@ -1003,7 +1003,7 @@ class DemoDatasetService:
                 except (ValueError, TypeError):
                     apt_bhk_int = None
 
-                if bhk is not None and apt_bhk_int != bhk:
+                if allowed_set and apt_bhk_int not in allowed_set:
                     continue
 
                 # Budget filtering
@@ -1022,9 +1022,9 @@ class DemoDatasetService:
 
                 matching_apts.append(apt)
 
-            if bhk is not None and not matching_apts and not matching_cfgs:
+            if allowed_set and not matching_apts and not matching_cfgs:
                 continue
-            if bhk is not None and is_publishable and not matching_cfgs:
+            if allowed_set and is_publishable and not matching_cfgs:
                 # Demo apartment rows cannot establish a published BHK configuration.
                 continue
             if (min_budget is not None or max_budget is not None) and not matching_apts:

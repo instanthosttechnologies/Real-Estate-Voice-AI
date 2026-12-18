@@ -1670,6 +1670,21 @@ def tool_book_site_visit(db: Session, args: BookSiteVisitToolInput) -> AgentTool
                 assigned_agent=args.assigned_agent_name,
                 idempotency_key=args.idempotency_key,
             )
+            consultant_name = (
+                (proj_details.get("consultant_name") or proj_details.get("developer_name"))
+                if proj_details else None
+            )
+            assigned_advisor = appt.assigned_agent
+            advisor_status = (
+                f"Assigned site visit advisor: {assigned_advisor}"
+                if assigned_advisor
+                else "No specific site visit advisor has been assigned to this appointment yet."
+            )
+            consultant_note = (
+                f" Property consultant listed for {appt.property_name}: {consultant_name}."
+                if consultant_name and consultant_name != assigned_advisor
+                else ""
+            )
             return AgentToolResponse(
                 tool_name="book_site_visit",
                 success=True,
@@ -1690,14 +1705,18 @@ def tool_book_site_visit(db: Session, args: BookSiteVisitToolInput) -> AgentTool
                     "appointment_type": appt.appointment_type,
                     "visit_date": appt.visit_date.isoformat(),
                     "visit_time": appt.visit_time,
-                    "assigned_agent": appt.assigned_agent,
+                    "assigned_agent": assigned_advisor,
+                    "property_consultant": consultant_name,
+                    "advisor_status": advisor_status,
                     "voice_grounding": (
                         f"Your visit to {appt.property_name} is confirmed for {appt.visit_date.isoformat()} "
-                        f"at {appt.visit_time}. Your Visiting ID is {appt.visiting_id}."
+                        f"at {appt.visit_time}. Your Visiting ID is {appt.visiting_id}. "
+                        f"{advisor_status}{consultant_note}"
                     ),
                 },
                 anti_hallucination_guidance=(
-                    f"Speak the exact Visiting ID '{appt.visiting_id}' and confirmed date/time returned by the backend."
+                    f"Speak the exact Visiting ID '{appt.visiting_id}' and confirmed date/time returned by the backend. "
+                    "Only name an assigned site visit advisor if assigned_agent is present; otherwise accurately state that no advisor has been assigned yet and do not confuse the property consultant with the assigned advisor."
                 ),
             )
         except ValueError as exc:
@@ -2238,10 +2257,16 @@ def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput
     Universal tool execution for querying any structured business dataset dynamically.
     Enforces tenant isolation, whitelisted field validation, and anti-hallucination.
     """
+    if args.read_plan is not None:
+        from app.services.dataset.read_plan import execute_read_plan
+        return execute_read_plan(db, args)
     active_ds = get_active_dataset(db, company_id=args.company_id) if db is not None else None
     # Explicit dataset selections must pass the tenant/schema checks in universal retrieval.
     # Do not intercept them with a shared demo catalogue.
     if args.company_id is None and not args.dataset_id and (not active_ds or "brainmagic real estate" in (active_ds.name or "").lower()) and getattr(settings, "DEMO_DATASET_MODE", False):
+        if args.retrieval_mode != "keyword":
+            return AgentToolResponse(tool_name="query_business_dataset", success=False,
+                error_message="Vector search requires an approved published dataset; use standard property search for the demo catalogue.")
         demo_svc = DemoDatasetService.get_instance()
         filters = dict(args.filters or {})
         raw_city = _normalize_optional_location(
@@ -2312,6 +2337,7 @@ def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput
             conversation_context=args.conversation_context,
             company_id=args.company_id,
             dataset_id=args.dataset_id,
+            retrieval_mode=args.retrieval_mode,
         )
         return AgentToolResponse(
             tool_name="query_business_dataset",

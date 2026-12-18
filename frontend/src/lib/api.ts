@@ -16,6 +16,8 @@ export interface UserSession {
   phone?: string;
   customerId?: string;
   isVerified?: boolean;
+  otpExpiresAt?: string;
+  isReturningCustomer?: boolean;
 }
 
 export type OtpDeliveryMode = "development_test_inbox" | "email" | "sms";
@@ -239,8 +241,71 @@ function parseJwtPayload(token: string): any | null {
   }
 }
 
-export function getStoredSession(): UserSession | null {
+const ROLE_STORAGE_KEYS: Record<"customer" | "admin" | "super_owner", string> = {
+  customer: "bm_session_customer",
+  admin: "bm_session_admin",
+  super_owner: "bm_session_super_owner",
+};
+
+export function inferSessionRoleFromPath(pathname?: string): "customer" | "admin" | "super_owner" {
+  const path = pathname ?? (typeof window !== "undefined" ? window.location.pathname : "/");
+  if (path.startsWith("/super-owner")) return "super_owner";
+  if (path.startsWith("/admin")) return "admin";
+  return "customer";
+}
+
+function inferRoleFromApiUrl(url: string): "customer" | "admin" | "super_owner" | null {
+  if (url.startsWith("/super-owner") || url.startsWith("/ingestion")) return "super_owner";
+  if (url.startsWith("/admin") || url.startsWith("/appointments")) {
+    const cur = inferSessionRoleFromPath();
+    return cur === "super_owner" ? "super_owner" : "admin";
+  }
+  if (url.startsWith("/customer") || url.startsWith("/voice")) return "customer";
+  return null;
+}
+
+function getLoginRouteForRole(role: "customer" | "admin" | "super_owner"): string {
+  if (role === "super_owner") return "/super-owner/login";
+  if (role === "admin") return "/admin/login";
+  return "/";
+}
+
+function isTokenUsable(session: UserSession | null): session is UserSession {
+  if (!session?.accessToken || !session?.userId) return false;
+  const payload = parseJwtPayload(session.accessToken);
+  if (!payload || typeof payload !== "object") return false;
+  const now = Math.floor(Date.now() / 1000);
+  if (payload.exp && now >= payload.exp && !session.refreshToken) return false;
+  return true;
+}
+
+export function getStoredSession(preferredRole?: "customer" | "admin" | "super_owner"): UserSession | null {
   if (typeof window === "undefined") return null;
+  const targetRole = preferredRole || inferSessionRoleFromPath();
+  const roleJson = localStorage.getItem(ROLE_STORAGE_KEYS[targetRole]);
+  if (roleJson) {
+    try {
+      const parsed = JSON.parse(roleJson) as UserSession;
+      if (isTokenUsable(parsed)) return parsed;
+      localStorage.removeItem(ROLE_STORAGE_KEYS[targetRole]);
+    } catch {
+      localStorage.removeItem(ROLE_STORAGE_KEYS[targetRole]);
+    }
+  }
+  // If on /admin and no admin session, allow super_owner session if present
+  if (!preferredRole && targetRole === "admin") {
+    const ownerJson = localStorage.getItem(ROLE_STORAGE_KEYS.super_owner);
+    if (ownerJson) {
+      try {
+        const parsed = JSON.parse(ownerJson) as UserSession;
+        if (isTokenUsable(parsed)) return parsed;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  // Legacy flat-key fallback for backward compatibility
   const token = localStorage.getItem("accessToken");
   const refreshToken = localStorage.getItem("refreshToken") || "";
   const role = (localStorage.getItem("userRole") as any) || "customer";
@@ -250,41 +315,59 @@ export function getStoredSession(): UserSession | null {
   const phone = localStorage.getItem("userPhone") || undefined;
   const customerId = localStorage.getItem("customerId") || undefined;
   const isVerified = localStorage.getItem("isVerified") === "true";
+  const otpExpiresAt = localStorage.getItem("otpExpiresAt") || undefined;
+  const isReturningCustomer = localStorage.getItem("isReturningCustomer") === "true";
 
   if (!token || !userId) return null;
+  if (preferredRole && role !== preferredRole) return null;
+  if (targetRole === "super_owner" && role !== "super_owner") return null;
+  if (targetRole === "admin" && role !== "admin" && role !== "super_owner") return null;
 
-  // Strict Expiry Guard: If token is expired and cannot be refreshed, treat session as expired
-  const payload = parseJwtPayload(token);
-  if (!payload || typeof payload !== "object") {
-    clearStoredSession();
+  const legacy: UserSession = { userId, email, role, accessToken: token, refreshToken, fullName, phone, customerId, isVerified, otpExpiresAt, isReturningCustomer };
+  if (!isTokenUsable(legacy)) {
+    clearStoredSession(role);
     return null;
   }
-  const now = Math.floor(Date.now() / 1000);
-  if (payload.exp && now >= payload.exp && !refreshToken) {
-    clearStoredSession();
-    return null;
-  }
-
-  return { userId, email, role, accessToken: token, refreshToken, fullName, phone, customerId, isVerified };
+  return legacy;
 }
 
 export function setStoredSession(session: UserSession): void {
   if (typeof window === "undefined") return;
+  localStorage.setItem(ROLE_STORAGE_KEYS[session.role], JSON.stringify(session));
   localStorage.setItem("accessToken", session.accessToken);
   if (session.refreshToken) {
     localStorage.setItem("refreshToken", session.refreshToken);
+  } else {
+    localStorage.removeItem("refreshToken");
   }
   localStorage.setItem("userRole", session.role);
   localStorage.setItem("userId", session.userId);
   localStorage.setItem("userEmail", session.email);
   if (session.fullName) localStorage.setItem("fullName", session.fullName);
+  else localStorage.removeItem("fullName");
   if (session.phone) localStorage.setItem("userPhone", session.phone);
+  else localStorage.removeItem("userPhone");
   if (session.customerId) localStorage.setItem("customerId", session.customerId);
+  else localStorage.removeItem("customerId");
   localStorage.setItem("isVerified", String(session.isVerified ?? false));
+  if (session.otpExpiresAt) {
+    localStorage.setItem("otpExpiresAt", session.otpExpiresAt);
+  } else {
+    localStorage.removeItem("otpExpiresAt");
+  }
+  localStorage.setItem("isReturningCustomer", String(session.isReturningCustomer ?? false));
 }
 
-export function clearStoredSession(): void {
+export function clearStoredSession(role?: "customer" | "admin" | "super_owner"): void {
   if (typeof window === "undefined") return;
+  if (role) {
+    localStorage.removeItem(ROLE_STORAGE_KEYS[role]);
+    if (localStorage.getItem("userRole") !== role) return;
+  } else {
+    localStorage.removeItem(ROLE_STORAGE_KEYS.customer);
+    localStorage.removeItem(ROLE_STORAGE_KEYS.admin);
+    localStorage.removeItem(ROLE_STORAGE_KEYS.super_owner);
+  }
   localStorage.removeItem("accessToken");
   localStorage.removeItem("refreshToken");
   localStorage.removeItem("userRole");
@@ -294,6 +377,8 @@ export function clearStoredSession(): void {
   localStorage.removeItem("userPhone");
   localStorage.removeItem("customerId");
   localStorage.removeItem("isVerified");
+  localStorage.removeItem("otpExpiresAt");
+  localStorage.removeItem("isReturningCustomer");
 }
 
 export async function getValidAccessToken(): Promise<string | null> {
@@ -355,7 +440,8 @@ function onRefreshed(token: string) {
 }
 
 export async function fetchWithAuth(url: string, options: RequestInit = {}): Promise<Response> {
-  const session = getStoredSession();
+  const inferredRole = inferRoleFromApiUrl(url);
+  const session = getStoredSession(inferredRole || undefined);
   const headers = new Headers(options.headers || {});
 
   if (session?.accessToken) {
@@ -368,10 +454,11 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
   });
 
   // Handle Token Expiration and Rotation
+  const activeRole = session?.role || inferSessionRoleFromPath();
   if (response.status === 401 && !session?.refreshToken) {
-    clearStoredSession();
+    clearStoredSession(activeRole);
     if (typeof window !== "undefined") {
-      window.location.href = "/login";
+      window.location.href = getLoginRouteForRole(activeRole);
     }
     return response;
   }
@@ -396,17 +483,17 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
           onRefreshed(data.access_token);
         } else {
           isRefreshing = false;
-          clearStoredSession();
+          clearStoredSession(activeRole);
           if (typeof window !== "undefined") {
-            window.location.href = "/login";
+            window.location.href = getLoginRouteForRole(activeRole);
           }
           return response;
         }
       } catch (err) {
         isRefreshing = false;
-        clearStoredSession();
+        clearStoredSession(activeRole);
         if (typeof window !== "undefined") {
-          window.location.href = "/login";
+          window.location.href = getLoginRouteForRole(activeRole);
         }
         return response;
       }
@@ -556,6 +643,77 @@ export const api = {
       return res.json();
     },
 
+    async registerSendOtp(data: { mode?: "new" | "existing"; full_name?: string; phone?: string; email: string }) {
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/customer-registration/send-otp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+      } catch {
+        throw new Error(
+          "Unable to connect to Real Estate Voice AI backend. Please ensure the backend server is running."
+        );
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to send OTP" }));
+        throw new Error(err.detail || "Failed to send OTP");
+      }
+      return res.json();
+    },
+
+    async registerResendOtp(token?: string) {
+      const session = getStoredSession();
+      const authToken = token || session?.accessToken;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (authToken) {
+        headers["Authorization"] = `Bearer ${authToken}`;
+      }
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/customer-registration/resend-otp`, {
+          method: "POST",
+          headers,
+        });
+      } catch {
+        throw new Error(
+          "Unable to connect to Real Estate Voice AI backend. Please ensure the backend server is running."
+        );
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to resend OTP" }));
+        throw new Error(err.detail || "Failed to resend OTP");
+      }
+      return res.json();
+    },
+
+    async registerVerifyOtp(otpCode: string, token?: string) {
+      const session = getStoredSession();
+      const authToken = token || session?.accessToken;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (authToken) {
+        headers["Authorization"] = `Bearer ${authToken}`;
+      }
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/customer-registration/verify-otp`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ otp_code: otpCode }),
+        });
+      } catch {
+        throw new Error(
+          "Unable to connect to Real Estate Voice AI backend. Please ensure the backend server is running."
+        );
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Invalid or expired OTP" }));
+        throw new Error(err.detail || "Invalid or expired OTP");
+      }
+      return res.json();
+    },
+
     async register(data: { email: string; password: string; role?: string; full_name?: string; phone?: string }) {
       const res = await fetch(`${API_BASE}/auth/register`, {
         method: "POST",
@@ -569,15 +727,110 @@ export const api = {
       return res.json();
     },
 
-    async login(data: { email: string; password: string; is_admin_login?: boolean }) {
-      const res = await fetch(`${API_BASE}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-      });
+    async login(data: { email: string; password: string; is_admin_login?: boolean; expected_role?: "admin" | "super_owner" }) {
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+      } catch {
+        throw new Error("Unable to reach the authentication server. Please ensure the backend service is running and try again.");
+      }
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: "Login failed" }));
         throw new Error(err.detail || "Incorrect email or password");
+      }
+      return res.json();
+    },
+
+    async superOwnerOtpVerify(challengeId: string, otpCode: string) {
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/super-owner-otp-verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ challenge_id: challengeId, otp_code: otpCode }),
+        });
+      } catch {
+        throw new Error("Unable to reach the authentication server. Please try again.");
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Verification failed" }));
+        throw new Error(err.detail || "Invalid or expired OTP");
+      }
+      return res.json();
+    },
+
+    async superOwnerOtpResend(challengeId: string) {
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/super-owner-otp-resend`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ challenge_id: challengeId }),
+        });
+      } catch {
+        throw new Error("Unable to reach the authentication server. Please try again.");
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Resend failed" }));
+        throw new Error(err.detail || "Failed to resend OTP");
+      }
+      return res.json();
+    },
+
+    async forgotPasswordRequest(email: string, expectedRole: "admin" | "super_owner") {
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/forgot-password/request`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, expected_role: expectedRole }),
+        });
+      } catch {
+        throw new Error("Unable to reach the authentication server. Please try again.");
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Request failed" }));
+        throw new Error(err.detail || "Failed to request password reset");
+      }
+      return res.json();
+    },
+
+    async forgotPasswordVerify(challengeId: string, otpCode: string, expectedRole: "admin" | "super_owner") {
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/forgot-password/verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ challenge_id: challengeId, otp_code: otpCode, expected_role: expectedRole }),
+        });
+      } catch {
+        throw new Error("Unable to reach the authentication server. Please try again.");
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Invalid OTP" }));
+        throw new Error(err.detail || "Invalid or expired OTP");
+      }
+      return res.json();
+    },
+
+    async forgotPasswordReset(resetToken: string, newPassword: string, confirmPassword: string, expectedRole: "admin" | "super_owner") {
+      let res: Response;
+      try {
+        res = await fetch(`${API_BASE}/auth/forgot-password/reset`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reset_token: resetToken, new_password: newPassword, confirm_password: confirmPassword, expected_role: expectedRole }),
+        });
+      } catch {
+        throw new Error("Unable to reach the authentication server. Please try again.");
+      }
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Reset failed" }));
+        throw new Error(err.detail || "Password reset failed");
       }
       return res.json();
     },
@@ -747,6 +1000,124 @@ export const api = {
   },
 
   superOwner: {
+    async getOverview(params?: { start_date?: string; end_date?: string }) {
+      const q = new URLSearchParams();
+      if (params?.start_date) q.set("start_date", params.start_date);
+      if (params?.end_date) q.set("end_date", params.end_date);
+      const res = await fetchWithAuth(`/super-owner/overview?${q.toString()}`);
+      if (!res.ok) throw new Error("Failed to load Super Owner overview");
+      return res.json();
+    },
+
+    async getCustomers(params?: { search?: string; start_date?: string; end_date?: string; sort_by?: string; sort_dir?: string; limit?: number; offset?: number }) {
+      const q = new URLSearchParams();
+      if (params?.search) q.set("search", params.search);
+      if (params?.start_date) q.set("start_date", params.start_date);
+      if (params?.end_date) q.set("end_date", params.end_date);
+      if (params?.sort_by) q.set("sort_by", params.sort_by);
+      if (params?.sort_dir) q.set("sort_dir", params.sort_dir);
+      if (params?.limit) q.set("limit", String(params.limit));
+      if (params?.offset !== undefined) q.set("offset", String(params.offset));
+      const res = await fetchWithAuth(`/super-owner/customers?${q.toString()}`);
+      if (!res.ok) throw new Error("Failed to load customers");
+      return res.json();
+    },
+
+    async getCustomerDetail(customerId: string) {
+      const res = await fetchWithAuth(`/super-owner/customers/${customerId}`);
+      if (!res.ok) throw new Error("Failed to load customer details");
+      return res.json();
+    },
+
+    async getConversations(params?: { customer_id?: string; search?: string; start_date?: string; end_date?: string; limit?: number; offset?: number }) {
+      const q = new URLSearchParams();
+      if (params?.customer_id) q.set("customer_id", params.customer_id);
+      if (params?.search) q.set("search", params.search);
+      if (params?.start_date) q.set("start_date", params.start_date);
+      if (params?.end_date) q.set("end_date", params.end_date);
+      if (params?.limit) q.set("limit", String(params.limit));
+      if (params?.offset !== undefined) q.set("offset", String(params.offset));
+      const res = await fetchWithAuth(`/super-owner/conversations?${q.toString()}`);
+      if (!res.ok) throw new Error("Failed to load conversations");
+      return res.json();
+    },
+
+    async auditPdfDownload(sessionId: string) {
+      const res = await fetchWithAuth(`/super-owner/conversations/${sessionId}/audit-pdf`, { method: "POST" });
+      if (!res.ok) throw new Error("Failed to audit PDF export");
+      return res.json();
+    },
+
+    async getBookings(params?: { search?: string; status_filter?: string; start_date?: string; end_date?: string; limit?: number; offset?: number }) {
+      const q = new URLSearchParams();
+      if (params?.search) q.set("search", params.search);
+      if (params?.status_filter) q.set("status_filter", params.status_filter);
+      if (params?.start_date) q.set("start_date", params.start_date);
+      if (params?.end_date) q.set("end_date", params.end_date);
+      if (params?.limit) q.set("limit", String(params.limit));
+      if (params?.offset !== undefined) q.set("offset", String(params.offset));
+      const res = await fetchWithAuth(`/super-owner/bookings?${q.toString()}`);
+      if (!res.ok) throw new Error("Failed to load bookings");
+      return res.json();
+    },
+
+    async getPropertiesAdvisors() {
+      const res = await fetchWithAuth("/super-owner/properties-advisors");
+      if (!res.ok) throw new Error("Failed to load properties and advisors");
+      return res.json();
+    },
+
+    async getUsers() {
+      const res = await fetchWithAuth("/super-owner/users");
+      if (!res.ok) throw new Error("Failed to load user accounts");
+      return res.json();
+    },
+
+    async createUser(data: { email: string; password: string; role: "admin" | "advisor"; reauth_password: string }) {
+      const res = await fetchWithAuth("/super-owner/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to create user" }));
+        throw new Error(err.detail || "Failed to create user");
+      }
+      return res.json();
+    },
+
+    async updateUserStatus(userId: string, isActive: boolean, reauthPassword: string) {
+      const res = await fetchWithAuth(`/super-owner/users/${userId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ is_active: isActive, reauth_password: reauthPassword }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to update user status" }));
+        throw new Error(err.detail || "Failed to update user status");
+      }
+      return res.json();
+    },
+
+    async triggerUserRecovery(userId: string, reauthPassword: string) {
+      const res = await fetchWithAuth(`/super-owner/users/${userId}/trigger-recovery`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reauth_password: reauthPassword }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to trigger recovery" }));
+        throw new Error(err.detail || "Failed to trigger recovery");
+      }
+      return res.json();
+    },
+
+    async getUsage() {
+      const res = await fetchWithAuth("/super-owner/usage");
+      if (!res.ok) throw new Error("Failed to load usage metrics");
+      return res.json();
+    },
+
     async getTranscript(sessionId: string) {
       const res = await fetchWithAuth(`/super-owner/conversations/${sessionId}/transcript`);
       if (!res.ok) {

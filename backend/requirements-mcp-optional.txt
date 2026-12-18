@@ -1,0 +1,2 @@
+# Optional stdio adapter; never installed by ordinary application startup.
+mcp>=1.12,<2

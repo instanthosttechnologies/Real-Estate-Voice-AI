@@ -36,7 +36,7 @@ runTest("Customer onboarding replaces public registration with New and Existing 
   assert(registerSrc.includes('redirect("/")') && !registerSrc.includes("password"), "Public /register must redirect to / without password form");
   assert(pageSrc.includes("Customer Onboarding"), "Homepage must host Customer Onboarding");
   assert(pageSrc.includes("New Customer") && pageSrc.includes("Existing Customer"), "Both New Customer and Existing Customer options must exist");
-  assert(pageSrc.includes("data-valid-tick") && pageSrc.includes("Start Conversation"), "Blue validation ticks and Start Conversation button must exist");
+  assert(pageSrc.includes("data-valid-tick") && (pageSrc.includes("Send OTP") || pageSrc.includes("Start Conversation")), "Blue validation ticks and primary submit button must exist");
   assert(!/<input[^>]*type="password"/i.test(pageSrc), "Customer onboarding must not require a password");
 });
 

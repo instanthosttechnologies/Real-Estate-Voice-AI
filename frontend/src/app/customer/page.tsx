@@ -6,8 +6,9 @@ import { ProtectedRoute } from "@/components/ProtectedRoute";
 import BookingVerification, {type BookingChallengeInfo} from "@/components/BookingVerification";
 import { VisitorPass } from "@/components/VisitorPass";
 import { RobotAvatar3D } from "@/components/RobotAvatar3D";
+import { MiniRobotGuide } from "@/components/MiniRobotGuide";
 import { PropertyImageGallery, PropertyGalleryData } from "@/components/PropertyImageGallery";
-import { VoiceClient, VoiceState } from "@/lib/voice-client";
+import { VoiceClient, VoiceState, type AudioQualityState } from "@/lib/voice-client";
 import { RobotState, mapBackendEventToRobotState, ROBOT_STATE_CONFIGS } from "@/lib/robot-state-machine";
 import { useAuth } from "@/lib/auth-context";
 import { clearStoredSession, getValidAccessToken, api } from "@/lib/api";
@@ -140,10 +141,16 @@ export default function CustomerPortal() {
   const [driverMode, setDriverMode] = useState<"mock" | "nova_sonic" | null>(null);
   const [robotState, setRobotState] = useState<RobotState>("IDLE");
   const [isMuted, setIsMuted] = useState(false);
+  const [audioQualityState, setAudioQualityState] = useState<AudioQualityState>("voice_clear");
+  const [pushToTalkEnabled, setPushToTalkEnabled] = useState(false);
+  const [pushToTalkActive, setPushToTalkActive] = useState(false);
+  const [voiceQualityWarning, setVoiceQualityWarning] = useState<string | null>(null);
+  const voiceQualityWarningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [mouthOpen, setMouthOpen] = useState(0);
   const [mouthWidth, setMouthWidth] = useState(0.5);
   const [audioLevel, setAudioLevel] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [sessionWarning, setSessionWarning] = useState<string | null>(null);
   const [sessionCompletedMessage, setSessionCompletedMessage] = useState<string | null>(null);
   const [conversationPdfError, setConversationPdfError] = useState<string | null>(null);
@@ -151,7 +158,7 @@ export default function CustomerPortal() {
   const [bookingChallenge, setBookingChallenge] = useState<BookingChallengeInfo | null>(null);
   const [bookingVerificationStatus, setBookingVerificationStatus] = useState("");
   const [bookingVerificationBusy, setBookingVerificationBusy] = useState(false);
-  const [bookingNotice, setBookingNotice] = useState("");
+  const confirmedBookingIdsRef = useRef<Set<string>>(new Set());
   const bookingMuteRef = useRef<boolean | null>(null);
   const autoStartRef = useRef(false);
   const [propertyLocation, setPropertyLocation] = useState<any | null>(null);
@@ -451,6 +458,13 @@ export default function CustomerPortal() {
   };
 
   const handleStartSession = async () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speech synthesis cancellation errors
+      }
+    }
     console.info("[VoiceStartDiag] start_button_clicked");
     const validToken = await getValidAccessToken();
     if (!validToken) {
@@ -476,11 +490,11 @@ export default function CustomerPortal() {
 
     setConversationStarted(true);
     setErrorMessage(null);
+    setSessionNotice(null);
     setSessionWarning(null);
     setSessionCompletedMessage(null);
     setSiteVisitBooking(null);
     setBookingChallenge(null);
-    setBookingNotice("");
     setBookingVerificationBusy(false);
     bookingMuteRef.current = null;
     setRobotState("CONNECTING");
@@ -513,10 +527,11 @@ export default function CustomerPortal() {
       accessToken: validToken,
       language: "en-US",
       voiceId: "matthew",
-      echoGracePeriodMs: 300,
-      bargeInRmsThreshold: 0.05,
-      bargeInConsecutiveFrames: 2,
+      echoGracePeriodMs: 400,
+      bargeInRmsThreshold: 0.11,
+      bargeInConsecutiveFrames: 3,
       onSessionStarted: (serverCustomerName) => {
+        setSessionNotice(null);
         // A reconnected WebSocket cannot reuse an old verification challenge.
         setBookingChallenge(null);
         setBookingVerificationBusy(false);
@@ -525,6 +540,9 @@ export default function CustomerPortal() {
           if (!bookingMuteRef.current) {
             voiceClientRef.current?.unmute();
             setIsMuted(false);
+    setAudioQualityState("voice_clear");
+    setPushToTalkActive(false);
+    setVoiceQualityWarning(null);
           }
           bookingMuteRef.current = null;
         }
@@ -537,6 +555,31 @@ export default function CustomerPortal() {
         }
       },
       onDriverModeChange: (mode) => setDriverMode(mode),
+      onAudioQualityChange: (info) => {
+        setAudioQualityState(info.state);
+        setPushToTalkEnabled(info.pushToTalkEnabled);
+        setPushToTalkActive(info.pushToTalkActive);
+      },
+      onVoiceQualityWarning: ({ state, message }) => {
+        setAudioQualityState(state);
+        setVoiceQualityWarning(message);
+        if (voiceQualityWarningTimerRef.current) {
+          clearTimeout(voiceQualityWarningTimerRef.current);
+        }
+        voiceQualityWarningTimerRef.current = setTimeout(() => {
+          setVoiceQualityWarning(null);
+        }, 7000);
+        if (typeof window !== "undefined" && "speechSynthesis" in window && voiceClientRef.current?.getState() !== "speaking") {
+          try {
+            window.speechSynthesis.cancel();
+            const utt = new SpeechSynthesisUtterance(message);
+            utt.rate = 1.0;
+            window.speechSynthesis.speak(utt);
+          } catch {
+            // Browser speech synthesis optional
+          }
+        }
+      },
       onPropertySelected: async (projectId, projectName) => {
         setSelectedPropertyIds((prev) => {
           const next = new Set(prev);
@@ -579,6 +622,7 @@ export default function CustomerPortal() {
         }
       },
       onError: (err) => {
+        setSessionNotice(null);
         if (initWatchdogRef.current) {
           clearTimeout(initWatchdogRef.current);
           initWatchdogRef.current = null;
@@ -599,7 +643,6 @@ export default function CustomerPortal() {
           setBookingChallenge(msg);
           setBookingVerificationStatus("");
           setBookingVerificationBusy(false);
-          setBookingNotice("");
         } else {
           setBookingVerificationBusy(false);
           if (msg.status === "invalid") {
@@ -607,11 +650,14 @@ export default function CustomerPortal() {
             return;
           }
           setBookingChallenge(null);
-          setBookingNotice(msg.message || "");
           setBookingVerificationStatus("");
+          setSessionNotice(null);
           if (bookingMuteRef.current === false) {
             voiceClientRef.current?.unmute();
             setIsMuted(false);
+    setAudioQualityState("voice_clear");
+    setPushToTalkActive(false);
+    setVoiceQualityWarning(null);
           }
           bookingMuteRef.current = null;
         }
@@ -626,7 +672,14 @@ export default function CustomerPortal() {
           return;
         }
 
-        setSiteVisitBooking(booking);
+        setSessionNotice(null);
+        const bookingKey = String(payload.visiting_id);
+        const isDuplicate = confirmedBookingIdsRef.current.has(bookingKey);
+        confirmedBookingIdsRef.current.add(bookingKey);
+
+        if (!isDuplicate) {
+          setSiteVisitBooking(payload);
+        }
         setRobotState("HAPPY");
 
         const alreadyAttached = transcriptsRef.current.some(
@@ -727,6 +780,9 @@ export default function CustomerPortal() {
         });
         setRobotState(next);
       },
+      onSessionNotice: (notice) => {
+        setSessionNotice(notice);
+      },
       onSessionWarning: (_message, remainingSeconds) => {
         setSessionWarning(`Conversation ending in ${remainingSeconds} seconds.`);
       },
@@ -781,14 +837,72 @@ export default function CustomerPortal() {
     await client.start();
   };
 
-  // Onboarding opens the voice page and attempts to start once.
+  const startBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [showSpotlightGuide, setShowSpotlightGuide] = useState(false);
+  const [spotlightRect, setSpotlightRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+
+  // Do NOT auto-start voice sessions on entry; show guided spotlight once per successful login for both new and returning customers.
   useEffect(() => {
-    if (!autoStartRef.current && session?.role === "customer" && new URLSearchParams(window.location.search).get("start") === "1") {
-      autoStartRef.current = true;
+    if (!session || session.role !== "customer") return;
+    if (session.isVerified !== true) return;
+    const params = new URLSearchParams(window.location.search);
+    const guideRequested = params.get("guide") === "1";
+    if (guideRequested) {
       window.history.replaceState(null, "", window.location.pathname);
-      void handleStartSession();
     }
-  }, [session?.accessToken]);
+    const pendingSpotlight =
+      typeof window !== "undefined" && window.sessionStorage.getItem("bm_spotlight_pending") === "1";
+    if (guideRequested || pendingSpotlight) {
+      setShowSpotlightGuide(true);
+    }
+  }, [session?.accessToken, session?.isVerified, session?.isReturningCustomer]);
+
+  useEffect(() => {
+    if (!showSpotlightGuide) {
+      setSpotlightRect(null);
+      return;
+    }
+    const updatePosition = () => {
+      const btn = startBtnRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      if (rect.top < 0 || rect.bottom > window.innerHeight) {
+        btn.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+      const latest = btn.getBoundingClientRect();
+      setSpotlightRect({ top: latest.top, left: latest.left, width: latest.width, height: latest.height });
+    };
+    updatePosition();
+    const raf = requestAnimationFrame(updatePosition);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [showSpotlightGuide, robotState]);
+
+  const dismissSpotlightAndStart = () => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speech synthesis cancellation errors
+      }
+    }
+    if (session) {
+      const storageKey = `bm_onboarding_guide_done_${session.customerId || session.userId}`;
+      try {
+        window.localStorage.setItem(storageKey, "1");
+        window.sessionStorage.removeItem("bm_spotlight_pending");
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setShowSpotlightGuide(false);
+    void handleStartSession();
+  };
 
   const handleStopSession = () => {
     setBookingChallenge(null);
@@ -802,7 +916,11 @@ export default function CustomerPortal() {
     voiceClientRef.current = null;
     setVoiceState("idle");
     setRobotState("DISCONNECTED");
+    setSessionNotice(null);
     setIsMuted(false);
+    setAudioQualityState("voice_clear");
+    setPushToTalkActive(false);
+    setVoiceQualityWarning(null);
     setMouthOpen(0);
     setAudioLevel(0);
     setConversationStarted(false);
@@ -832,6 +950,43 @@ export default function CustomerPortal() {
     }
   };
 
+  const handleTogglePushToTalk = () => {
+    const next = !pushToTalkEnabled;
+    setPushToTalkEnabled(next);
+    setPushToTalkActive(false);
+    voiceClientRef.current?.setPushToTalkMode(next);
+  };
+
+  const handlePushToTalkPress = (active: boolean) => {
+    if (!pushToTalkEnabled || isMuted || bookingChallenge) return;
+    setPushToTalkActive(active);
+    voiceClientRef.current?.setPushToTalkActive(active);
+  };
+
+  const AUDIO_QUALITY_BADGE_MAP: Record<AudioQualityState, { label: string; className: string; dotClass: string }> = {
+    voice_clear: {
+      label: "Voice Clear",
+      className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      dotClass: "bg-emerald-500",
+    },
+    background_noise: {
+      label: "Background Noise Detected",
+      className: "bg-amber-50 text-amber-800 border-amber-300",
+      dotClass: "bg-amber-500",
+    },
+    multiple_voices: {
+      label: "Multiple Voices Detected",
+      className: "bg-orange-50 text-orange-800 border-orange-300",
+      dotClass: "bg-orange-500",
+    },
+    speak_clearly: {
+      label: "Please Speak Clearly",
+      className: "bg-sky-50 text-sky-800 border-sky-300",
+      dotClass: "bg-sky-500",
+    },
+  };
+  const qualityBadge = AUDIO_QUALITY_BADGE_MAP[audioQualityState] || AUDIO_QUALITY_BADGE_MAP.voice_clear;
+
   const robotConfig = ROBOT_STATE_CONFIGS[robotState] || ROBOT_STATE_CONFIGS.IDLE;
   const inactiveSessionLabel = Boolean(errorMessage) || voiceState === "error"
     ? "Connection Error"
@@ -848,10 +1003,50 @@ export default function CustomerPortal() {
   return (
     <ProtectedRoute allowedRoles={["customer", "super_owner"]}>
       <div className="bm-estate-world bm-voice-page bm-voice-fit">
-        {bookingNotice && (
-          <div role="status" className="bm-voice-notice max-w-5xl mx-auto my-3 p-3 rounded-xl border bg-white text-slate-800">
-            {bookingNotice}
-          </div>
+        {siteVisitBooking && (
+          <aside
+            role="status"
+            aria-live="polite"
+            data-booking-toast="true"
+            className="fixed top-20 right-4 z-[85] w-[calc(100vw-2rem)] max-w-sm rounded-2xl border border-emerald-300 bg-white/95 backdrop-blur-md p-4 shadow-2xl text-slate-900 animate-in fade-in slide-in-from-right-4"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="h-7 w-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center flex-shrink-0">
+                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <h3 className="text-sm font-extrabold text-emerald-900">Site Visit Confirmed.</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSiteVisitBooking(null)}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-800 px-2 py-0.5 rounded-md hover:bg-slate-100"
+                aria-label="Dismiss booking confirmation"
+              >
+                Dismiss
+              </button>
+            </div>
+            <div className="mt-2.5 space-y-1 text-xs text-slate-700">
+              <p className="font-bold text-slate-900">
+                {siteVisitBooking.property_name || siteVisitBooking.data?.property_name}
+              </p>
+              <p>
+                {siteVisitBooking.formatted_date || siteVisitBooking.data?.formatted_date || siteVisitBooking.visit_date}
+                {" · "}
+                {siteVisitBooking.visit_time || siteVisitBooking.data?.visit_time}
+              </p>
+              {(siteVisitBooking.assigned_agent || siteVisitBooking.data?.assigned_agent || "").trim() && (
+                <p>
+                  Advisor: {(siteVisitBooking.assigned_agent || siteVisitBooking.data?.assigned_agent || "").trim()}
+                </p>
+              )}
+              {(siteVisitBooking.visiting_id || siteVisitBooking.data?.visiting_id || siteVisitBooking.booking_reference) && (
+                <p className="font-mono text-[11px] text-emerald-800 font-semibold">
+                  Ref: {siteVisitBooking.visiting_id || siteVisitBooking.data?.visiting_id || siteVisitBooking.booking_reference}
+                </p>
+              )}
+            </div>
+          </aside>
         )}
         {bookingChallenge && (
           <BookingVerification
@@ -922,6 +1117,14 @@ export default function CustomerPortal() {
             </div>
           </div>
         </div>
+
+        {/* Seamless recovery / reconnecting notice */}
+        {sessionNotice && !errorMessage && (
+          <div role="status" className="bm-voice-notice mb-3 px-4 py-2.5 rounded-xl bg-sky-50 border border-sky-200 flex items-center gap-2.5 text-sky-900 text-sm">
+            <RefreshCw className="w-4 h-4 animate-spin text-sky-600 flex-shrink-0" />
+            <span className="font-medium">{sessionNotice}</span>
+          </div>
+        )}
 
         {/* Error notification banner with actionable retry button */}
         {errorMessage && (
@@ -1122,22 +1325,16 @@ export default function CustomerPortal() {
                                           const savedVisit = myPropertyVisits.find(
                                             visit => visit.visiting_id === part.booking.visiting_id
                                           );
+                                          const passBooking = {
+                                            ...part.booking,
+                                            ...(savedVisit || {}),
+                                            booking_status:
+                                              savedVisit?.booking_status ||
+                                              part.booking.booking_status ||
+                                              "confirmed",
+                                          };
 
-                                          return savedVisit ? (
-                                            <VisitorPass booking={savedVisit} />
-                                          ) : (
-                                            <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-slate-700">
-                                              <p className="font-bold">Visiting ID: {part.booking.visiting_id}</p>
-                                              <p className="mt-2">Loading your saved appointment details.</p>
-                                              <button
-                                                type="button"
-                                                onClick={() => void loadMyPropertyVisits()}
-                                                className="mt-2 font-semibold text-blue-700 underline"
-                                              >
-                                                Refresh Visitor Pass
-                                              </button>
-                                            </div>
-                                          );
+                                          return <VisitorPass booking={passBooking} />;
                                         })()}
                                       </div>
                                     ) : part.kind === "catalogue" ? (
@@ -1461,12 +1658,12 @@ export default function CustomerPortal() {
               className="bm-robot-column lg:col-span-5 order-1 lg:order-2 pl-0 lg:pl-4 w-full"
             >
               {/* 3D Animated Humanoid Robot Voice Avatar */}
-              <div className="flex flex-col items-center justify-center">
-                <div className="bm-robot-stage relative flex items-center justify-center p-2">
+              <div className="bm-robot-visual flex-1 min-h-0 w-full flex flex-col items-center justify-center">
+                <div className="bm-robot-stage relative flex items-center justify-center p-1">
                   <img className="bm-reference-robot-accent" src="/design/robot-reference-art.png" alt="" aria-hidden="true" />
                   {/* Soft Sky-Blue Glow behind 3D Robot */}
                   <div
-                    className="absolute w-60 h-60 rounded-full blur-3xl opacity-40 transition-all duration-700 pointer-events-none bg-sky-400"
+                    className="absolute w-52 h-52 rounded-full blur-3xl opacity-40 transition-all duration-700 pointer-events-none bg-sky-400"
                     style={{
                       transform: `scale(${1.0 + audioLevel * 0.9})`,
                     }}
@@ -1478,13 +1675,13 @@ export default function CustomerPortal() {
                     mouthOpen={mouthOpen}
                     mouthWidth={mouthWidth}
                     audioLevel={audioLevel}
-                    className="w-72 h-72 sm:w-80 sm:h-80 z-10"
-                    onClick={!isSessionActive ? handleStartSession : undefined}
+                    className="bm-robot-avatar w-64 h-64 sm:w-72 sm:h-72 z-10"
+                    onClick={!isSessionActive ? (showSpotlightGuide ? dismissSpotlightAndStart : handleStartSession) : undefined}
                   />
                 </div>
 
                 {/* Status Badge */}
-                <div className="mt-3">
+                <div className="bm-robot-status-wrap mt-2">
                   <span
                     className="bm-robot-state-badge inline-flex items-center px-4 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider text-white shadow-xs transition-colors"
                     style={{ backgroundColor: robotConfig.primaryColor }}
@@ -1499,10 +1696,15 @@ export default function CustomerPortal() {
               <div className="bm-voice-action-controls mt-6 flex flex-wrap justify-center items-center gap-3">
                 {!isSessionActive ? (
                   <button
+                    ref={startBtnRef}
                     type="button"
-                    onClick={handleStartSession}
-                    className={`inline-flex items-center space-x-2.5 rounded-full font-bold text-white bg-sky-600 hover:bg-sky-700 shadow-xl shadow-sky-600/25 transition-all transform hover:-translate-y-0.5 active:scale-95 ${
-                      !conversationStarted ? "px-8 py-3.5 text-base" : "px-7 py-3 text-sm"
+                    onClick={showSpotlightGuide ? dismissSpotlightAndStart : handleStartSession}
+                    className={`bm-start-conversation-btn inline-flex items-center justify-center gap-3 rounded-full font-extrabold text-white bg-sky-600 hover:bg-sky-700 shadow-xl shadow-sky-600/30 transition-all transform hover:-translate-y-0.5 active:scale-95 ${
+                      !conversationStarted ? "px-10 py-4 text-lg sm:text-xl" : "px-8 py-3.5 text-base"
+                    } ${
+                      showSpotlightGuide
+                        ? "relative z-[75] ring-4 ring-sky-300 shadow-[0_0_28px_rgba(56,189,248,0.9)]"
+                        : ""
                     }`}
                   >
                     {robotState === "ERROR" ? (
@@ -1517,7 +1719,7 @@ export default function CustomerPortal() {
                       </>
                     ) : (
                       <>
-                        <Mic className="w-5 h-5 animate-pulse" />
+                        <Mic className="w-6 h-6 animate-pulse" />
                         <span>Start Conversation</span>
                       </>
                     )}
@@ -1561,9 +1763,67 @@ export default function CustomerPortal() {
                       <PhoneOff className="w-4 h-4" />
                       <span>End</span>
                     </button>
+
+                    {/* Push-to-Talk Mode Toggle */}
+                    <button
+                      type="button"
+                      onClick={handleTogglePushToTalk}
+                      className={`inline-flex items-center space-x-1.5 px-3 py-2 rounded-full text-xs font-semibold border transition-colors ${
+                        pushToTalkEnabled
+                          ? "bg-indigo-50 text-indigo-800 border-indigo-300"
+                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                      }`}
+                      title="Toggle optional Push-to-Talk mode for noisy environments"
+                    >
+                      <span>{pushToTalkEnabled ? "Push-to-Talk: On" : "Hands-Free"}</span>
+                    </button>
                   </>
                 )}
               </div>
+
+              {conversationStarted && isSessionActive && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+                  <span
+                    data-testid="mic-quality-indicator"
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${qualityBadge.className}`}
+                  >
+                    <span className={`w-1.5 h-1.5 rounded-full ${qualityBadge.dotClass}`} />
+                    <span>{qualityBadge.label}</span>
+                  </span>
+
+                  {pushToTalkEnabled && (
+                    <button
+                      type="button"
+                      onMouseDown={() => handlePushToTalkPress(true)}
+                      onMouseUp={() => handlePushToTalkPress(false)}
+                      onMouseLeave={() => handlePushToTalkPress(false)}
+                      onTouchStart={(e) => {
+                        e.preventDefault();
+                        handlePushToTalkPress(true);
+                      }}
+                      onTouchEnd={() => handlePushToTalkPress(false)}
+                      disabled={isMuted || Boolean(bookingChallenge)}
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all select-none ${
+                        pushToTalkActive
+                          ? "bg-sky-600 text-white border-sky-700 shadow-md scale-[1.02]"
+                          : "bg-sky-50 text-sky-800 border-sky-300 hover:bg-sky-100"
+                      } disabled:opacity-40`}
+                    >
+                      <Mic className="w-3.5 h-3.5" />
+                      <span>{pushToTalkActive ? "Speaking... Release to Pause" : "Hold to Speak"}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {voiceQualityWarning && conversationStarted && isSessionActive && (
+                <div
+                  role="status"
+                  className="mt-2.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium text-center max-w-sm"
+                >
+                  {voiceQualityWarning}
+                </div>
+              )}
 
               <div className="mt-4 flex items-center justify-center space-x-2 text-xs text-slate-500">
                 <Info className="w-4 h-4 text-slate-400" />
@@ -1646,253 +1906,74 @@ export default function CustomerPortal() {
           </div>
         )}
 
-        {/* Dynamic Site Visit Booking Confirmation Card */}
-        {siteVisitBooking && (
-          <div className="mt-6 max-w-6xl mx-auto bg-gradient-to-r from-emerald-950/80 to-slate-900 border-2 border-emerald-500/50 rounded-3xl p-6 sm:p-8 shadow-2xl backdrop-blur-xl animate-in fade-in slide-in-from-bottom-3">
-            <div className="flex items-start space-x-4">
-              <div className="h-12 w-12 rounded-2xl bg-emerald-500 text-white flex items-center justify-center flex-shrink-0 shadow-lg shadow-emerald-500/30">
-                <CheckCircle2 className="w-7 h-7" />
-              </div>
-              <div className="flex-1">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                    Site Visit Confirmed!
-                    {(siteVisitBooking.visiting_id || siteVisitBooking.data?.visiting_id || siteVisitBooking.booking_reference) && (
-                      <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                        Visiting ID: {siteVisitBooking.visiting_id || siteVisitBooking.data?.visiting_id || siteVisitBooking.booking_reference}
-                      </span>
-                    )}
-                  </h3>
-                  <button
-                    onClick={() => setSiteVisitBooking(null)}
-                    className="text-xs text-slate-400 hover:text-white px-2.5 py-1 rounded-lg hover:bg-slate-800 transition-colors"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-                <p className="mt-1 text-sm text-slate-300">
-                  Your appointment has been registered in our real-time database and assigned to a property advisor.
-                </p>
-                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs text-slate-200">
-                  <div className="bg-slate-800/80 p-3 rounded-xl border border-slate-700/60">
-                    <span className="text-slate-400 block text-[11px]">Property</span>
-                    <span className="font-bold text-white text-sm">
-                      {siteVisitBooking.property_name || siteVisitBooking.data?.property_name || "Verified Property"}
-                    </span>
-                    {(siteVisitBooking.city || siteVisitBooking.data?.city) && (
-                      <span className="text-slate-400 block text-[11px] mt-0.5">
-                        {siteVisitBooking.city || siteVisitBooking.data?.city}
-                      </span>
-                    )}
-                  </div>
-                  <div className="bg-slate-800/80 p-3 rounded-xl border border-slate-700/60">
-                    <span className="text-slate-400 block text-[11px]">Appointment Date</span>
-                    <span className="font-semibold text-emerald-300 text-sm">
-                      {siteVisitBooking.formatted_date || siteVisitBooking.data?.formatted_date || siteVisitBooking.visit_date || "Confirmed Date"}
-                    </span>
-                  </div>
-                  <div className="bg-slate-800/80 p-3 rounded-xl border border-slate-700/60">
-                    <span className="text-slate-400 block text-[11px]">Time Slot</span>
-                    <span className="font-semibold text-white text-sm">
-                      {siteVisitBooking.visit_time || siteVisitBooking.data?.visit_time || "10:00 AM - 11:00 AM"}
-                    </span>
-                  </div>
-                  <div className="bg-slate-800/80 p-3 rounded-xl border border-slate-700/60">
-                    <span className="text-slate-400 block text-[11px]">Assigned Advisor</span>
-                    <span className="font-medium text-slate-300">
-                      {siteVisitBooking.assigned_agent || siteVisitBooking.data?.assigned_agent || "Senior Property Advisor"}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* My Property Visits (Authoritative Database Records) */}
-        <div className="mt-6 max-w-6xl mx-auto bg-white/95 backdrop-blur-md border border-slate-200 rounded-3xl p-6 shadow-xl">
-          <div className="flex items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-100">
-            <div>
-              <h3 className="text-lg font-bold text-slate-900">My Property Visits</h3>
-              <p className="text-xs text-slate-500">Your confirmed, rescheduled, and past site visit appointments</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void loadMyPropertyVisits()}
-              className="text-xs font-semibold text-blue-600 hover:text-blue-700 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 transition-colors"
-            >
-              Refresh
-            </button>
-          </div>
-          {visitsError ? (
-            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-              {visitsError}
-            </div>
-          ) : visitsLoading && myPropertyVisits.length === 0 ? (
-            <p className="text-sm text-slate-500 py-4">Loading your property visits...</p>
-          ) : myPropertyVisits.length === 0 ? (
-            <p className="text-sm text-slate-500 py-4">No scheduled property visits yet. Ask the AI advisor to book a site visit anytime.</p>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {myPropertyVisits.map((visit) => {
-                const statusLower = String(visit.booking_status || "").toLowerCase();
-                const canModify = statusLower === "confirmed" || statusLower === "rescheduled";
-                return (
-                  <div key={visit.id} className="space-y-2">
-                    <VisitorPass booking={visit} />
-                    {canModify && (
-                      <div className="flex items-center justify-end gap-2 px-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVisitActionError(null);
-                            setRescheduleVisit(visit);
-                            setRescheduleDate(String(visit.visit_date || ""));
-                            setRescheduleTime(String(visit.visit_time || "11:00 AM - 12:00 PM"));
-                            setRescheduleReason("");
-                          }}
-                          className="text-xs font-semibold text-amber-700 hover:text-amber-800 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors"
-                        >
-                          Reschedule
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVisitActionError(null);
-                            setCancelVisit(visit);
-                            setCancelReason("");
-                          }}
-                          className="text-xs font-semibold text-rose-700 hover:text-rose-800 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors"
-                        >
-                          Cancel Visit
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {rescheduleVisit && (
-            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-              <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-4">
-                <h4 className="text-base font-bold text-slate-900">Reschedule Property Visit</h4>
-                <p className="text-xs text-slate-600">
-                  {rescheduleVisit.property_name} ({rescheduleVisit.visiting_id})
-                </p>
-                {visitActionError && (
-                  <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
-                    {visitActionError}
-                  </div>
-                )}
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">New Visit Date</label>
-                    <input
-                      type="date"
-                      value={rescheduleDate}
-                      onChange={(e) => setRescheduleDate(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">New Time Slot</label>
-                    <select
-                      value={rescheduleTime}
-                      onChange={(e) => setRescheduleTime(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                    >
-                      <option value="10:00 AM - 11:00 AM">10:00 AM - 11:00 AM</option>
-                      <option value="11:00 AM - 12:00 PM">11:00 AM - 12:00 PM</option>
-                      <option value="02:00 PM - 03:00 PM">02:00 PM - 03:00 PM</option>
-                      <option value="04:00 PM - 05:00 PM">04:00 PM - 05:00 PM</option>
-                      <option value="05:00 PM - 06:00 PM">05:00 PM - 06:00 PM</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Reason (Optional)</label>
-                    <select
-                      value={rescheduleReason}
-                      onChange={(e) => setRescheduleReason(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                    >
-                      <option value="">No specific reason</option>
-                      <option value="Schedule conflict">Schedule conflict</option>
-                      <option value="Travel delay">Travel delay</option>
-                      <option value="Prefer a different time slot">Prefer a different time slot</option>
-                    </select>
-                  </div>
-                </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    disabled={visitActionLoading}
-                    onClick={() => setRescheduleVisit(null)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                  >
-                    Close
-                  </button>
-                  <button
-                    type="button"
-                    disabled={visitActionLoading || !rescheduleDate}
-                    onClick={() => void handleCustomerReschedule()}
-                    className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50"
-                  >
-                    {visitActionLoading ? "Saving..." : "Confirm Reschedule"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-          {cancelVisit && (
-            <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
-              <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl space-y-4">
-                <h4 className="text-base font-bold text-slate-900">Cancel Property Visit</h4>
-                <p className="text-xs text-slate-600">
-                  Are you sure you want to cancel your visit to <strong>{cancelVisit.property_name}</strong> ({cancelVisit.visiting_id})?
-                </p>
-                {visitActionError && (
-                  <div role="alert" className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
-                    {visitActionError}
-                  </div>
-                )}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Cancellation Reason (Optional)</label>
-                  <select
-                    value={cancelReason}
-                    onChange={(e) => setCancelReason(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                  >
-                    <option value="">No specific reason</option>
-                    <option value="Plans changed">Plans changed</option>
-                    <option value="Considering other properties">Considering other properties</option>
-                    <option value="Will rebook later">Will rebook later</option>
-                  </select>
-                </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    disabled={visitActionLoading}
-                    onClick={() => setCancelVisit(null)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                  >
-                    Keep Visit
-                  </button>
-                  <button
-                    type="button"
-                    disabled={visitActionLoading}
-                    onClick={() => void handleCustomerCancel()}
-                    className="px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50"
-                  >
-                    {visitActionLoading ? "Cancelling..." : "Confirm Cancellation"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
         </div>
       </div>
+
+      {showSpotlightGuide && !isSessionActive && (
+        <div
+          data-spotlight-overlay="true"
+          className="fixed inset-0 z-[70] pointer-events-none transition-opacity"
+          aria-live="polite"
+        >
+          {spotlightRect && (() => {
+            const placeAbove = spotlightRect.top >= 320;
+            const cardLeft = Math.max(12, Math.min(window.innerWidth - 312, spotlightRect.left + spotlightRect.width / 2 - 150));
+            return (
+              <>
+                {/* Cutout ring: dims entire viewport EXCEPT the Start Conversation button */}
+                <div
+                  style={{
+                    position: "fixed",
+                    top: `${spotlightRect.top - 6}px`,
+                    left: `${spotlightRect.left - 6}px`,
+                    width: `${spotlightRect.width + 12}px`,
+                    height: `${spotlightRect.height + 12}px`,
+                    borderRadius: "9999px",
+                    boxShadow: "0 0 0 9999px rgba(2, 6, 23, 0.42), 0 0 28px 4px rgba(56, 189, 248, 0.9)",
+                    border: "3px solid rgba(125, 211, 252, 0.95)",
+                    pointerEvents: "none",
+                  }}
+                />
+                <div
+                  className="fixed pointer-events-none flex flex-col items-center"
+                  style={{
+                    left: `${cardLeft}px`,
+                    ...(placeAbove
+                      ? { bottom: `${window.innerHeight - spotlightRect.top + 12}px` }
+                      : { top: `${spotlightRect.top + spotlightRect.height + 12}px` }),
+                    width: "300px",
+                  }}
+                >
+                  {!placeAbove && (
+                    <div className="mb-1.5 flex flex-col items-center bm-spotlight-arrow">
+                      <span className="text-sky-300 text-2xl font-black leading-none drop-shadow">↑</span>
+                      <span className="rounded-full bg-sky-500 px-3 py-0.5 text-xs font-extrabold uppercase tracking-wider text-white shadow-md">
+                        Click Here.
+                      </span>
+                    </div>
+                  )}
+                  <div className="pointer-events-auto rounded-3xl border border-sky-200 bg-white/95 backdrop-blur-md p-3.5 shadow-2xl">
+                    <MiniRobotGuide
+                      compact={true}
+                      autoSpeak={true}
+                      pointDirection={placeAbove ? "down" : "up"}
+                      message="Welcome to Brainmagic Real Estate Company! Click here to explore our property services. Our AI property assistant is ready to help you find your dream property."
+                    />
+                  </div>
+                  {placeAbove && (
+                    <div className="mt-1.5 flex flex-col items-center bm-spotlight-arrow">
+                      <span className="rounded-full bg-sky-500 px-3 py-0.5 text-xs font-extrabold uppercase tracking-wider text-white shadow-md">
+                        Click Here.
+                      </span>
+                      <span className="text-sky-300 text-2xl font-black leading-none drop-shadow">↓</span>
+                    </div>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+        </div>
+      )}
     </ProtectedRoute>
   );
 }

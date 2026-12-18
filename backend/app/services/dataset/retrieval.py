@@ -300,6 +300,7 @@ def query_universal_dataset(
     dataset_id: Optional[uuid.UUID] = None,
     *,
     allow_inactive_preview: bool = False,
+    retrieval_mode: str = "keyword",
 ) -> Dict[str, Any]:
     """
     Universal, domain-independent query engine for any structured business dataset.
@@ -330,6 +331,13 @@ def query_universal_dataset(
             "records": [],
             "voice_grounding": "I can't find matching property information right now. Could you try a different location or property type?",
         }
+
+    if retrieval_mode in {"vector", "semantic", "hybrid"} and not dataset_id:
+        active_ids = db.scalars(select(DynamicDataset.id).where(
+            DynamicDataset.company_id == company_id, DynamicDataset.is_active.is_(True),
+            DynamicDataset.status == "active").limit(2)).all()
+        if active_ids != [target_dataset.id]:
+            raise ValueError("Vector search requires a unique published catalogue.")
 
     # 2. Schema Approval & Lifecycle Check
     if target_dataset.status == "pending_approval":
@@ -412,12 +420,28 @@ def query_universal_dataset(
         else:
             canonical_agg_field = aggregate_field
 
+    # Opt-in descriptive vector retrieval. Structured filters remain authoritative.
+    from app.services.dataset.vector_retrieval import VectorReadPlan, MAX_ROWS
+    vector_plan = None
+    if retrieval_mode not in {"keyword", "vector", "semantic", "hybrid"}:
+        raise ValueError("Unsupported retrieval mode.")
+    if retrieval_mode in {"vector", "semantic", "hybrid"}:
+        if is_legacy or allow_inactive_preview:
+            raise ValueError("Vector mode requires an explicitly approved published catalogue.")
+        vector_plan = VectorReadPlan.create(query=query_text, fields=approved_fields, limit=limit,
+            intent=intent, sort_by=sort_by, aggregate_op=aggregate_op, aggregate_field=aggregate_field,
+            record_identifiers=record_identifiers, conversation_context=conversation_context)
+
     # 5. Fetch Records for Primary Sheet
     records_query = select(DynamicDatasetRecord).where(
         DynamicDatasetRecord.dataset_id == target_dataset.id,
         DynamicDatasetRecord.sheet_name == target_dataset.primary_sheet,
     )
+    if vector_plan:
+        records_query = records_query.limit(MAX_ROWS + 1)
     raw_records = db.execute(records_query).scalars().all()
+    if vector_plan and len(raw_records) > MAX_ROWS:
+        raise ValueError("Vector search exceeds the bounded catalogue size.")
 
     if not raw_records:
         return {
@@ -495,6 +519,13 @@ def query_universal_dataset(
             # ask about those records, not an implicit identity filter.
             final_score = max(score, 10.0 if has_context_selection else 0.0)
             scored_records.append((final_score, rec))
+
+    if vector_plan:
+        if retrieval_mode == "vector":
+            scored_records = vector_plan.rank(filtered_records)
+        else:
+            from app.services.dataset.semantic_vectors import rank_semantic
+            scored_records = rank_semantic(db, target_dataset, vector_plan, filtered_records, retrieval_mode)
 
     # 10. Sorting
     if canonical_sort_by:
@@ -659,7 +690,7 @@ def query_universal_dataset(
         if total_matches_count > len(top_matches):
             voice_grounding += " There are more options if you'd like to see them."
 
-    return {
+    result = {
         "found": True,
         "dataset_id": str(target_dataset.id),
         "dataset_name": target_dataset.name,
@@ -670,6 +701,16 @@ def query_universal_dataset(
         "records": output_records,
         "voice_grounding": voice_grounding,
     }
+    if vector_plan:
+        vector_plan.verify(scored_records, result, target_dataset)
+        # A publication/schema switch must not make the earlier evidence current.
+        fresh = db.scalars(select(DynamicDataset).where(DynamicDataset.company_id == company_id,
+            DynamicDataset.is_active.is_(True), DynamicDataset.status == "active").limit(2)
+            .execution_options(populate_existing=True)).all()
+        if (len(fresh) != 1 or str(fresh[0].id) != result["dataset_id"] or
+                fresh[0].version != result["dataset_version"] or tuple(fresh[0].approved_fields or []) != vector_plan.fields):
+            raise ValueError("Published catalogue changed; retry the search.")
+    return result
 
 
 def query_dynamic_dataset(

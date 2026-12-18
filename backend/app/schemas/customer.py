@@ -142,6 +142,89 @@ class CustomerSessionResponse(BaseModel):
 
     is_verified: bool = False
 
+    is_returning_customer: bool = False
+
+
+class CustomerRegistrationOtpRequest(BaseModel):
+    """New Customer (3 mandatory fields) or Existing Customer (email-only) OTP request."""
+
+    mode: Literal["new", "existing"] = Field(default="new")
+    full_name: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    email: str = Field(..., min_length=5, max_length=255)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        clean = value.strip()
+        if not clean:
+            return None
+        if len(clean) < 2:
+            raise ValueError("Full name must be at least 2 characters.")
+        return clean
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        clean = value.strip()
+        if not clean:
+            return None
+        return normalize_customer_phone(clean)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        clean = value.strip().lower()
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", clean):
+            raise ValueError("Invalid email address format.")
+        return clean
+
+    @model_validator(mode="after")
+    def validate_mode_fields(self) -> "CustomerRegistrationOtpRequest":
+        if self.mode == "new":
+            if not self.full_name or len(self.full_name.strip()) < 2:
+                raise ValueError("Full name must be at least 2 characters.")
+            if not self.phone or len(re.sub(r"\D", "", self.phone)) < 7:
+                raise ValueError("Phone number must contain at least 7 digits.")
+        return self
+
+
+class CustomerRegistrationOtpResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int = 900
+    customer_id: uuid.UUID
+    email: str
+    is_verified: bool = False
+    is_returning_customer: bool = False
+    otp_expires_at: datetime
+    ttl_seconds: int = 240
+    delivery_mode: str
+    message: str
+
+
+class CustomerRegistrationResendResponse(BaseModel):
+    otp_expires_at: datetime
+    ttl_seconds: int = 240
+    delivery_mode: str
+    message: str
+
+
+class CustomerRegistrationVerifyRequest(BaseModel):
+    otp_code: str = Field(..., min_length=6, max_length=6)
+
+    @field_validator("otp_code")
+    @classmethod
+    def validate_otp(cls, value: str) -> str:
+        clean = value.strip()
+        if not re.fullmatch(r"\d{6}", clean):
+            raise ValueError("OTP code must be a six-digit number.")
+        return clean
+
 
 # ============================================================
 # OTP DELIVERY CHANNEL

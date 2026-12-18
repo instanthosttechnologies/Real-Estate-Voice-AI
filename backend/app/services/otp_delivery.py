@@ -242,7 +242,13 @@ def send_email_otp(
         otp_email_html(otp, minutes=10))
 
 
-def _send_branded_email(destination: str, subject: str, plain: str, html: str) -> None:
+def _send_branded_email(
+    destination: str,
+    subject: str,
+    plain: str,
+    html: str,
+    attachments: list[tuple[str, bytes, str, str]] | None = None,
+) -> None:
     load_otp_environment()
     destination = _validate_email(destination)
     smtp_host = _required_env("OTP_SMTP_HOST")
@@ -265,6 +271,8 @@ def _send_branded_email(destination: str, subject: str, plain: str, html: str) -
     html_part = message.get_payload()[-1]
     html_part.add_related((ASSETS / "brainmagic-logo.png").read_bytes(), maintype="image", subtype="png", cid="<brainmagic-logo>", disposition="inline")
     html_part.add_related((ASSETS / "property-banner.jpg").read_bytes(), maintype="image", subtype="jpeg", cid="<brainmagic-property-banner>", disposition="inline")
+    for fname, data, maintype, subtype in attachments or []:
+        message.add_attachment(data, maintype=maintype, subtype=subtype, filename=fname)
     context = ssl.create_default_context()
 
     try:

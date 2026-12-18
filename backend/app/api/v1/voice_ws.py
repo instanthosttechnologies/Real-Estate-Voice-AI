@@ -165,6 +165,7 @@ async def voice_websocket_endpoint(
     initial_language = "en-US"
     initial_voice_id = None
     resume_requested = False
+    active_source = None
     try:
         # Wait up to 5.0 seconds for initial auth handshake frame: {"type": "auth", "token": "...", "language": "hi-IN", "voice_id": "kiara"}
         init_msg = await asyncio.wait_for(websocket.receive_text(), timeout=5.0)
@@ -172,6 +173,7 @@ async def voice_websocket_endpoint(
         if isinstance(data, dict) and data.get("type") == "auth":
             auth_token = data.get("token")
             resume_requested = data.get("resume_read_context") is True
+            active_source = data.get("recover_preferences_from_session")
             # Active demo sessions stay English-only regardless of client hints.
             initial_language = "en-US"
             initial_voice_id = None
@@ -278,6 +280,13 @@ async def voice_websocket_endpoint(
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid customer session.")
             return
         is_verified = bool(payload.get("is_verified") is True and cust.is_verified)
+        if payload.get("registration_otp") is True or payload.get("guest_onboarding") is True:
+            db.close()
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="Email OTP verification is required before starting a voice session.",
+            )
+            return
 
         # Only link audit user_id if the customer has an underlying User account in users table
         if cust and cust.user_id:
@@ -338,6 +347,16 @@ async def voice_websocket_endpoint(
             await websocket.close(code=1008, reason="Previous history unavailable. Start a new conversation.")
             return
 
+    if active_source is not None and (
+        not isinstance(active_source,str) or not 1<=len(active_source)<=255 or not active_source.isprintable()
+        or active_source==session_id or resume_requested or existing_conv is not None
+        or user_role!='customer' or not is_verified or company_id is not None or customer_id is None
+        or not settings.VOICE_SHARED_READ_RECOVERY or not settings.VOICE_ACTIVE_READ_SNAPSHOTS or settings.DRY_RUN_TEST_MODE
+    ):
+        db.close()
+        await websocket.close(code=1008,reason="Fresh-session read recovery unavailable.")
+        return
+
     if not _claim_voice_session(session_id):
         db.close()
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION,
@@ -353,7 +372,7 @@ async def voice_websocket_endpoint(
         # Release the authentication read transaction before taking a shared write claim.
         db.rollback()
         shared = SharedReadRecovery(db.get_bind(), session_id, recovery_scope)
-        accepted, checkpoint = shared.claim(resume_requested)
+        accepted, checkpoint = shared.claim_from_active(active_source) if active_source is not None else shared.claim(resume_requested)
         if not accepted:
             db.close()
             _release_voice_session(session_id)
@@ -391,12 +410,34 @@ async def voice_websocket_endpoint(
             english_only=True,
         )
         orchestrator._enforce_current_voice_scope = True
+        orchestrator._company_model_voice_loopback = bool(websocket.client and websocket.client.host in ("127.0.0.1", "::1"))
         if checkpoint is not None:
             orchestrator.restore_read_preferences(checkpoint)
         await orchestrator.start()
 
         # Helper callbacks for sending text/binary across WebSocket
+        last_saved_turn = None
         async def send_text_msg(msg: str) -> None:
+            nonlocal last_saved_turn
+            # Optional active checkpoints are written only after a current successful
+            # read tool. Never store raw text, selected property, OTP or action state.
+            if shared is not None and eligible_recovery and is_verified and settings.VOICE_ACTIVE_READ_SNAPSHOTS:
+                try:
+                    event=json.loads(msg)
+                    if (event.get('type')=='tool_call_complete' and event.get('success') is True
+                        and event.get('tool_name') in ('search_properties','query_active_dataset','query_business_dataset','get_property_details','compare_properties')
+                        and event.get('turn_epoch')==orchestrator._turn_epoch and event.get('turn_id')==orchestrator._active_turn_id
+                        and last_saved_turn!=event.get('turn_id') and event.get('turn_id') not in orchestrator._cancelled_turn_ids
+                        and orchestrator._pending_user_turn_id is None and orchestrator.current_voice_scope_valid()):
+                        snap=(orchestrator.session_state.requirements.model_copy(deep=True),orchestrator._turn_counter,orchestrator._turn_epoch,
+                            {'initial':copy.deepcopy(orchestrator.session_state.initial_requirements),'previous':copy.deepcopy(orchestrator.session_state.previous_search_requirements),
+                             'removed':copy.deepcopy(orchestrator.session_state.removed_requirements)},capture_references(orchestrator.session_state.recommended_properties))
+                        # Do not commit or roll back the orchestrator transaction here.
+                        # A checkpoint writer must use an independent connection.
+                        if not db.new and not db.dirty and not db.deleted:
+                            if shared.store_active(snap):last_saved_turn=event.get('turn_id')
+                except Exception:
+                    logger.warning('Optional active read checkpoint unavailable.')
             try:
                 await websocket.send_text(msg)
             except Exception:
@@ -544,6 +585,9 @@ async def voice_websocket_endpoint(
 
                     elif msg_type == "interrupt":
                         await orchestrator.handle_interruption()
+
+                    elif msg_type == "audio_quality":
+                        await orchestrator.handle_audio_quality(payload_json, send_text_msg)
 
                     elif msg_type == "ping":
                         await websocket.send_text(json.dumps({"type": "pong"}))

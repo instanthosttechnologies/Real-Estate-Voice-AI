@@ -158,7 +158,7 @@ export function VisitorPass({
         </p>
 
         <h3 className="mt-2 text-xl font-bold">
-          DIGITAL VISITOR PASS
+          Site Visit Confirmed — Digital Visitor Pass
         </h3>
 
         <p className="mt-2 text-sm font-medium text-sky-100">
@@ -206,7 +206,7 @@ export function VisitorPass({
         >
           {downloading
             ? "Generating PDF..."
-            : "Download Visitor Pass (PDF)"}
+            : "Download Site Visit PDF"}
         </button>
 
         {error && (

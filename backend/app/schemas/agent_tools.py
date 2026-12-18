@@ -128,7 +128,7 @@ class BookSiteVisitToolInput(BaseModel):
     unit_id: Optional[Any] = Field(None, description="Optional specific unit UUID")
     scheduled_start: Optional[Any] = Field(None, description="Visit start timestamp (ISO 8601)")
     scheduled_end: Optional[Any] = None
-    assigned_agent_name: Optional[str] = "Senior Sales Advisor"
+    assigned_agent_name: Optional[str] = None
     customer_notes: Optional[str] = None
     customer_name: Optional[str] = Field(None, description="Customer's full name")
     contact_number: Optional[str] = Field(None, description="Customer phone number or contact info")
@@ -195,12 +195,31 @@ class QueryActiveDatasetToolInput(BaseModel):
     limit: int = Field(default=4, ge=1, le=10, description="Max matching records to return")
 
 
+class DatasetReadStep(BaseModel):
+    """One bounded, read-only step; never accepts a tenant or dataset override."""
+    model_config = {"extra": "forbid"}
+    query: Optional[str] = Field(None, max_length=500)
+    filters: Optional[Dict[str, Any]] = None
+    sort_by: Optional[str] = None
+    sort_order: str = "asc"
+    limit: int = Field(4, ge=1, le=10)
+    intent: str = "search"
+    aggregate_field: Optional[str] = None
+    aggregate_op: Optional[str] = None
+    record_identifiers: Optional[List[str]] = None
+    retrieval_mode: str = "keyword"
+    use_records_from_step: Optional[int] = Field(None, ge=1, le=2, strict=True, description="For details or comparison only, use every returned identifier from a prior search step. No separate query, identifiers or filters.")
+    query_alternatives: Optional[List[str]] = Field(None, min_length=2, max_length=3, description="Explicit alternative descriptive searches sharing the same hard filters. Vector mode only; do not invent alternatives or weaken constraints.")
+
+
 class QueryBusinessDatasetToolInput(BaseModel):
     """
     Universal domain-neutral query input for any structured business dataset.
     Dynamically maps to the active dataset's approved fields.
     """
     query: Optional[str] = Field(None, description="Natural language inquiry or search keywords across approved fields")
+    retrieval_mode: str = Field("keyword", description="Use keyword for exact or structured search; vector for local lexical descriptive search; semantic or hybrid only when local pretrained embeddings and an approved index are configured. Preserve explicit hard filters. Never use similarity for identity, price, count, comparison or booking.")
+    read_plan: Optional[List[DatasetReadStep]] = Field(None, min_length=2, max_length=3, description="Optional 2-3 read-only catalogue steps (independent or exact dependent details/comparison), for a multi-part customer question. Never include a write, tenant override or implicit filter relaxation. When using read_plan, omit all other query parameters.")
     filters: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Dynamic field filters on approved fields. Supports exact match, partial match, or operators like {'price': {'<=': 50000}} or {'year': {'>=': 2020}}"

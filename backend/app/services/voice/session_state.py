@@ -48,6 +48,8 @@ class SessionState(BaseModel):
     recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     previous_recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     displayed_property_ids: List[str] = Field(default_factory=list)
+    active_reference_context: str = "recommendation"  # "recommendation" or "comparison"
+    compared_properties: List[Dict[str, Any]] = Field(default_factory=list)
     rejected_property_ids: List[str] = Field(default_factory=list)
     selected_property: Optional[Dict[str, Any]] = None
     explicitly_selected_property_id: Optional[str] = None  # Active property context for follow-up questions
@@ -137,20 +139,36 @@ class SessionState(BaseModel):
     def set_recommended_properties(self, props: List[Dict[str, Any]]) -> None:
         """Stores up to 3 recommended properties for quick ordinal and checkbox selection."""
         self.recommended_properties = list(props[:3])
+        self.active_reference_context = "recommendation"
         if self.recommended_properties and not self.selected_property:
             self.selected_property = self.recommended_properties[0]
         self.last_updated_at = datetime.now(timezone.utc)
 
+    def set_compared_properties(self, props: List[Dict[str, Any]]) -> None:
+        """Stores ordered properties from the latest comparison so ordinal references match spoken/displayed order."""
+        self.compared_properties = [dict(p) for p in (props or []) if isinstance(p, dict)]
+        if self.compared_properties:
+            self.active_reference_context = "comparison"
+        self.last_updated_at = datetime.now(timezone.utc)
+
     def select_property_by_ordinal(self, ordinal: int) -> Optional[Dict[str, Any]]:
         """
-        Selects a property by 1-based index (e.g. 1 for first, 2 for second, 3 for third).
+        Selects a property by 1-based index (e.g. 1 for first, 2 for second, 3 for third, -1 for last)
+        against the latest relevant context (latest comparison if active, otherwise latest recommendations).
         Returns the selected property dict or None if out of bounds.
         """
-        idx = ordinal - 1
-        if 0 <= idx < len(self.recommended_properties):
-            prop = self.recommended_properties[idx]
-            self.selected_property = prop
-            self.last_updated_at = datetime.now(timezone.utc)
+        if self.active_reference_context == "comparison" and self.compared_properties:
+            pool = self.compared_properties
+        else:
+            pool = self.recommended_properties or self.last_search_all_matches
+            if ordinal > len(pool) and len(self.last_search_all_matches) >= ordinal:
+                pool = self.last_search_all_matches
+        if not pool:
+            return None
+        idx = len(pool) - 1 if ordinal == -1 else (ordinal - 1)
+        if 0 <= idx < len(pool):
+            prop = pool[idx]
+            self.set_selected_property(prop, explicit=True)
             return prop
         return None
 

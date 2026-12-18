@@ -215,6 +215,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
             "stream_lock": stream_lock,
             "audio_chunks_sent": 0,
             "resample_state": None,
+            "stream_gen": 1,
+            "audio_block_seq": 0,
         }
 
         # Initialize transport stream
@@ -737,6 +739,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
         )
 
         async def _do_renewal() -> bool:
+            session_meta["lifecycle_phase"] = "renewing"
+            self._active_live_session_ids.add(session_id)
             # 1. Gracefully close old connection & stop old receiver task
             old_conn: Optional[BedrockStreamConnection] = session_meta.get("connection")
             old_receiver: Optional[asyncio.Task] = session_meta.get("receiver_task")
@@ -802,6 +806,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     f"[NovaSonicDriver] Failed to open new Bedrock stream during renewal for session {session_id}: {conn_err}",
                     exc_info=True,
                 )
+                session_meta["lifecycle_phase"] = "error"
+                self.release_session(session_id)
                 return False
 
             session_meta["connection"] = new_conn
@@ -888,10 +894,19 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     await new_conn.close()
                 except Exception:
                     pass
+                session_meta["lifecycle_phase"] = "error"
+                self.release_session(session_id)
                 return False
 
+            now_utc = datetime.now(timezone.utc)
             session_meta["renewals_count"] = renewals_count
-            session_meta["stream_start_time"] = datetime.now(timezone.utc)
+            session_meta["stream_gen"] = session_meta.get("stream_gen", 1) + 1
+            session_meta["audio_block_seq"] = 0
+            session_meta["stream_start_time"] = now_utc
+            session_meta["last_audio_input_at"] = now_utc
+            session_meta["last_interactive_event_at"] = now_utc
+            session_meta["lifecycle_phase"] = "streaming"
+            session_meta["is_interrupted"] = False
             session_meta["is_in_turn"] = False
             logger.info(
                 f"[NovaSonicDriver] Stream renewal #{renewals_count} completed successfully for session {session_id}."
@@ -1054,6 +1069,11 @@ class AmazonNovaSonicDriver(VoiceDriver):
             max_duration = session_meta.get("max_duration", self.MAX_SESSION_DURATION_SECONDS)
             stream_content_roles = {}
             stream_transcript_buffers = {}
+            audio_chunks_in_block = 0
+            audio_bytes_in_block = 0
+            stream_gen = session_meta.get("stream_gen", 1)
+            audio_block_seq = session_meta.get("audio_block_seq", 0)
+            active_audio_block_id = f"{session_id}:audio:{stream_gen}:{audio_block_seq}"
 
             async for raw_event in connection.receive_events():
                 # Check maximum session duration ceiling
@@ -1094,11 +1114,19 @@ class AmazonNovaSonicDriver(VoiceDriver):
                             and str(cs.get("type") or "").upper() == "AUDIO"
                         ):
                             session_meta["is_interrupted"] = False
+                            audio_chunks_in_block = 0
+                            audio_bytes_in_block = 0
+                            audio_block_seq += 1
+                            session_meta["audio_block_seq"] = audio_block_seq
+                            active_audio_block_id = f"{session_id}:audio:{stream_gen}:{audio_block_seq}"
                 if isinstance(raw_inner, dict) and set(raw_inner.keys()) - {"audioOutput"}:
                     ev_keys = sorted(k for k in raw_inner.keys() if k != "audioOutput")
                     ev_body = raw_inner.get(ev_keys[0]) if ev_keys and isinstance(raw_inner.get(ev_keys[0]), dict) else {}
+                    extra_audio = ""
+                    if "contentEnd" in raw_inner and str(ev_body.get("type") or "").upper() == "AUDIO":
+                        extra_audio = f" block_audio_chunks={audio_chunks_in_block} block_audio_bytes={audio_bytes_in_block}"
                     logger.warning(
-                        "[NovaEventDiag] session=%s keys=%s contentName=%s role=%s type=%s stopReason=%s parsed=%s is_final=%s",
+                        "[NovaEventDiag] session=%s keys=%s contentName=%s role=%s type=%s stopReason=%s parsed=%s is_final=%s%s",
                         session_id,
                         ev_keys,
                         ev_body.get("contentName"),
@@ -1107,13 +1135,24 @@ class AmazonNovaSonicDriver(VoiceDriver):
                         ev_body.get("stopReason"),
                         parsed_event.event_type.value if parsed_event else None,
                         parsed_event.transcript_payload.is_final if (parsed_event and parsed_event.transcript_payload) else None,
+                        extra_audio,
                     )
                 if parsed_event:
                     # Track conversational speech turn state and handle interruption
                     if parsed_event.event_type == VoiceEventType.AUDIO_OUTPUT:
                         if session_meta.get("is_interrupted", False):
                             continue
+                        if parsed_event.audio_payload:
+                            # Bind each audio chunk to its exact contentStart(AUDIO) response block,
+                            # never a stream-wide completionId reused across turns.
+                            parsed_event.audio_payload.turn_id = active_audio_block_id
+                            audio_chunks_in_block += 1
+                            audio_bytes_in_block += len(parsed_event.audio_payload.audio_bytes or b"")
                         session_meta["is_in_turn"] = True
+
+                    elif parsed_event.event_type == VoiceEventType.INTERRUPTED:
+                        session_meta["is_interrupted"] = True
+                        session_meta["is_in_turn"] = False
 
                     elif parsed_event.event_type == VoiceEventType.TOOL_USE_REQUEST:
                         session_meta["is_in_turn"] = True
@@ -1166,6 +1205,30 @@ class AmazonNovaSonicDriver(VoiceDriver):
                             parsed_event.data["message"] = f"{raw_msg} (Last sent event: {last_sent})"
                         self.release_session(session_id)
                         break
+
+            else:
+                # Stream ended without an explicit ERROR or SESSION_COMPLETED event.
+                current_meta = self._active_sessions.get(session_id)
+                if (
+                    current_meta is not None
+                    and current_meta.get("connection") is connection
+                    and current_meta.get("lifecycle_phase") == "streaming"
+                ):
+                    logger.warning(
+                        f"[NovaSonicDriver] Bedrock stream ended unexpectedly (EOF) for active session {session_id}."
+                    )
+                    current_meta["lifecycle_phase"] = "error"
+                    self.release_session(session_id)
+                    await queue.put(
+                        VoiceServerEvent(
+                            event_type=VoiceEventType.ERROR,
+                            session_id=session_id,
+                            data={
+                                "error_type": "StreamUnexpectedEOF",
+                                "message": "Upstream Bedrock stream ended unexpectedly.",
+                            },
+                        )
+                    )
 
         except asyncio.CancelledError:
             logger.debug(f"Stream listener cancelled for session {session_id}")

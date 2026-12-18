@@ -47,30 +47,52 @@ def validate_password_complexity(password: str) -> None:
         raise ValueError("Password must contain at least one special character.")
 
 
+def resolve_sync_db_url(use_dev_sqlite: bool = False, sqlite_path: str | None = None) -> str:
+    if sqlite_path:
+        return f"sqlite:///{Path(sqlite_path).resolve().as_posix()}"
+    if use_dev_sqlite:
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        default_sqlite = Path(local_app) / "BrainMagic" / "RealEstateVoiceAI" / "Development" / "brainmagic_development.sqlite3"
+        return f"sqlite:///{default_sqlite.resolve().as_posix()}"
+    url = settings.DATABASE_URL
+    if url.startswith("sqlite+aiosqlite"):
+        return url.replace("sqlite+aiosqlite", "sqlite")
+    return url.replace("postgresql+asyncpg", "postgresql+psycopg2")
+
+
 def main():
-    email = "shyamsankar0001@gmail.com"
+    import argparse
+    parser = argparse.ArgumentParser(description="Reset Super Owner Login")
+    parser.add_argument("--email", required=True, help="Registered Super Owner email address")
+    parser.add_argument("--dev-sqlite", action="store_true", help="Target active Development SQLite database")
+    parser.add_argument("--sqlite-path", default=None, help="Explicit SQLite database file path")
+    args = parser.parse_args()
+    email = args.email.strip().lower()
     print("=" * 70)
     print("  BRAIN MAGIC REAL ESTATE VOICE AI — RESET SUPER OWNER LOGIN")
     print("=" * 70)
     print(f"Target Account: {email}")
     print("Target Role   : super_owner\n")
 
-    sync_url = settings.DATABASE_URL.replace("postgresql+asyncpg", "postgresql+psycopg2")
+    sync_url = resolve_sync_db_url(use_dev_sqlite=args.dev_sqlite, sqlite_path=args.sqlite_path)
     engine = create_engine(sync_url)
 
     # -------------------------------------------------------------------------
     # STEP 1: Inspect Existing Account State
     # -------------------------------------------------------------------------
-    print("[1/4] Inspecting existing account state in PostgreSQL...")
+    print("[1/4] Inspecting existing account state...")
     with Session(engine) as session:
         user = session.execute(select(User).where(User.email == email)).scalar_one_or_none()
         cust = session.execute(select(Customer).where(Customer.email == email)).scalar_one_or_none()
 
         if user:
+            if user.role != "super_owner":
+                print(f"[ERROR] Account {email} has role '{user.role}', not 'super_owner'. Aborting.")
+                sys.exit(1)
             print(f"      Found User record: ID={user.id}, Role={user.role}, Active={user.is_active}")
         else:
-            print(f"      Notice: No User record currently in 'users' table for {email}.")
-            print("      (Failed login attempts on this uncreated account triggered the 15-minute lock).")
+            print(f"[ERROR] No Super Owner user record found for {email}. Provision first via setup_super_owner.py.")
+            sys.exit(1)
 
         if cust:
             print(f"      Found Customer record: ID={cust.id}, Name={cust.full_name}, Phone={cust.phone}")

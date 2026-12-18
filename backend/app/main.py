@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.v1 import admin, appointments, auth, company_gallery, company_visits, customer, dataset_admin, ingestion, super_owner, voice_diag, voice_ws
+from app.api.v1 import admin, appointments, auth, company_ai_read, company_search_memory, company_gallery, company_visits, customer, dataset_admin, ingestion, super_owner, voice_diag, voice_ws
 from app.core.config import settings, validate_production_security
 from app.db.session import SessionLocal, sync_engine
 from app.services.real_estate.appointment_booking_service import dispatch_due_reminders
@@ -36,6 +36,25 @@ async def _reminder_scheduler_loop(stop_event: asyncio.Event, interval_seconds: 
             logger.warning(f"[ReminderScheduler] Dispatch cycle failed: {exc}")
 
 
+def _run_ai_retention_once():
+    from app.services.agent.retention import purge
+    with SessionLocal() as db:
+        purge(db)
+
+
+async def _ai_retention_loop(stop_event):
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=3600)
+            break
+        except asyncio.TimeoutError:
+            pass
+        try:
+            await asyncio.to_thread(_run_ai_retention_once)
+        except Exception:
+            logger.warning("[AIRetention] Expiry cycle failed.")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
@@ -52,10 +71,15 @@ async def lifespan(app: FastAPI):
     stop_event = asyncio.Event()
     interval = getattr(settings, "REMINDER_DISPATCH_INTERVAL_SECONDS", 60)
     scheduler_task = asyncio.create_task(_reminder_scheduler_loop(stop_event, interval))
+    from app.services.agent.retention import enabled as retention_enabled
+    retention_task = asyncio.create_task(_ai_retention_loop(stop_event)) if retention_enabled() else None
     try:
         yield
     finally:
         stop_event.set()
+        if retention_task is not None:
+            # A running expiry transaction completes before shutdown.
+            await retention_task
         scheduler_task.cancel()
         try:
             await scheduler_task
@@ -107,6 +131,8 @@ app.include_router(dataset_admin.router, prefix=settings.API_V1_STR)
 app.include_router(admin.router, prefix=settings.API_V1_STR)
 app.include_router(company_visits.router, prefix=settings.API_V1_STR)
 app.include_router(company_gallery.router, prefix=settings.API_V1_STR)
+app.include_router(company_ai_read.router, prefix=settings.API_V1_STR)
+app.include_router(company_search_memory.router, prefix=settings.API_V1_STR)
 app.include_router(appointments.router, prefix=settings.API_V1_STR)
 app.include_router(appointments.router)  # Root alias for /appointments/*
 app.include_router(super_owner.router, prefix=settings.API_V1_STR)

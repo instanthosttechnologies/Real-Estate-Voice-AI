@@ -6,7 +6,7 @@ import Image from "next/image";
 import { Mic, User, ArrowRight, ArrowLeft, Sparkles, AlertCircle, Building2, Layers3, Waves, CalendarDays, Globe2, CheckCircle2, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 export default function WelcomePage() {
-  const { isLoading, customerOnboard } = useAuth();
+  const { isLoading, registerSendOtp } = useAuth();
   const router = useRouter();
   const [viewMode, setViewMode] = useState<"selection" | "customer_form">("selection");
   const [customerMode, setCustomerMode] = useState<"new" | "existing">("new");
@@ -29,19 +29,15 @@ export default function WelcomePage() {
     e.preventDefault();
     if (submitting || !isFormValid) return;
     setFormError(null); setSubmitting(true);
-    if (!submissionIdRef.current) {
-      submissionIdRef.current = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    }
     try {
-      await customerOnboard(
+      await registerSendOtp(
         customerMode === "new" ? fullName.trim() : "",
         customerMode === "new" ? phone.trim() : "",
         email.trim(),
-        customerMode,
-        submissionIdRef.current
+        customerMode
       );
-      router.push("/customer?start=1");
-    } catch (err: any) { setFormError(err?.message || "Unable to start. Please try again."); }
+      router.push("/verify-otp");
+    } catch (err: any) { setFormError(err?.message || "Unable to send OTP. Please try again."); }
     finally { setSubmitting(false); }
   };
   if (isLoading) {
@@ -113,7 +109,7 @@ export default function WelcomePage() {
             <div className="bm-auth-card mx-auto p-6 sm:p-8">
               <button type="button" onClick={() => setViewMode("selection")} className="flex items-center gap-2 text-sm text-slate-600 mb-3"><ArrowLeft size={16}/> Back to welcome</button>
               <h2 className="text-2xl font-bold text-slate-900">Customer Onboarding</h2>
-              <p className="text-sm text-slate-600 mt-1.5 mb-4">Start exploring properties with our AI voice assistant. Verification is only needed when confirming a site visit.</p>
+              <p className="text-sm text-slate-600 mt-1.5 mb-4">Enter your details to receive a six-digit email OTP and verify access to the AI property advisor.</p>
               <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-slate-100 mb-4" role="tablist" aria-label="Customer onboarding type">
                 <button
                   type="button"
@@ -197,8 +193,8 @@ export default function WelcomePage() {
                 </label>
                 <p className="text-xs text-slate-500">
                   {customerMode === "new"
-                    ? "Your details are collected for property assistance and site-visit coordination."
-                    : "Enter your email to start exploring properties immediately. Name and phone are only requested if you book a site visit."}
+                    ? "We will send a 6-digit OTP to your email address (valid for 4 minutes)."
+                    : "Enter your registered email address to receive a 6-digit OTP and sign in."}
                 </p>
                 <button
                   type="submit"
@@ -210,7 +206,7 @@ export default function WelcomePage() {
                   }`}
                 >
                   {submitting ? <Loader2 size={20} className="animate-spin" /> : isFormValid ? <CheckCircle2 size={20} /> : <Mic size={20} />}
-                  {submitting ? "Starting…" : "Start Conversation"}
+                  {submitting ? "Sending OTP…" : "Send OTP"}
                 </button>
               </form>
             </div>

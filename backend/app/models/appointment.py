@@ -52,7 +52,7 @@ class Appointment(Base, TimestampMixin):
     conversation_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True, index=True)
     booking_source: Mapped[str] = mapped_column(String(50), default="AI Voice", nullable=False)
     customer_notes: Mapped[Optional[str]] = mapped_column(Text(), nullable=True)
-    assigned_agent: Mapped[Optional[str]] = mapped_column(String(255), default="Senior Property Advisor", nullable=True)
+    assigned_agent: Mapped[Optional[str]] = mapped_column(String(255), default=None, nullable=True)
 
 
 class AppointmentReminder(Base, TimestampMixin):
