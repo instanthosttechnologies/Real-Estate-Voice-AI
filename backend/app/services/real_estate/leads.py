@@ -59,7 +59,7 @@ def create_or_get_customer(
 ) -> Customer:
     """Finds existing customer by phone or creates a new profile."""
     clean_phone = phone.strip()
-    cust = db.execute(select(Customer).where(Customer.phone == clean_phone)).scalar_one_or_none()
+    cust = None  # A shared phone number is not an identity credential.
     if not cust:
         cust = Customer(
             full_name=full_name.strip(),

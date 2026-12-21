@@ -154,7 +154,7 @@ runTest("Recommendations use compact photo-first cards and open the selected pro
   assert(page.includes('data-inline-property="true"'));
   assert(!page.includes('id="recommended-property-catalogue"'), "No competing catalogue section may appear below the conversation");
   assert(page.indexOf("transcripts.map((entry)") < page.indexOf('data-inline-catalogue="true"'));
-  assert(page.includes("attachRichPartToAssistantTurn(updated, part, currentTurn?.id)"));
+  assert(page.includes("attachRichPartToAssistantTurn(updated, queued.part, currentTurn?.id"));
   assert(page.includes('kind: "property" as const, property, gallery, returnProperties: part.properties'));
   assert(page.includes("pendingRichPartsRef.current"));
   assert(page.includes("Load more properties"));

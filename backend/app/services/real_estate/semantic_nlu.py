@@ -124,7 +124,12 @@ def detect_requested_image_filter(text: str) -> tuple[List[str], Optional[str]]:
         return cats, "INTERIOR_AND_AMENITIES"
     if cset == {"AMENITIES"}:
         return cats, "AMENITIES"
-    if {"FRONT_ELEVATION", "EXTERIOR", "INTERIOR"}.issubset(cset):
+    if cset == {"FRONT_ELEVATION", "EXTERIOR", "INTERIOR"}:
+        return cats, "multi_category:front_elevation,exterior,interior"
+    if len(cset) >= 2 and len(cset) < 4:
+        norm_c = ["amenity" if c == "AMENITIES" else c.lower() for c in cats]
+        return cats, "multi_category:" + ",".join(norm_c)
+    if len(cset) == 4:
         return cats, "ALL_IMAGES_EXPLICIT"
     if re.search(r"\b(?:all\s+(?:the\s+)?(?:images?|pictures?|photos?|pics?)|images?|pictures?|photos?|pics?)\b", low):
         return ["ALL"], "ALL_IMAGES_EXPLICIT"

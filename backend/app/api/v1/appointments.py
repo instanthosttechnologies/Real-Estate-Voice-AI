@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_actor, require_role
+from app.api.deps import get_platform_actor, require_platform_role
 from app.db.session import get_db
 from app.models.appointment import Appointment, AppointmentReminder
 from app.models.user import User
@@ -122,7 +122,7 @@ def list_appointments(
     search: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    current_admin: User = Depends(require_role(ADMIN_APPOINTMENT_ROLES)),
+    current_admin: User = Depends(require_platform_role(ADMIN_APPOINTMENT_ROLES)),
     db: Session = Depends(get_db),
 ):
     """
@@ -183,7 +183,7 @@ def list_appointments(
 @router.get("/reminders", response_model=List[AppointmentReminderSchema])
 def list_appointment_reminders(
     delivery_status: Optional[str] = Query(None),
-    current_admin: User = Depends(require_role(ADMIN_APPOINTMENT_ROLES)),
+    current_admin: User = Depends(require_platform_role(ADMIN_APPOINTMENT_ROLES)),
     db: Session = Depends(get_db),
 ):
     """Lists scheduled, delivered, failed, and cancelled admin reminders."""
@@ -197,7 +197,7 @@ def list_appointment_reminders(
 
 @router.post("/reminders/dispatch")
 def dispatch_appointment_reminders(
-    current_admin: User = Depends(require_role(ADMIN_APPOINTMENT_ROLES)),
+    current_admin: User = Depends(require_platform_role(ADMIN_APPOINTMENT_ROLES)),
     db: Session = Depends(get_db),
 ):
     """Evaluates and delivers due 24h / 1h admin reminders for active appointments."""
@@ -208,7 +208,7 @@ def dispatch_appointment_reminders(
 def get_appointment_slots(
     project_identifier: str = Query(..., description="Project name or ID"),
     target_date: date = Query(..., description="Date to check (YYYY-MM-DD)"),
-    actor=Depends(get_current_actor),
+    actor=Depends(get_platform_actor),
     db: Session = Depends(get_db),
 ):
     """
@@ -246,7 +246,7 @@ def get_appointment_slots(
 @router.post("", response_model=AppointmentSchema, status_code=status.HTTP_201_CREATED)
 def create_appointment(
     payload: CreateAppointmentRequest,
-    actor=Depends(get_current_actor),
+    actor=Depends(get_platform_actor),
     db: Session = Depends(get_db),
 ):
     """
@@ -254,6 +254,8 @@ def create_appointment(
     idempotency key support, and automatic 24h / 1h admin reminder scheduling.
     """
     actor_type, actor_obj = actor
+    if actor_type == "customer":
+        raise HTTPException(status_code=403, detail="Confirm your visit using the booking verification code in the voice assistant.")
     try:
         return svc_book_appointment(
             db,
@@ -278,7 +280,7 @@ def create_appointment(
 @router.get("/{appointment_id}", response_model=AppointmentSchema)
 def get_appointment(
     appointment_id: uuid.UUID,
-    actor=Depends(get_current_actor),
+    actor=Depends(get_platform_actor),
     db: Session = Depends(get_db),
 ):
     actor_type, actor_obj = actor
@@ -294,13 +296,15 @@ def get_appointment(
 def reschedule_appointment(
     appointment_id: uuid.UUID,
     payload: RescheduleAppointmentRequest,
-    actor=Depends(get_current_actor),
+    actor=Depends(get_platform_actor),
     db: Session = Depends(get_db),
 ):
     """
     Reschedules an appointment to a new date and time slot, preserving Visiting ID and updating reminders.
     """
     actor_type, actor_obj = actor
+    if actor_type == "customer":
+        raise HTTPException(status_code=403, detail="Confirm your visit using the booking verification code in the voice assistant.")
     try:
         return svc_reschedule_appointment(
             db,
@@ -322,13 +326,15 @@ def reschedule_appointment(
 def cancel_appointment(
     appointment_id: uuid.UUID,
     reason: Optional[str] = Query(None),
-    actor=Depends(get_current_actor),
+    actor=Depends(get_platform_actor),
     db: Session = Depends(get_db),
 ):
     """
     Cancels an appointment, marks status as 'cancelled', and cancels future reminders.
     """
     actor_type, actor_obj = actor
+    if actor_type == "customer":
+        raise HTTPException(status_code=403, detail="Confirm your visit using the booking verification code in the voice assistant.")
     try:
         return svc_cancel_appointment(
             db,
@@ -350,7 +356,7 @@ class UpdateAppointmentStatusRequest(BaseModel):
 def update_appointment_status(
     appointment_id: uuid.UUID,
     payload: UpdateAppointmentStatusRequest,
-    current_admin: User = Depends(require_role(ADMIN_APPOINTMENT_ROLES)),
+    current_admin: User = Depends(require_platform_role(ADMIN_APPOINTMENT_ROLES)),
     db: Session = Depends(get_db),
 ):
     """

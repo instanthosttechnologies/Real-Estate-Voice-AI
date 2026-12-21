@@ -18,8 +18,20 @@ from app.models.refresh_token import RefreshToken
 from app.models.ingestion import IngestionBatch, IngestionRecord
 from app.models.dataset import DynamicDataset, DynamicDatasetRecord
 
+from app.models.company_visit_request import CompanyVisitRequest, CompanyVisitReservation
+from app.models.company_visit_crm import CompanyVisitCRM
+
+from app.models.company_gallery import CompanyGalleryImage
+from app.models.voice_read_checkpoint import VoiceReadCheckpoint
+from app.models.semantic_vector import CompanySemanticVector
+from app.models.company_search_memory import CompanySearchMemory
+
 __all__ = [
+    "CompanyGalleryImage",
     "Base",
+    "CompanyVisitRequest",
+    "CompanyVisitReservation",
+    "CompanyVisitCRM",
     "User",
     "Company",
     "Location",
@@ -45,3 +57,5 @@ __all__ = [
     "DynamicDataset",
     "DynamicDatasetRecord",
 ]
+
+from app.models.company_ai_metric import CompanyAIMetric

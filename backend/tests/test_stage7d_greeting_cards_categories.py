@@ -42,7 +42,7 @@ def test_generic_greeting_used_when_customer_name_missing_or_invalid():
         )
         orch.customer_name = invalid_name
         preamble = orch._build_system_preamble()
-        assert "Welcome! Thank you for being here. I'm your property assistant. How can I help you?" in preamble
+        assert "Welcome! I'm your property assistant. How can I help you today?" in preamble
         assert "Welcome," not in preamble
 
 

@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -37,18 +38,15 @@ from app.core.security import (
 from app.db.session import get_db
 from app.models.customer import Customer
 from app.models.user import User
-from app.schemas.auth import (
+from app.schemas.customer import (
     CustomerOnboardRequest,
     CustomerOTPRequest,
     CustomerOTPVerifyRequest,
+    CustomerRegistrationOtpRequest,
+    CustomerRegistrationOtpResponse,
+    CustomerRegistrationResendResponse,
+    CustomerRegistrationVerifyRequest,
     CustomerSessionResponse,
-    LogoutRequest,
-    LogoutResponse,
-    RefreshTokenRequest,
-    TokenResponse,
-    UserLoginRequest,
-    UserRegisterRequest,
-    UserResponse,
 )
 from app.services.otp_delivery import (
     OTPDeliveryError,
@@ -65,11 +63,80 @@ _DEV_TEST_CUSTOMER_EMAIL = "local-voice-tester@invalid.test"
 _DEV_TEST_CUSTOMER_PHONE = "+19995550123"
 _DEV_TEST_CUSTOMER_LOCK = threading.Lock()
 
+from app.schemas.auth import (
+    ForgotPasswordRequest,
+    ForgotPasswordResetRequest,
+    ForgotPasswordVerifyRequest,
+    LogoutRequest,
+    LogoutResponse,
+    RefreshTokenRequest,
+    SuperOwnerOtpResendRequest,
+    SuperOwnerOtpVerifyRequest,
+    TokenResponse,
+    UserLoginRequest,
+    UserRegisterRequest,
+    UserResponse,
+)
+
 OTP_TTL_MINUTES = 10
+REGISTRATION_OTP_TTL_SECONDS = 240  # Exact 4-minute registration OTP validity
+PRIVILEGED_OTP_TTL_SECONDS = 300  # Exact 5-minute Super Owner 2FA & Forgot Password OTP validity
 OTP_RESEND_SECONDS = 60
 OTP_MAX_ATTEMPTS = 5
 OTP_LOCK_MINUTES = 15
 OTP_GENERIC_FAILURE = "Invalid or expired OTP."
+_REGISTRATION_LOCK = threading.Lock()
+_PRIVILEGED_OTP_LOCK = threading.Lock()
+_PRIVILEGED_OTP_CHALLENGES: dict[str, dict] = {}
+_PRIVILEGED_RESET_TOKENS: dict[str, dict] = {}
+
+
+def _validate_privileged_password_complexity(password: str) -> None:
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long.")
+    if not re.search(r"[A-Z]", password):
+        raise HTTPException(status_code=400, detail="Password must contain at least one uppercase letter.")
+    if not re.search(r"[a-z]", password):
+        raise HTTPException(status_code=400, detail="Password must contain at least one lowercase letter.")
+    if not re.search(r"\d", password):
+        raise HTTPException(status_code=400, detail="Password must contain at least one digit.")
+    if not re.search(r"[!@#$%^&*(),.?\":{}|<>_\-+=/\\\[\]]", password):
+        raise HTTPException(status_code=400, detail="Password must contain at least one special character.")
+
+
+def _hash_privileged_otp(challenge_id: str, code: str) -> str:
+    secret = (getattr(settings, "SECRET_KEY", None) or "dev-privileged-otp-secret").encode("utf-8")
+    return hmac.new(secret, f"{challenge_id}:{code}".encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _create_privileged_otp_challenge(
+    *,
+    user: User | None,
+    purpose: str,
+    expected_role: str,
+    email: str,
+) -> tuple[str, str | None]:
+    challenge_id = secrets.token_urlsafe(24)
+    now_ts = time.time()
+    otp_code = f"{secrets.randbelow(900000) + 100000:06d}" if user is not None else None
+    otp_hash = _hash_privileged_otp(challenge_id, otp_code) if otp_code else None
+    with _PRIVILEGED_OTP_LOCK:
+        # Prune expired challenges
+        expired = [k for k, v in _PRIVILEGED_OTP_CHALLENGES.items() if now_ts > v["expires_at"] + 600]
+        for k in expired:
+            _PRIVILEGED_OTP_CHALLENGES.pop(k, None)
+        _PRIVILEGED_OTP_CHALLENGES[challenge_id] = {
+            "user_id": str(user.id) if user else None,
+            "email": email,
+            "purpose": purpose,
+            "expected_role": expected_role,
+            "otp_hash": otp_hash,
+            "expires_at": now_ts + PRIVILEGED_OTP_TTL_SECONDS,
+            "resend_available_at": now_ts + OTP_RESEND_SECONDS,
+            "attempts": 0,
+            "used": False,
+        }
+    return challenge_id, otp_code
 
 
 def _phone_identity(value: str | None) -> str:
@@ -136,6 +203,7 @@ def _customer_session_claims(
             claims.get("role") == "customer"
             and claims.get("is_verified") is False
             and claims.get("sub") == str(customer_id)
+            and claims.get("guest_onboarding") is not True
         )
         if not valid:
             raise ValueError("Invalid customer onboarding session")
@@ -169,7 +237,38 @@ def _clear_pending_otp(customer: Customer) -> None:
     customer.otp_expires_at = None
 
 
-def _customer_token(customer: Customer, verified: bool) -> str:
+def _registration_otp_claims(
+    credentials: HTTPAuthorizationCredentials | None,
+) -> tuple[str, uuid.UUID]:
+    """Validate an unverified, registration-OTP-bound customer session token."""
+    if not isinstance(credentials, HTTPAuthorizationCredentials):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Customer registration OTP token required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        claims = decode_access_token(credentials.credentials)
+        customer_id = uuid.UUID(str(claims["customer_id"]))
+        session_id = str(uuid.UUID(str(claims["otp_session"])))
+        valid = (
+            claims.get("role") == "customer"
+            and claims.get("is_verified") is False
+            and claims.get("sub") == str(customer_id)
+            and claims.get("registration_otp") is True
+        )
+        if not valid:
+            raise ValueError("Invalid registration OTP session")
+        return session_id, customer_id
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired registration OTP session.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+def _customer_token(customer: Customer, verified: bool, *, registration_otp: bool = False) -> str:
     claims = {
         "sub": str(customer.id),
         "customer_id": str(customer.id),
@@ -186,12 +285,27 @@ def _customer_token(customer: Customer, verified: bool) -> str:
         # A fresh, unpredictable identifier binds the OTP challenge to this
         # particular onboarding token, rather than any token for the account.
         claims["otp_session"] = str(uuid.uuid4())
+        if registration_otp:
+            claims["registration_otp"] = True
+        else:
+            claims["guest_onboarding"] = True
     return create_access_token(data=claims)
 
 
 # ============================================================
 # 1. CUSTOMER ONBOARDING
 # ============================================================
+
+_ONBOARD_IDEMPOTENCY_LOCK = None
+_ONBOARD_IDEMPOTENCY: dict[tuple[str, str], tuple[float, CustomerSessionResponse]] = {}
+
+
+def _get_onboard_lock():
+    global _ONBOARD_IDEMPOTENCY_LOCK
+    if _ONBOARD_IDEMPOTENCY_LOCK is None:
+        _ONBOARD_IDEMPOTENCY_LOCK = threading.Lock()
+    return _ONBOARD_IDEMPOTENCY_LOCK
+
 
 @router.post(
     "/customer-session",
@@ -203,44 +317,32 @@ def onboard_customer(
     db: Session = Depends(get_db),
     req: Request = None,
 ):
-    """Start an unverified onboarding session without leaking stored PII."""
-    clean_phone = request.phone
+    """Start an unverified onboarding session (new or existing email-only) without leaking stored PII."""
+    mode = getattr(request, "onboarding_mode", "new") or "new"
+    clean_phone = (request.phone or "").strip() if mode == "new" else ""
     clean_email = request.email.strip().lower()
-    clean_name = request.full_name.strip()
+    clean_name = (request.full_name or "").strip() if mode == "new" else ""
+    from app.services.booking_otp import limit_public_request
+    client_ip = req.client.host if req and req.client else "unknown"
+    submission_id = (getattr(request, "submission_id", None) or "").strip()
+    if submission_id:
+        import time
+        now_m = time.monotonic()
+        with _get_onboard_lock():
+            expired = [k for k, (ts, _) in _ONBOARD_IDEMPOTENCY.items() if now_m - ts > 120.0]
+            for k in expired:
+                _ONBOARD_IDEMPOTENCY.pop(k, None)
+            cached = _ONBOARD_IDEMPOTENCY.get((client_ip, submission_id))
+            if cached and now_m - cached[0] <= 120.0:
+                return cached[1]
+    if not limit_public_request("onboard:" + client_ip, 30, 60):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again shortly.")
 
-    # Never resolve by email OR phone alone: doing so could bind a claimant to
-    # an unrelated existing account if the two identifiers disagree.
-    phone_candidates = _phone_lookup_candidates(clean_phone)
-    by_phone_matches = db.execute(
-        select(Customer).where(Customer.phone.in_(phone_candidates))
-    ).scalars().all()
-    by_phone = by_phone_matches[0] if len(by_phone_matches) == 1 else None
-    by_email_matches = db.execute(
-        select(Customer).where(func.lower(func.trim(Customer.email)) == clean_email)
-    ).scalars().all()
-    by_email = by_email_matches[0] if len(by_email_matches) == 1 else None
-
-    if (len(by_phone_matches) > 1
-            or len(by_email_matches) > 1
-            or (by_phone and (by_phone.email or "").strip().lower() != clean_email)
-            or (by_email and _phone_identity(by_email.phone) != _phone_identity(clean_phone))
-            or (by_phone and by_email and by_phone.id != by_email.id)):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="These contact details cannot be used together. Contact support.",
-        )
-
-    customer = by_phone or by_email
-    if customer is None:
-        customer = Customer(
-            full_name=clean_name,
-            phone=clean_phone,
-            email=clean_email,
-            is_verified=False,
-        )
-        db.add(customer)
-        db.commit()
-        db.refresh(customer)
+    # A visitor is a new independent identity on every onboarding, never a lookup/merge of old PII.
+    customer = Customer(full_name=clean_name, phone=clean_phone, email=clean_email, is_verified=False)
+    db.add(customer)
+    db.commit()
+    db.refresh(customer)
 
     token = _customer_token(customer, verified=False)
     client_ip = req.client.host if req and getattr(req, "client", None) else None
@@ -252,21 +354,28 @@ def onboard_customer(
         resource_type="customer",
         resource_id=str(customer.id),
         ip_address=client_ip,
-        meta_info={"phone_suffix": clean_phone[-4:], "is_verified": False},
+        meta_info={"mode": mode, "phone_suffix": clean_phone[-4:] if clean_phone else "", "is_verified": False},
     )
 
-    return CustomerSessionResponse(
+    resp = CustomerSessionResponse(
         access_token=token,
         token_type="bearer",
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         customer_id=customer.id,
-        # Only echo the caller's input, NEVER the existing DB profile details.
+        # Only echo the caller's input, NEVER existing DB profile details.
         full_name=clean_name,
         phone=clean_phone,
         email=clean_email,
         role="customer",
         is_verified=False,
     )
+    if submission_id:
+        import time
+        with _get_onboard_lock():
+            if len(_ONBOARD_IDEMPOTENCY) >= 5000:
+                _ONBOARD_IDEMPOTENCY.clear()
+            _ONBOARD_IDEMPOTENCY[(req.client.host if req and req.client else "unknown", submission_id)] = (time.monotonic(), resp)
+    return resp
 
 
 @router.post("/development-session", status_code=status.HTTP_200_OK)
@@ -550,6 +659,315 @@ def verify_customer_otp(
 
 
 # ============================================================
+# 3B. CUSTOMER REGISTRATION + 4-MINUTE EMAIL OTP FLOW
+# ============================================================
+
+
+def _find_customers_by_email(db: Session, clean_email: str) -> list[Customer]:
+    """Lookup customers solely by normalized email (phone numbers are not globally unique)."""
+    return list(
+        db.execute(
+            select(Customer)
+            .where(func.lower(func.trim(Customer.email)) == clean_email)
+            .order_by(Customer.created_at.asc())
+        ).scalars().all()
+    )
+
+
+@router.post(
+    "/customer-registration/send-otp",
+    response_model=CustomerRegistrationOtpResponse,
+    status_code=status.HTTP_200_OK,
+)
+def send_customer_registration_otp(
+    request: CustomerRegistrationOtpRequest,
+    db: Session = Depends(get_db),
+    req: Request = None,
+):
+    """Register a new customer (3 fields) or authenticate an existing customer (email-only) via 4-minute email OTP."""
+    from sqlalchemy.exc import IntegrityError
+    from app.services.booking_otp import limit_public_request
+
+    client_ip = req.client.host if req and req.client else "unknown"
+    if not limit_public_request("reg_otp:" + client_ip, 20, 60):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again shortly.")
+
+    secret = _otp_secret()
+    mode = getattr(request, "mode", "new") or "new"
+    clean_name = (request.full_name or "").strip()
+    clean_email = request.email.strip().lower()
+    clean_phone = (request.phone or "").strip()
+    now = datetime.now(UTC)
+
+    with _REGISTRATION_LOCK:
+        email_matches = _find_customers_by_email(db, clean_email)
+        verified_matches = [c for c in email_matches if c.is_verified]
+
+        if len(verified_matches) > 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Multiple verified accounts exist for this email address. Please contact support.",
+            )
+
+        existing = verified_matches[0] if verified_matches else (email_matches[0] if email_matches else None)
+
+        if mode == "existing":
+            if existing is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="No registered account was found for this email address. Please register as a New Customer.",
+                )
+            customer = db.execute(
+                select(Customer).where(Customer.id == existing.id).with_for_update()
+            ).scalar_one()
+            is_returning = bool(customer.is_verified)
+        else:
+            if existing is not None:
+                customer = db.execute(
+                    select(Customer).where(Customer.id == existing.id).with_for_update()
+                ).scalar_one()
+                is_returning = bool(customer.is_verified)
+                # Reuse existing email account without silently overwriting stored name or phone.
+            else:
+                customer = Customer(
+                    full_name=clean_name,
+                    phone=clean_phone,
+                    email=clean_email,
+                    is_verified=False,
+                )
+                db.add(customer)
+                try:
+                    db.flush()
+                except IntegrityError as exc:
+                    db.rollback()
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="An account with this email address already exists. Please try again.",
+                    ) from exc
+                is_returning = False
+
+        locked_until = _utc(customer.otp_locked_until)
+        if locked_until and locked_until > now:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many OTP attempts. Try again later.",
+            )
+        if locked_until and locked_until <= now:
+            customer.otp_locked_until = None
+            customer.otp_attempts = 0
+
+        token = _customer_token(customer, verified=False, registration_otp=True)
+        claims = decode_access_token(token)
+        session_id = str(claims["otp_session"])
+
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        challenge_id = uuid.uuid4()
+        expires_at = now + timedelta(seconds=REGISTRATION_OTP_TTL_SECONDS)
+
+        customer.otp_hash = _hash_otp(
+            customer.id, challenge_id, session_id, "email", code, secret
+        )
+        customer.otp_channel = "email"
+        customer.otp_challenge_id = challenge_id
+        customer.otp_expires_at = expires_at
+        customer.otp_last_requested_at = now
+        customer.otp_code = None
+
+        try:
+            db.flush()
+            _load_otp_settings()
+            delivery_mode = send_otp("email", customer.email or clean_email, code)
+            db.commit()
+            db.refresh(customer)
+        except OTPDeliveryError as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="OTP delivery failed. Please try later.",
+            ) from exc
+        except Exception:
+            db.rollback()
+            raise
+
+    record_audit_log_sync(
+        db=db,
+        user_id=None,
+        user_role="customer",
+        action="CUSTOMER_REGISTRATION_OTP_SENT",
+        resource_type="customer",
+        resource_id=str(customer.id),
+        ip_address=client_ip,
+        meta_info={"returning": is_returning, "ttl_seconds": REGISTRATION_OTP_TTL_SECONDS},
+    )
+
+    return CustomerRegistrationOtpResponse(
+        access_token=token,
+        token_type="bearer",
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        customer_id=customer.id,
+        email=customer.email or clean_email,
+        is_verified=False,
+        is_returning_customer=is_returning,
+        otp_expires_at=expires_at,
+        ttl_seconds=REGISTRATION_OTP_TTL_SECONDS,
+        delivery_mode=delivery_mode,
+        message="We have sent a six-digit OTP verification code to your registered email address.",
+    )
+
+
+@router.post(
+    "/customer-registration/resend-otp",
+    response_model=CustomerRegistrationResendResponse,
+    status_code=status.HTTP_200_OK,
+)
+def resend_customer_registration_otp(
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials | None = Depends(customer_bearer),
+):
+    """Re-issue a 4-minute email OTP only after the current OTP has expired, invalidating previous OTPs."""
+    session_id, customer_id = _registration_otp_claims(credentials)
+    secret = _otp_secret()
+
+    customer = db.execute(
+        select(Customer).where(Customer.id == customer_id).with_for_update()
+    ).scalar_one_or_none()
+    if customer is None or not customer.email:
+        raise HTTPException(status_code=400, detail="Invalid customer registration session.")
+
+    now = datetime.now(UTC)
+    locked_until = _utc(customer.otp_locked_until)
+    if locked_until and locked_until > now:
+        raise HTTPException(status_code=429, detail="Too many OTP attempts. Try again later.")
+    if locked_until and locked_until <= now:
+        customer.otp_locked_until = None
+        customer.otp_attempts = 0
+
+    current_expiry = _utc(customer.otp_expires_at)
+    if current_expiry and current_expiry > now:
+        retry = max(1, int((current_expiry - now).total_seconds()) + 1)
+        raise HTTPException(
+            status_code=429,
+            detail="Please wait until the current OTP expires before requesting a new verification code.",
+            headers={"Retry-After": str(retry)},
+        )
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    challenge_id = uuid.uuid4()
+    expires_at = now + timedelta(seconds=REGISTRATION_OTP_TTL_SECONDS)
+
+    customer.otp_hash = _hash_otp(
+        customer.id, challenge_id, session_id, "email", code, secret
+    )
+    customer.otp_channel = "email"
+    customer.otp_challenge_id = challenge_id
+    customer.otp_expires_at = expires_at
+    customer.otp_last_requested_at = now
+    customer.otp_code = None
+
+    try:
+        db.flush()
+        _load_otp_settings()
+        delivery_mode = send_otp("email", customer.email, code)
+        db.commit()
+    except OTPDeliveryError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="OTP delivery failed. Please try later.",
+        ) from exc
+    except Exception:
+        db.rollback()
+        raise
+
+    return CustomerRegistrationResendResponse(
+        otp_expires_at=expires_at,
+        ttl_seconds=REGISTRATION_OTP_TTL_SECONDS,
+        delivery_mode=delivery_mode,
+        message="A new six-digit OTP verification code has been sent to your registered email address.",
+    )
+
+
+@router.post(
+    "/customer-registration/verify-otp",
+    response_model=CustomerSessionResponse,
+    status_code=status.HTTP_200_OK,
+)
+def verify_customer_registration_otp(
+    request: CustomerRegistrationVerifyRequest,
+    db: Session = Depends(get_db),
+    credentials: HTTPAuthorizationCredentials | None = Depends(customer_bearer),
+):
+    """Verify the 4-minute registration email OTP (single-use) and issue a verified customer JWT."""
+    session_id, customer_id = _registration_otp_claims(credentials)
+    secret = _otp_secret()
+
+    customer = db.execute(
+        select(Customer).where(Customer.id == customer_id).with_for_update()
+    ).scalar_one_or_none()
+    if customer is None:
+        raise HTTPException(status_code=400, detail=OTP_GENERIC_FAILURE)
+
+    now = datetime.now(UTC)
+    locked_until = _utc(customer.otp_locked_until)
+    if locked_until and locked_until > now:
+        raise HTTPException(status_code=429, detail="OTP verification temporarily locked.")
+    if locked_until and locked_until <= now:
+        customer.otp_attempts = 0
+        customer.otp_locked_until = None
+
+    expiry = _utc(customer.otp_expires_at)
+    if not customer.otp_hash or not customer.otp_challenge_id or customer.otp_channel != "email":
+        _clear_pending_otp(customer)
+        db.commit()
+        raise HTTPException(status_code=400, detail=OTP_GENERIC_FAILURE)
+
+    if not expiry or expiry <= now:
+        _clear_pending_otp(customer)
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="Your OTP has expired. Please request a new verification code.",
+        )
+
+    code = str(request.otp_code)
+    expected = _hash_otp(
+        customer.id, customer.otp_challenge_id, session_id, "email", code, secret
+    )
+    correct = len(code) == 6 and code.isascii() and code.isdecimal() and hmac.compare_digest(
+        customer.otp_hash, expected
+    )
+    if not correct:
+        customer.otp_attempts = (customer.otp_attempts or 0) + 1
+        if customer.otp_attempts >= OTP_MAX_ATTEMPTS:
+            customer.otp_locked_until = now + timedelta(minutes=OTP_LOCK_MINUTES)
+            _clear_pending_otp(customer)
+        db.commit()
+        raise HTTPException(status_code=400, detail=OTP_GENERIC_FAILURE)
+
+    was_previously_verified = bool(customer.is_verified)
+    customer.is_verified = True
+    customer.otp_attempts = 0
+    customer.otp_locked_until = None
+    _clear_pending_otp(customer)
+    db.commit()
+    db.refresh(customer)
+
+    access_token = _customer_token(customer, verified=True)
+    return CustomerSessionResponse(
+        access_token=access_token,
+        token_type="bearer",
+        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        customer_id=customer.id,
+        full_name=customer.full_name,
+        phone=customer.phone,
+        email=customer.email,
+        role="customer",
+        is_verified=True,
+        is_returning_customer=was_previously_verified,
+    )
+
+
+# ============================================================
 # 4. USER REGISTRATION
 # ============================================================
 
@@ -743,6 +1161,24 @@ def login_user(
     # 4. CHECK ADMIN ACCESS
     # ========================================================
 
+    if request.expected_role:
+        expected_role = request.expected_role.strip().lower()
+        if expected_role not in {"admin", "super_owner"} or user.role != expected_role:
+            record_audit_log_sync(
+                db=db,
+                user_id=user.id,
+                user_role=user.role,
+                action="LOGIN_ROLE_MISMATCH",
+                resource_type="user",
+                resource_id=str(user.id),
+                ip_address=client_ip,
+                meta_info={"expected_role": expected_role, "actual_role": user.role},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"This login portal is restricted to {expected_role.replace('_', ' ').title()} accounts.",
+            )
+
     if request.is_admin_login and user.role not in [
         "admin",
         "super_owner",
@@ -762,6 +1198,42 @@ def login_user(
     # ========================================================
 
     login_rate_limiter.reset(rate_key)
+
+    # Super Owner portal requires mandatory 6-digit email OTP verification before issuing session tokens
+    if request.expected_role == "super_owner":
+        challenge_id, otp_code = _create_privileged_otp_challenge(
+            user=user,
+            purpose="super_owner_login",
+            expected_role="super_owner",
+            email=user.email,
+        )
+        try:
+            send_otp(channel="email", destination=user.email, otp=otp_code or "")
+        except OTPDeliveryError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Could not deliver Super Owner verification OTP: {exc}",
+            )
+        record_audit_log_sync(
+            db=db,
+            user_id=user.id,
+            user_role=user.role,
+            action="SUPER_OWNER_LOGIN_OTP_SENT",
+            resource_type="user",
+            resource_id=str(user.id),
+            ip_address=client_ip,
+        )
+        return TokenResponse(
+            access_token="",
+            refresh_token="",
+            token_type="bearer",
+            expires_in=0,
+            role=user.role,
+            user_id=user.id,
+            otp_required=True,
+            challenge_id=challenge_id,
+            otp_expires_in=PRIVILEGED_OTP_TTL_SECONDS,
+        )
 
     # ========================================================
     # 6. GENERATE TOKENS
@@ -802,6 +1274,201 @@ def login_user(
         role=user.role,
         user_id=user.id,
     )
+
+
+@router.post("/super-owner-otp-verify", response_model=TokenResponse)
+def verify_super_owner_login_otp(
+    request: SuperOwnerOtpVerifyRequest,
+    db: Session = Depends(get_db),
+    req: Request = None,
+):
+    client_ip = req.client.host if req and getattr(req, "client", None) else None
+    now_ts = time.time()
+    code = request.otp_code.strip()
+    if not re.fullmatch(r"\d{6}", code):
+        raise HTTPException(status_code=400, detail="Verification code must be 6 digits.")
+
+    with _PRIVILEGED_OTP_LOCK:
+        ch = _PRIVILEGED_OTP_CHALLENGES.get(request.challenge_id)
+        if not ch or ch["purpose"] != "super_owner_login" or ch["expected_role"] != "super_owner":
+            raise HTTPException(status_code=400, detail=OTP_GENERIC_FAILURE)
+        if ch["used"] or now_ts > ch["expires_at"]:
+            raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new code.")
+        if ch["attempts"] >= OTP_MAX_ATTEMPTS:
+            raise HTTPException(status_code=429, detail="Maximum verification attempts exceeded. Please sign in again.")
+        if not ch["otp_hash"] or not hmac.compare_digest(ch["otp_hash"], _hash_privileged_otp(request.challenge_id, code)):
+            ch["attempts"] += 1
+            raise HTTPException(status_code=400, detail="Incorrect verification code.")
+        ch["used"] = True
+        user_id = uuid.UUID(ch["user_id"])
+
+    user = db.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
+    if not user or not user.is_active or user.role != "super_owner":
+        raise HTTPException(status_code=403, detail="Super Owner account is unavailable.")
+
+    access_token = create_access_token(
+        data={"sub": str(user.id), "role": user.role, "email": user.email}
+    )
+    refresh_token = create_refresh_token(db, user.id)
+    record_audit_log_sync(
+        db=db,
+        user_id=user.id,
+        user_role=user.role,
+        action="SUPER_OWNER_LOGIN_OTP_VERIFIED",
+        resource_type="user",
+        resource_id=str(user.id),
+        ip_address=client_ip,
+    )
+    return TokenResponse(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        token_type="bearer",
+        expires_in=(settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60),
+        role=user.role,
+        user_id=user.id,
+    )
+
+
+@router.post("/super-owner-otp-resend", status_code=status.HTTP_200_OK)
+def resend_super_owner_login_otp(
+    request: SuperOwnerOtpResendRequest,
+):
+    now_ts = time.time()
+    with _PRIVILEGED_OTP_LOCK:
+        ch = _PRIVILEGED_OTP_CHALLENGES.get(request.challenge_id)
+        if not ch or ch["purpose"] != "super_owner_login" or ch["used"]:
+            raise HTTPException(status_code=400, detail="Super Owner verification challenge not found.")
+        if now_ts < ch["resend_available_at"]:
+            wait = int(ch["resend_available_at"] - now_ts) + 1
+            raise HTTPException(status_code=429, detail=f"Please wait {wait}s before requesting another code.")
+        otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
+        ch["otp_hash"] = _hash_privileged_otp(request.challenge_id, otp_code)
+        ch["expires_at"] = now_ts + PRIVILEGED_OTP_TTL_SECONDS
+        ch["resend_available_at"] = now_ts + OTP_RESEND_SECONDS
+        ch["attempts"] = 0
+        email = ch["email"]
+
+    try:
+        send_otp(channel="email", destination=email, otp=otp_code)
+    except OTPDeliveryError as exc:
+        raise HTTPException(status_code=503, detail=f"Could not resend OTP: {exc}")
+    return {"message": "A new 6-digit verification code has been sent.", "otp_expires_in": PRIVILEGED_OTP_TTL_SECONDS}
+
+
+@router.post("/forgot-password/request", status_code=status.HTTP_200_OK)
+def forgot_password_request(
+    request: ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+    req: Request = None,
+):
+    client_ip = req.client.host if req and getattr(req, "client", None) else None
+    user = db.execute(select(User).where(func.lower(func.trim(User.email)) == request.email)).scalar_one_or_none()
+    eligible_user = user if (user and user.is_active and user.role == request.expected_role) else None
+    challenge_id, otp_code = _create_privileged_otp_challenge(
+        user=eligible_user,
+        purpose="forgot_password",
+        expected_role=request.expected_role,
+        email=request.email,
+    )
+    if eligible_user and otp_code:
+        try:
+            send_otp(channel="email", destination=eligible_user.email, otp=otp_code)
+        except OTPDeliveryError as exc:
+            raise HTTPException(status_code=503, detail=f"Could not send password recovery OTP: {exc}")
+        record_audit_log_sync(
+            db=db,
+            user_id=eligible_user.id,
+            user_role=eligible_user.role,
+            action="PASSWORD_RESET_REQUESTED",
+            resource_type="user",
+            resource_id=str(eligible_user.id),
+            ip_address=client_ip,
+            meta_info={"portal_role": request.expected_role},
+        )
+    return {
+        "message": "If an authorized account exists for this email, a 6-digit verification code has been sent.",
+        "challenge_id": challenge_id,
+        "otp_expires_in": PRIVILEGED_OTP_TTL_SECONDS,
+    }
+
+
+@router.post("/forgot-password/verify", status_code=status.HTTP_200_OK)
+def forgot_password_verify(
+    request: ForgotPasswordVerifyRequest,
+):
+    now_ts = time.time()
+    code = request.otp_code.strip()
+    if not re.fullmatch(r"\d{6}", code):
+        raise HTTPException(status_code=400, detail=OTP_GENERIC_FAILURE)
+    with _PRIVILEGED_OTP_LOCK:
+        ch = _PRIVILEGED_OTP_CHALLENGES.get(request.challenge_id)
+        if (
+            not ch
+            or ch["purpose"] != "forgot_password"
+            or ch["expected_role"] != request.expected_role
+            or ch["user_id"] is None
+            or ch["used"]
+            or now_ts > ch["expires_at"]
+        ):
+            raise HTTPException(status_code=400, detail=OTP_GENERIC_FAILURE)
+        if ch["attempts"] >= OTP_MAX_ATTEMPTS:
+            raise HTTPException(status_code=429, detail="Maximum verification attempts exceeded. Please request a new code.")
+        if not ch["otp_hash"] or not hmac.compare_digest(ch["otp_hash"], _hash_privileged_otp(request.challenge_id, code)):
+            ch["attempts"] += 1
+            raise HTTPException(status_code=400, detail=OTP_GENERIC_FAILURE)
+        ch["used"] = True
+        reset_token = secrets.token_urlsafe(32)
+        _PRIVILEGED_RESET_TOKENS[reset_token] = {
+            "user_id": ch["user_id"],
+            "expected_role": request.expected_role,
+            "expires_at": now_ts + PRIVILEGED_OTP_TTL_SECONDS,
+            "used": False,
+        }
+    return {"reset_token": reset_token, "expires_in": PRIVILEGED_OTP_TTL_SECONDS}
+
+
+@router.post("/forgot-password/reset", status_code=status.HTTP_200_OK)
+def forgot_password_reset(
+    request: ForgotPasswordResetRequest,
+    db: Session = Depends(get_db),
+    req: Request = None,
+):
+    if request.new_password != request.confirm_password:
+        raise HTTPException(status_code=400, detail="Passwords do not match.")
+    _validate_privileged_password_complexity(request.new_password)
+    now_ts = time.time()
+    with _PRIVILEGED_OTP_LOCK:
+        rt = _PRIVILEGED_RESET_TOKENS.get(request.reset_token)
+        if not rt or rt["used"] or now_ts > rt["expires_at"] or rt["expected_role"] != request.expected_role:
+            raise HTTPException(status_code=400, detail="Invalid or expired password reset session.")
+        rt["used"] = True
+        user_id = uuid.UUID(rt["user_id"])
+
+    user = db.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
+    if not user or not user.is_active or user.role != request.expected_role:
+        raise HTTPException(status_code=403, detail="Unauthorized password reset request.")
+
+    user.hashed_password = hash_password(request.new_password)
+    from app.models.refresh_token import RefreshToken
+    db.query(RefreshToken).filter(
+        RefreshToken.user_id == user.id,
+        RefreshToken.revoked == False,
+    ).update({"revoked": True})
+    db.commit()
+
+    client_ip = req.client.host if req and getattr(req, "client", None) else None
+    login_rate_limiter.reset(f"{client_ip or 'unknown'}:{user.email.lower()}")
+    record_audit_log_sync(
+        db=db,
+        user_id=user.id,
+        user_role=user.role,
+        action="PASSWORD_RESET_COMPLETED",
+        resource_type="user",
+        resource_id=str(user.id),
+        ip_address=client_ip,
+        meta_info={"portal_role": request.expected_role},
+    )
+    return {"message": "Password reset successfully. Please sign in with your new password."}
 
 
 # ============================================================

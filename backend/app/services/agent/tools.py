@@ -1670,6 +1670,21 @@ def tool_book_site_visit(db: Session, args: BookSiteVisitToolInput) -> AgentTool
                 assigned_agent=args.assigned_agent_name,
                 idempotency_key=args.idempotency_key,
             )
+            consultant_name = (
+                (proj_details.get("consultant_name") or proj_details.get("developer_name"))
+                if proj_details else None
+            )
+            assigned_advisor = appt.assigned_agent
+            advisor_status = (
+                f"Assigned site visit advisor: {assigned_advisor}"
+                if assigned_advisor
+                else "No specific site visit advisor has been assigned to this appointment yet."
+            )
+            consultant_note = (
+                f" Property consultant listed for {appt.property_name}: {consultant_name}."
+                if consultant_name and consultant_name != assigned_advisor
+                else ""
+            )
             return AgentToolResponse(
                 tool_name="book_site_visit",
                 success=True,
@@ -1690,14 +1705,18 @@ def tool_book_site_visit(db: Session, args: BookSiteVisitToolInput) -> AgentTool
                     "appointment_type": appt.appointment_type,
                     "visit_date": appt.visit_date.isoformat(),
                     "visit_time": appt.visit_time,
-                    "assigned_agent": appt.assigned_agent,
+                    "assigned_agent": assigned_advisor,
+                    "property_consultant": consultant_name,
+                    "advisor_status": advisor_status,
                     "voice_grounding": (
                         f"Your visit to {appt.property_name} is confirmed for {appt.visit_date.isoformat()} "
-                        f"at {appt.visit_time}. Your Visiting ID is {appt.visiting_id}."
+                        f"at {appt.visit_time}. Your Visiting ID is {appt.visiting_id}. "
+                        f"{advisor_status}{consultant_note}"
                     ),
                 },
                 anti_hallucination_guidance=(
-                    f"Speak the exact Visiting ID '{appt.visiting_id}' and confirmed date/time returned by the backend."
+                    f"Speak the exact Visiting ID '{appt.visiting_id}' and confirmed date/time returned by the backend. "
+                    "Only name an assigned site visit advisor if assigned_agent is present; otherwise accurately state that no advisor has been assigned yet and do not confuse the property consultant with the assigned advisor."
                 ),
             )
         except ValueError as exc:
@@ -1791,6 +1810,7 @@ def tool_show_property_images(db: Session, args: ShowPropertyImagesToolInput) ->
         "EXTERIOR": "Here are the exterior views.",
         "INTERIOR": "Here are the interior views.",
         "EXTERIOR_AND_INTERIOR": "Here are the interior and exterior reference photos.",
+        "FRONT_ELEVATION_EXTERIOR_AND_INTERIOR": "Here are the front elevation, exterior, and interior reference photos.",
         "FRONT_ELEVATION_AND_INTERIOR": "Here are the front elevation and interior photos.",
         "FRONT_ELEVATION_AND_EXTERIOR": "Here are the front elevation and exterior photos.",
         "EXTERIOR_AND_AMENITIES": "Here are the exterior and amenity photos.",
@@ -1803,7 +1823,7 @@ def tool_show_property_images(db: Session, args: ShowPropertyImagesToolInput) ->
         "PARKING": "Here are the available amenity photos.",
         "CLUBHOUSE": "Here are the available amenity photos.",
     }
-    if res.get("missing_requested_amenities") and res.get("message"):
+    if (res.get("missing_requested_amenities") or res.get("missing_requested_categories")) and res.get("message"):
         spoken_line = str(res["message"])
     else:
         spoken_line = spoken_map.get(intent_code, "Here are the reference photos.")
@@ -1939,61 +1959,59 @@ def tool_cancel_site_visit(db: Session, args: CancelSiteVisitToolInput) -> Agent
 
 
 def tool_transfer_to_human(db: Session, args: TransferToHumanToolInput) -> AgentToolResponse:
-    """
-    Creates an internal handoff ticket and queues an escalation for human advisor follow-up.
-    Note: This logs a handoff request queue ticket; it does NOT execute an automated telephony
-    warm transfer / SIP trunk bridge, as external telephony integration is not present.
-    """
+    """Record an internal request atomically; do not claim external notification."""
     handoff_ticket_id = f"HANDOFF-{uuid.uuid4().hex[:8].upper()}"
     now = datetime.now(timezone.utc)
-
-    # If customer identified, elevate lead priority to urgent
-    if args.customer_id:
-        latest_lead = db.execute(
-            select(Lead).where(Lead.customer_id == args.customer_id).order_by(Lead.created_at.desc())
-        ).scalars().first()
-        if latest_lead:
-            latest_lead.lead_priority = "urgent"
-            latest_lead.notes = (latest_lead.notes or "") + f"\n[{now.isoformat()}] Human handoff request queued: {args.reason} ({args.department})"
-            db.commit()
-
-    # Record immutable audit event
-    db.add(AuditLog(
-        user_role="voice_agent",
-        action="HUMAN_HANDOFF_REQUEST_QUEUED",
-        resource_type="customer",
-        resource_id=str(args.customer_id or args.customer_phone or "anonymous"),
-        meta_info={
-            "ticket_id": handoff_ticket_id,
-            "reason": args.reason,
-            "department": args.department,
-            "summary": args.conversation_summary,
-            "telephony_bridged": False,
-            "handover_type": "request_queue",
-        },
-        timestamp=now,
-    ))
-    db.commit()
-
+    try:
+        if args.customer_id:
+            latest_lead = db.execute(
+                select(Lead).where(Lead.customer_id == args.customer_id).order_by(Lead.created_at.desc())
+            ).scalars().first()
+            if latest_lead:
+                latest_lead.lead_priority = "urgent"
+                latest_lead.notes = (latest_lead.notes or "") + f"\n[{now.isoformat()}] Human handoff request queued: {args.reason} ({args.department})"
+        db.add(AuditLog(
+            user_role="voice_agent",
+            action="HUMAN_HANDOFF_REQUEST_QUEUED",
+            resource_type="customer",
+            resource_id=str(args.customer_id or args.customer_phone or "anonymous"),
+            meta_info={
+                "ticket_id": handoff_ticket_id,
+                "reason": args.reason,
+                "department": args.department,
+                "summary": args.conversation_summary,
+                "telephony_bridged": False,
+                "notification_sent": False,
+                "handover_type": "request_queue",
+            },
+            timestamp=now,
+        ))
+        db.commit()
+    except Exception:
+        db.rollback()
+        return AgentToolResponse(
+            tool_name="transfer_to_human", success=False,
+            error_message="The handoff request could not be saved.",
+            data={"saved": False, "notification_sent": False, "telephony_bridged": False},
+        )
     return AgentToolResponse(
-        tool_name="transfer_to_human",
-        success=True,
+        tool_name="transfer_to_human", success=True,
         data={
             "handoff_ticket_id": handoff_ticket_id,
             "status": "handoff_request_queued",
+            "saved": True,
+            "notification_sent": False,
             "telephony_bridged": False,
             "department": args.department,
             "customer_message": (
-                f"I have logged a priority handoff request with our {args.department} team "
-                f"(Ticket #{handoff_ticket_id}). A human property advisor has been notified "
-                "and will contact you directly."
+                f"I have recorded your request for our {args.department} team "
+                f"(Ticket #{handoff_ticket_id}). A notification or callback has not been confirmed."
             ),
         },
         anti_hallucination_guidance=(
-            "Inform the customer that their handoff request has been logged with a ticket number "
-            f"({handoff_ticket_id}) and a property specialist will follow up. Never state or promise "
-            "that a live telephone transfer is ringing or currently connected."
-        )
+            "State only that the internal request was recorded with its ticket number. "
+            "Do not claim that anyone was notified, a callback is guaranteed, or a telephone call is connected."
+        ),
     )
 
 
@@ -2239,8 +2257,16 @@ def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput
     Universal tool execution for querying any structured business dataset dynamically.
     Enforces tenant isolation, whitelisted field validation, and anti-hallucination.
     """
-    active_ds = get_active_dataset(db) if db is not None else None
-    if (not active_ds or "brainmagic real estate" in (active_ds.name or "").lower()) and getattr(settings, "DEMO_DATASET_MODE", False):
+    if args.read_plan is not None:
+        from app.services.dataset.read_plan import execute_read_plan
+        return execute_read_plan(db, args)
+    active_ds = get_active_dataset(db, company_id=args.company_id) if db is not None else None
+    # Explicit dataset selections must pass the tenant/schema checks in universal retrieval.
+    # Do not intercept them with a shared demo catalogue.
+    if args.company_id is None and not args.dataset_id and (not active_ds or "brainmagic real estate" in (active_ds.name or "").lower()) and getattr(settings, "DEMO_DATASET_MODE", False):
+        if args.retrieval_mode != "keyword":
+            return AgentToolResponse(tool_name="query_business_dataset", success=False,
+                error_message="Vector search requires an approved published dataset; use standard property search for the demo catalogue.")
         demo_svc = DemoDatasetService.get_instance()
         filters = dict(args.filters or {})
         raw_city = _normalize_optional_location(
@@ -2311,6 +2337,7 @@ def tool_query_business_dataset(db: Session, args: QueryBusinessDatasetToolInput
             conversation_context=args.conversation_context,
             company_id=args.company_id,
             dataset_id=args.dataset_id,
+            retrieval_mode=args.retrieval_mode,
         )
         return AgentToolResponse(
             tool_name="query_business_dataset",

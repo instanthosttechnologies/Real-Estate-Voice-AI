@@ -560,3 +560,312 @@ def test_voice_ws_backend_restart_persistence(test_db: Session):
         assert start_data["type"] == "session_started"
         ws.send_text(json.dumps({"type": "stop"}))
 
+
+
+def test_same_session_duplicate_connection_rejected_and_reopen(auth_tokens):
+    from starlette.websockets import WebSocketDisconnect
+    from app.api.v1 import voice_ws
+    client = TestClient(app)
+    sid = f'lease_{uuid.uuid4().hex}'
+    path = f'/ws/voice/{sid}'
+    auth = {'type': 'auth', 'token': auth_tokens['customer']}
+    with client.websocket_connect(path) as first:
+        first.receive = _receive_with_timeout.__get__(first, type(first))
+        first.send_json(auth)
+        assert first.receive_json()['type'] == 'session_started'
+        with client.websocket_connect(path) as duplicate:
+            duplicate.receive = _receive_with_timeout.__get__(duplicate, type(duplicate))
+            duplicate.send_json(auth)
+            with pytest.raises(WebSocketDisconnect) as exc:
+                duplicate.receive_json()
+            assert exc.value.code == 1008
+            assert 'already connected' in exc.value.reason
+        first.send_json({'type':'ping'})
+        for _ in range(12):
+            msg = first.receive()
+            if 'text' in msg and json.loads(msg['text']).get('type') == 'pong':
+                break
+        else:
+            pytest.fail('Original connection did not respond after rejecting duplicate')
+        first.send_json({'type':'stop'})
+        for _ in range(12):
+            if first.receive()['type'] == 'websocket.close':
+                break
+        else:
+            pytest.fail('Original connection did not close')
+    assert sid not in voice_ws._active_voice_sessions
+    with client.websocket_connect(path) as reopened:
+        reopened.receive = _receive_with_timeout.__get__(reopened, type(reopened))
+        reopened.send_json(auth)
+        assert reopened.receive_json()['type'] == 'session_started'
+        reopened.send_json({'type':'stop'})
+        for _ in range(12):
+            if reopened.receive()['type'] == 'websocket.close':
+                break
+        else:
+            pytest.fail('Reopened connection did not close')
+    assert sid not in voice_ws._active_voice_sessions
+
+
+@pytest.mark.parametrize("role", ["unknown", "", None])
+def test_voice_ws_rejects_unrecognized_roles(auth_tokens, role):
+    token = create_access_token({"sub": str(auth_tokens["customer_user"].id), "role": role})
+    with TestClient(app).websocket_connect("/ws/voice/invalid_role") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        assert ws.receive()["code"] == 1008
+
+
+@pytest.mark.parametrize("account_change", ["disabled", "role_changed", "wrong_company", "invalid_company"])
+def test_voice_ws_revalidates_account_and_company(auth_tokens, test_db, account_change):
+    user = auth_tokens["customer_user"]
+    claims = {"sub": str(user.id), "role": "customer"}
+    if account_change == "disabled":
+        user.is_active = False
+    elif account_change == "role_changed":
+        user.role = "admin"
+    elif account_change == "wrong_company":
+        company = Company(name="Company R6 A")
+        test_db.add(company)
+        test_db.flush()
+        user.company_id = company.id
+        claims["company_id"] = str(uuid.uuid4())
+    else:
+        claims["company_id"] = "not-a-uuid"
+    test_db.commit()
+    token = create_access_token(claims)
+    with TestClient(app).websocket_connect("/ws/voice/changed_account") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        assert ws.receive()["code"] == 1008
+
+
+def test_voice_ws_rejects_missing_super_owner():
+    token = create_access_token({"sub": str(uuid.uuid4()), "role": "super_owner"})
+    with TestClient(app).websocket_connect("/ws/voice/missing_owner") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        assert ws.receive()["code"] == 1008
+
+
+def test_voice_ws_passwordless_customer_cannot_claim_company(test_db):
+    cust = Customer(full_name="Guest R6", phone="555001", is_verified=True)
+    test_db.add(cust)
+    test_db.commit()
+    token = create_access_token({"sub": str(cust.id), "customer_id": str(cust.id), "role": "customer", "company_id": str(uuid.uuid4())})
+    with TestClient(app).websocket_connect("/ws/voice/guest_scope") as ws:
+        ws.send_json({"type": "auth", "token": token})
+        assert ws.receive()["code"] == 1008
+
+
+@pytest.mark.parametrize("scenario", ["existing_customer", "different_session", "missing_marker"])
+def test_local_test_voice_session_scope(test_db, monkeypatch, scenario):
+    monkeypatch.setattr(settings, "LOCAL_VOICE_TEST_MODE", True)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
+    sid = "local_scope_test"
+    claims = {"sub": "local_tester_scope", "role": "local_tester", "is_local_test": True}
+    if scenario == "existing_customer":
+        cust = Customer(full_name="Scope Customer", phone="555002")
+        test_db.add(cust)
+        test_db.flush()
+        test_db.add(Conversation(session_id=sid, customer_id=cust.id))
+        test_db.commit()
+    elif scenario == "different_session":
+        claims["session_id"] = "other_session"
+    else:
+        del claims["is_local_test"]
+    with TestClient(app).websocket_connect(f"/ws/voice/{sid}") as ws:
+        ws.send_json({"type": "auth", "token": create_access_token(claims)})
+        assert ws.receive()["code"] == 1008
+
+
+@pytest.mark.parametrize('include_claim', [True, False])
+def test_voice_ws_derives_current_company(auth_tokens, test_db, monkeypatch, include_claim):
+    from app.api.v1 import voice_ws
+    user = auth_tokens['customer_user']
+    company = Company(name='Current tenant R6')
+    test_db.add(company)
+    test_db.flush()
+    user.company_id = company.id
+    test_db.commit()
+    expected = company.id
+    claims = {'sub': str(user.id), 'role': 'customer'}
+    if include_claim:
+        claims['company_id'] = str(expected)
+    seen = []
+    original = voice_ws.VoiceSessionOrchestrator
+    def capture(**kwargs):
+        seen.append(kwargs['company_id'])
+        return original(**kwargs)
+    monkeypatch.setattr(voice_ws, 'VoiceSessionOrchestrator', capture)
+    with TestClient(app).websocket_connect('/ws/voice/current_company') as ws:
+        ws.send_json({'type': 'auth', 'token': create_access_token(claims)})
+        assert ws.receive_json()['type'] == 'session_started'
+        ws.send_json({'type': 'stop'})
+    assert seen == [expected]
+
+
+def test_r9_abnormal_disconnect_recovers_only_read_preferences(auth_tokens, monkeypatch):
+    from app.api.v1 import voice_ws
+    from app.services.voice.recovery import ReadRecoveryStore
+    from app.services.real_estate.requirements import ExtractedCustomerRequirements
+    monkeypatch.setattr(voice_ws, 'read_recovery', ReadRecoveryStore())
+    original = voice_ws.VoiceSessionOrchestrator
+    seen = []
+    def capture(**kwargs):
+        result = original(**kwargs)
+        seen.append(result)
+        return result
+    monkeypatch.setattr(voice_ws, 'VoiceSessionOrchestrator', capture)
+    sid = 'r9_recovery_' + uuid.uuid4().hex
+    path = f'/ws/voice/{sid}'
+    auth = {'type':'auth', 'token':auth_tokens['customer']}
+    client = TestClient(app)
+    with client.websocket_connect(path) as ws:
+        ws.receive = _receive_with_timeout.__get__(ws, type(ws))
+        ws.send_json(auth)
+        start = ws.receive_json()
+        assert start['read_recovery_supported'] and not start['read_context_restored']
+        ws.send_json({'type':'text','content':'Show me two BHK apartments in Bangalore within one crore.'})
+        for _ in range(30):
+            frame = ws.receive()
+            if 'text' in frame and json.loads(frame['text']).get('type') == 'tool_call_complete':
+                break
+        else:
+            pytest.fail('No completed property query')
+        req = seen[0].session_state.requirements.model_copy(deep=True)
+        # Require an actual populated search preference from the processed utterance.
+        assert req.preferred_city or req.configuration_type or req.allowed_bhks
+        ws.close(code=1006)
+    assert sid not in voice_ws._active_voice_sessions
+    with client.websocket_connect(path) as ws:
+        ws.receive = _receive_with_timeout.__get__(ws, type(ws))
+        ws.send_json({**auth, 'resume_read_context':True})
+        start = ws.receive_json()
+        assert start['read_context_restored'] is True
+        assert start['read_recovery_supported'] is False
+        restored = seen[1]
+        assert restored.session_state.requirements.model_dump(exclude={'clarification_prompt'}) == req.model_dump(exclude={'clarification_prompt'})
+        assert restored.session_state.selected_property is None
+        assert restored.session_state.recommended_properties == []
+        assert restored._booking_otp is None and restored._approved_booking_args is None
+        for _ in range(10):
+            frame = ws.receive()
+            if 'text' in frame:
+                event = json.loads(frame['text'])
+                if event.get('type') == 'transcript' and event.get('role') == 'assistant':
+                    assert 'connection was interrupted' in event['delta']
+                    break
+        else:
+            pytest.fail('Recovery notice missing')
+        ws.send_json({'type':'stop'})
+    # Consumed checkpoint must not authorize another resume.
+    with client.websocket_connect(path) as ws:
+        ws.send_json({**auth, 'resume_read_context':True})
+        assert ws.receive()['code'] == 1008
+
+
+def test_r9_super_owner_cannot_append_to_customer_session(auth_tokens, test_db):
+    customer = test_db.scalar(select(Customer).where(Customer.user_id == auth_tokens['customer_user'].id))
+    sid = 'r9_super_owner_' + uuid.uuid4().hex
+    test_db.add(Conversation(session_id=sid, customer_id=customer.id))
+    test_db.commit()
+    with TestClient(app).websocket_connect(f'/ws/voice/{sid}') as ws:
+        ws.send_json({'type':'auth','token':auth_tokens['super_owner']})
+        assert ws.receive()['code'] == 1008
+
+
+def test_r9_unreadable_history_rejected_before_provider_start(auth_tokens, test_db, monkeypatch):
+    from app.api.v1 import voice_ws
+    customer = test_db.scalar(select(Customer).where(Customer.user_id == auth_tokens['customer_user'].id))
+    sid = 'r9_history_' + uuid.uuid4().hex
+    test_db.add(Conversation(session_id=sid, customer_id=customer.id, encrypted_transcript='unreadable ciphertext'))
+    test_db.commit()
+    def no_provider():
+        pytest.fail('Provider must not start when previous history cannot be authenticated')
+    monkeypatch.setattr(voice_ws, 'get_voice_driver', no_provider)
+    with TestClient(app).websocket_connect(f'/ws/voice/{sid}') as ws:
+        ws.send_json({'type':'auth','token':auth_tokens['customer']})
+        msg = ws.receive()
+        assert msg['code'] == 1008 and 'Previous history unavailable' in msg['reason']
+    test_db.expire_all()
+    assert test_db.scalar(select(Conversation).where(Conversation.session_id==sid)).encrypted_transcript == 'unreadable ciphertext'
+
+
+def test_r10_abnormal_disconnect_restores_historical_search_filters(auth_tokens, monkeypatch):
+    from app.api.v1 import voice_ws
+    from app.services.voice.recovery import ReadRecoveryStore
+    monkeypatch.setattr(voice_ws, 'read_recovery', ReadRecoveryStore())
+    original = voice_ws.VoiceSessionOrchestrator
+    seen = []
+    def capture(**kwargs):
+        result = original(**kwargs)
+        seen.append(result)
+        if len(seen) == 1:
+            state = result.session_state
+            state.requirements.preferred_city = 'Chennai'
+            state.initial_requirements = {'preferred_city':'Bangalore','budget_max':10000000}
+            state.previous_search_requirements = {'city':'Bangalore','max_budget':10000000}
+            state.removed_requirements = {'budget_max':10000000}
+        return result
+    monkeypatch.setattr(voice_ws, 'VoiceSessionOrchestrator', capture)
+    sid = 'r10_history_' + uuid.uuid4().hex
+    path = f'/ws/voice/{sid}'
+    auth = {'type':'auth','token':auth_tokens['customer']}
+    client = TestClient(app)
+    with client.websocket_connect(path) as ws:
+        ws.receive = _receive_with_timeout.__get__(ws, type(ws))
+        ws.send_json(auth)
+        assert ws.receive_json()['read_recovery_supported']
+        ws.close(code=1006)
+    with client.websocket_connect(path) as ws:
+        ws.receive = _receive_with_timeout.__get__(ws, type(ws))
+        ws.send_json({**auth,'resume_read_context':True})
+        assert ws.receive_json()['read_context_restored']
+        state=seen[1].session_state
+        assert state.requirements.preferred_city=='Chennai' and state.requirements.budget_max is None
+        assert state.initial_requirements['budget_max']=='10000000'
+        assert state.previous_search_requirements['city']=='Bangalore'
+        assert state.removed_requirements['budget_max']=='10000000'
+        assert state.selected_property is None and seen[1]._booking_otp is None
+        ws.send_json({'type':'stop'})
+
+
+def test_r14_recall_revalidates_previous_recommendations_after_reconnect(auth_tokens, monkeypatch):
+    from app.api.v1 import voice_ws
+    from app.services.voice.recovery import ReadRecoveryStore
+    from app.services.real_estate.demo_dataset import DemoDatasetService
+    monkeypatch.setattr(voice_ws, 'read_recovery', ReadRecoveryStore())
+    svc=DemoDatasetService.get_instance()
+    pid, project=next((pid,p) for pid,p in svc.projects.items() if svc._is_publishable_project(p))
+    original=voice_ws.VoiceSessionOrchestrator
+    seen=[]
+    def capture(**kwargs):
+        orch=original(**kwargs); seen.append(orch)
+        if len(seen)==1:
+            orch.session_state.recommended_properties=[{'project_id':pid,'project_name':project['Project_Name'],'price':'old value'}]
+        return orch
+    monkeypatch.setattr(voice_ws, 'VoiceSessionOrchestrator', capture)
+    sid='r14_recall_'+uuid.uuid4().hex
+    auth={'type':'auth','token':auth_tokens['customer']}
+    client=TestClient(app)
+    with client.websocket_connect('/ws/voice/'+sid) as ws:
+        ws.receive=_receive_with_timeout.__get__(ws,type(ws))
+        ws.send_json(auth)
+        assert ws.receive_json()['read_recovery_supported']
+        ws.close(code=1006)
+    with client.websocket_connect('/ws/voice/'+sid) as ws:
+        ws.receive=_receive_with_timeout.__get__(ws,type(ws))
+        ws.send_json({**auth,'resume_read_context':True})
+        assert ws.receive_json()['read_context_restored']
+        assert not seen[1].session_state.recommended_properties
+        ws.send_json({'type':'text','content':'Show my previous recommendations.'})
+        for _ in range(40):
+            frame=ws.receive()
+            if 'text' not in frame: continue
+            event=json.loads(frame['text'])
+            if event.get('type')=='transcript' and 'Earlier recommendations still published' in event.get('delta',''):
+                assert project['Project_Name'] in event['delta']
+                assert 'old value' not in event['delta']
+                break
+        else: pytest.fail('Revalidated recommendation summary missing')
+        assert not seen[1].session_state.recommended_properties
+        assert seen[1].session_state.selected_property is None and seen[1]._booking_otp is None
+        ws.send_json({'type':'stop'})

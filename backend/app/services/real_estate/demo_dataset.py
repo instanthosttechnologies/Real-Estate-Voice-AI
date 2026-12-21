@@ -962,13 +962,13 @@ class DemoDatasetService:
                 if req_furn and req_furn not in cur_furn:
                     continue
 
-            if proj.get("is_updated_catalog") and (bhk is not None or allowed_bhks):
+            allowed_set = set(int(x) for x in (allowed_bhks or ([bhk] if bhk is not None else [])) if x is not None)
+            if proj.get("is_updated_catalog") and allowed_set:
                 featured_match = re.search(
                     r"\b(\d+)\s*bhk\b",
                     str(proj.get("Featured_BHK") or ""),
                     flags=re.IGNORECASE,
                 )
-                allowed_set = set(allowed_bhks or ([bhk] if bhk is not None else []))
                 if not featured_match or int(featured_match.group(1)) not in allowed_set:
                     continue
 
@@ -992,7 +992,7 @@ class DemoDatasetService:
                 except (ValueError, TypeError):
                     cfg_bhk_int = None
                 
-                if bhk is not None and cfg_bhk_int != bhk:
+                if allowed_set and cfg_bhk_int not in allowed_set:
                     continue
                 matching_cfgs.append(cfg)
 
@@ -1003,7 +1003,7 @@ class DemoDatasetService:
                 except (ValueError, TypeError):
                     apt_bhk_int = None
 
-                if bhk is not None and apt_bhk_int != bhk:
+                if allowed_set and apt_bhk_int not in allowed_set:
                     continue
 
                 # Budget filtering
@@ -1022,9 +1022,9 @@ class DemoDatasetService:
 
                 matching_apts.append(apt)
 
-            if bhk is not None and not matching_apts and not matching_cfgs:
+            if allowed_set and not matching_apts and not matching_cfgs:
                 continue
-            if bhk is not None and is_publishable and not matching_cfgs:
+            if allowed_set and is_publishable and not matching_cfgs:
                 # Demo apartment rows cannot establish a published BHK configuration.
                 continue
             if (min_budget is not None or max_budget is not None) and not matching_apts:
@@ -1714,6 +1714,7 @@ class DemoDatasetService:
     def compare_properties(self, identifiers: List[str]) -> Dict[str, Any]:
         """Compares 2 to 5 properties side-by-side with complete customer-safe attributes and arithmetic differences."""
         items = []
+        missing_identifiers = []
         for ident in identifiers[:5]:
             det = self.get_property_details(ident)
             if det:
@@ -1741,6 +1742,8 @@ class DemoDatasetService:
                     "amenity_highlights": det.get("amenity_highlights"),
                     "amenities": det["amenities"] if det["amenities"] else "N/A",
                 })
+            else:
+                missing_identifiers.append(str(ident))
 
         differences: Dict[str, Any] = {}
         priced = [i for i in items if isinstance(i.get("exact_price_inr"), (int, float)) and i["exact_price_inr"] > 0]
@@ -1758,11 +1761,26 @@ class DemoDatasetService:
             differences["smallest_area_property"] = smallest["project_name"]
             differences["area_spread_sqft"] = round(float(largest["area_sqft"]) - float(smallest["area_sqft"]), 2)
 
+        summary_parts = []
+        for item in items:
+            bhk = item.get("featured_bhk") or item.get("project_type") or "property"
+            area = f"{int(item['area_sqft']):,} sq.ft." if isinstance(item.get("area_sqft"), (int, float)) and item["area_sqft"] > 0 else "area N/A"
+            price = item.get("spoken_price") or item.get("estimated_price_range") or "price N/A"
+            furn = item.get("furnishing") or "furnishing N/A"
+            loc = ", ".join(p for p in (item.get("locality"), item.get("city")) if p)
+            amen = item.get("amenity_highlights") or item.get("amenities") or ""
+            amen_note = f" with {amen}" if amen and amen != "N/A" else ""
+            summary_parts.append(f"{item['project_name']} ({loc}) is a {bhk} ({area}) at {price}, {furn}{amen_note}.")
+        if missing_identifiers:
+            summary_parts.append(f"Details were unavailable for: {', '.join(missing_identifiers)}.")
+
         return {
             "success": len(items) >= 2,
             "comparison_count": len(items),
             "properties": items,
+            "missing_identifiers": missing_identifiers,
             "comparison_differences": differences,
+            "voice_summary": " ".join(summary_parts).strip(),
             "is_demo_mode": True,
         }
 
@@ -1968,6 +1986,7 @@ class DemoDatasetService:
             "EXTERIOR",
             "INTERIOR",
             "EXTERIOR_AND_INTERIOR",
+            "FRONT_ELEVATION_EXTERIOR_AND_INTERIOR",
             "FRONT_ELEVATION_AND_INTERIOR",
             "FRONT_ELEVATION_AND_EXTERIOR",
             "EXTERIOR_AND_AMENITIES",
@@ -1991,6 +2010,10 @@ class DemoDatasetService:
         has_int = any(tok in f_low for tok in ("interior", "interiors", "inside"))
         has_fe = "front elevation" in f_low or "front_elevation" in f_low
         has_amen = any(tok in f_low for tok in ("amenit", "facilit"))
+        if has_fe and has_ext and has_int and has_amen:
+            return "ALL_IMAGES_EXPLICIT"
+        if has_fe and has_ext and has_int:
+            return "FRONT_ELEVATION_EXTERIOR_AND_INTERIOR"
         if (has_ext and has_int) or f_low == "exterior_interior":
             return "EXTERIOR_AND_INTERIOR"
         if has_fe and has_int:
@@ -2210,6 +2233,11 @@ class DemoDatasetService:
             if f_low.startswith("multi_category:"):
                 cats = {c.strip() for c in f_low.split(":", 1)[1].split(",") if c.strip()}
                 image_items = [item for item in image_items if item.get("category") in cats]
+            elif image_intent == "FRONT_ELEVATION_EXTERIOR_AND_INTERIOR":
+                image_items = [
+                    item for item in image_items
+                    if item.get("category") in {"front_elevation", "exterior", "interior"}
+                ]
             elif f_low.startswith("multi_amenity:") or requested_categories:
 
                 accepted_names = {
@@ -2321,8 +2349,34 @@ class DemoDatasetService:
             if str(image.get("Image_Category") or "").strip().lower() == "amenity"
             and not str(image.get("Image_URL") or "").strip()
         ]
+        intent_expected_cats_map = {
+            "FRONT_ELEVATION": {"front_elevation"},
+            "EXTERIOR": {"exterior"},
+            "INTERIOR": {"interior"},
+            "EXTERIOR_AND_INTERIOR": {"exterior", "interior"},
+            "FRONT_ELEVATION_EXTERIOR_AND_INTERIOR": {"front_elevation", "exterior", "interior"},
+            "FRONT_ELEVATION_AND_INTERIOR": {"front_elevation", "interior"},
+            "FRONT_ELEVATION_AND_EXTERIOR": {"front_elevation", "exterior"},
+            "EXTERIOR_AND_AMENITIES": {"exterior", "amenity"},
+            "FRONT_ELEVATION_AND_AMENITIES": {"front_elevation", "amenity"},
+            "INTERIOR_AND_AMENITIES": {"interior", "amenity"},
+        }
+        expected_cat_set: set[str] = set()
+        if str(image_filter or "").strip().lower().startswith("multi_category:"):
+            expected_cat_set = {
+                c.strip() for c in str(image_filter).strip().lower().split(":", 1)[1].split(",") if c.strip()
+            }
+        else:
+            expected_cat_set = set(intent_expected_cats_map.get(image_intent or "", set()))
+
+        present_cat_set = {str(item.get("category") or "").strip().lower() for item in image_items}
+        missing_requested_categories = sorted(c for c in expected_cat_set if c not in present_cat_set)
+
         unavailable_reason = None
-        if not image_items:
+        if image_items and missing_requested_categories:
+            missing_pretty = ", ".join(c.replace("_", " ") for c in missing_requested_categories)
+            unavailable_reason = f"{missing_pretty.capitalize()} images are not available for {project_name}."
+        elif not image_items:
             logger.warning("No verified official photographs are linked to property ID %s", proj_id)
             if is_updated and missing_requested_amenities:
                 unavailable_reason = (
@@ -2366,6 +2420,7 @@ class DemoDatasetService:
             "unavailable_amenities": unavailable_amenities,
             "matched_amenities": matched_requested_amenities,
             "missing_requested_amenities": missing_requested_amenities,
+            "missing_requested_categories": missing_requested_categories,
             "unavailable_reason": unavailable_reason,
             "image_mode": image_items[0].get("image_mode") if image_items else None,
             "image_verification_status": image_items[0].get("image_verification_status") if image_items else None,
@@ -2381,9 +2436,13 @@ class DemoDatasetService:
                         )
                         if matched_requested_amenities and missing_requested_amenities
                         else (
-                            f"Showing {reference_count} reference photos ({unique_url_count} unique) for {project_name}."
-                            if reference_count != unique_url_count
-                            else f"Showing {reference_count} reference photos for {project_name}."
+                            f"Showing {reference_count} available reference photos for {project_name}. {unavailable_reason}"
+                            if missing_requested_categories and unavailable_reason
+                            else (
+                                f"Showing {reference_count} reference photos ({unique_url_count} unique) for {project_name}."
+                                if reference_count != unique_url_count
+                                else f"Showing {reference_count} reference photos for {project_name}."
+                            )
                         )
                     )
                     if is_updated

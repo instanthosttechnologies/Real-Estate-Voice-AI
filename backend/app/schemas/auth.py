@@ -39,6 +39,7 @@ class UserLoginRequest(BaseModel):
     email: str
     password: str
     is_admin_login: bool = False
+    expected_role: Optional[str] = None
 
     @field_validator("email")
     @classmethod
@@ -47,12 +48,47 @@ class UserLoginRequest(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    access_token: str
-    refresh_token: str
+    access_token: str = ""
+    refresh_token: str = ""
     token_type: str = "bearer"
     expires_in: int = 900  # 15 minutes in seconds
     role: str
     user_id: uuid.UUID
+    otp_required: bool = False
+    challenge_id: Optional[str] = None
+    otp_expires_in: Optional[int] = None
+
+
+class SuperOwnerOtpVerifyRequest(BaseModel):
+    challenge_id: str = Field(..., min_length=8)
+    otp_code: str = Field(..., min_length=6, max_length=6)
+
+
+class SuperOwnerOtpResendRequest(BaseModel):
+    challenge_id: str = Field(..., min_length=8)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+    expected_role: str = Field(..., pattern="^(admin|super_owner)$")
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_format(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class ForgotPasswordVerifyRequest(BaseModel):
+    challenge_id: str = Field(..., min_length=8)
+    otp_code: str = Field(..., min_length=6, max_length=6)
+    expected_role: str = Field(..., pattern="^(admin|super_owner)$")
+
+
+class ForgotPasswordResetRequest(BaseModel):
+    reset_token: str = Field(..., min_length=16)
+    new_password: str = Field(..., min_length=8)
+    confirm_password: str = Field(..., min_length=8)
+    expected_role: str = Field(..., pattern="^(admin|super_owner)$")
 
 
 class RefreshTokenRequest(BaseModel):

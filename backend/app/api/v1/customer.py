@@ -1,6 +1,6 @@
 from typing import Optional
 
-from app.api.deps import get_current_customer
+from app.api.deps import get_current_customer, get_platform_customer, get_verified_platform_customer
 from app.db.session import get_db
 from app.models.customer import Customer
 from app.models.lead import Lead
@@ -48,7 +48,7 @@ def get_customer_profile(
 
 @router.get("/leads", response_model=list[CustomerLeadResponse])
 def list_customer_leads(
-    current_customer: Customer = Depends(get_current_customer),
+    current_customer: Customer = Depends(get_platform_customer),
     db: Session = Depends(get_db),
 ):
     """Returns the authenticated customer's own lead records only (if verified)."""
@@ -68,7 +68,7 @@ def list_customer_leads(
 
 @router.get("/requirements", response_model=Optional[CustomerLeadResponse])
 def get_customer_requirements(
-    current_customer: Customer = Depends(get_current_customer),
+    current_customer: Customer = Depends(get_platform_customer),
     db: Session = Depends(get_db),
 ):
     """Returns the customer's most recent submitted requirements (if verified)."""
@@ -89,7 +89,7 @@ def get_customer_requirements(
 @router.put("/requirements", response_model=CustomerLeadResponse)
 def update_customer_requirements(
     req: CustomerRequirementUpdateRequest,
-    current_customer: Customer = Depends(get_current_customer),
+    current_customer: Customer = Depends(get_verified_platform_customer),
     db: Session = Depends(get_db),
 ):
     """
@@ -144,7 +144,7 @@ def update_customer_requirements(
 
 @router.get("/site-visits", response_model=list[CustomerSiteVisitResponse])
 def list_customer_site_visits(
-    current_customer: Customer = Depends(get_current_customer),
+    current_customer: Customer = Depends(get_platform_customer),
     db: Session = Depends(get_db),
 ):
     """Returns the authenticated customer's own site visit bookings only (if verified)."""
@@ -164,7 +164,7 @@ def list_customer_site_visits(
 
 @router.get("/appointments", response_model=list[AppointmentSchema])
 def list_customer_appointments(
-    current_customer: Customer = Depends(get_current_customer),
+    current_customer: Customer = Depends(get_platform_customer),
     db: Session = Depends(get_db),
 ):
     """Returns the authenticated customer's own Property Visit appointments only."""

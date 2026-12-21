@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative Conference Hall amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#818cf8" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M100 150h760v380H100z" fill="#e0e7ff"/><rect x="220" y="220" width="520" height="170" rx="18" fill="#fff" stroke="#6366f1" stroke-width="16"/><path d="M480 390v120m-280 0h560" stroke="#4338ca" stroke-width="18"/><path d="M290 460v60m120-60v60m140-60v60m120-60v60" stroke="#818cf8" stroke-width="24" stroke-linecap="round"/><circle cx="480" cy="305" r="32" fill="#a5b4fc"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#818cf8" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · CONFERENCE HALL</text></svg>

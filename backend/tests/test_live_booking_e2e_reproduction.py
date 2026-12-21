@@ -22,6 +22,23 @@ from app.services.voice.bedrock_streaming import BedrockNovaSonicParser
 from app.services.voice.orchestrator import VoiceSessionOrchestrator
 
 
+from app.services import booking_otp as _booking_otp_svc
+
+
+@pytest.fixture(autouse=True)
+def _mock_booking_otp_delivery(monkeypatch):
+    monkeypatch.setattr(_booking_otp_svc, "_secret", lambda: b"z" * 32)
+    monkeypatch.setattr(_booking_otp_svc, "limit_public_request", lambda *a: True)
+    monkeypatch.setattr(_booking_otp_svc.secrets, "randbelow", lambda n: 482951)
+    monkeypatch.setattr(_booking_otp_svc, "_send_branded_email", lambda *args: None)
+
+
+def _complete_booking_otp(orch: VoiceSessionOrchestrator, sent: list, code: str = "482951") -> None:
+    assert orch._booking_otp is not None
+    orch.is_active = True
+    asyncio.run(orch.confirm_booking_otp(orch._booking_otp.id, code, lambda m: asyncio.sleep(0, result=sent.append(json.loads(m)))))
+
+
 class _StreamDriver:
     provider_name = "nova_sonic"
     model_id = "amazon.nova-2-sonic-v1:0"
@@ -172,6 +189,8 @@ def test_live_nonfinal_approval_phrases_execute_independently(monkeypatch, appro
                 return None
 
             asyncio.run(orch.run_pipeline(send_text, send_bytes))
+            assert db.scalars(select(Appointment)).all() == []
+            _complete_booking_otp(orch, sent)
 
             appts = db.scalars(select(Appointment)).all()
             assert len(appts) == 1
@@ -412,6 +431,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                     lambda m: asyncio.sleep(0, result=sent_rec.append(json.loads(m))),
                 )
             )
+            _complete_booking_otp(orch_rec, sent_rec)
             assert orch_rec._approved_booking_response.success is True
             assert orch_rec._approved_booking_response.data["visiting_id"] == saved_rec["visiting_id"]
             assert len(db.scalars(select(Appointment)).all()) == 1
@@ -419,6 +439,10 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
             db.query(Appointment).delete()
             db.commit()
             monkeypatch.undo()
+            monkeypatch.setattr(_booking_otp_svc, "_secret", lambda: b"z" * 32)
+            monkeypatch.setattr(_booking_otp_svc, "limit_public_request", lambda *a: True)
+            monkeypatch.setattr(_booking_otp_svc.secrets, "randbelow", lambda n: 482951)
+            monkeypatch.setattr(_booking_otp_svc, "_send_branded_email", lambda *args: None)
 
             # 3. Repeated approval & duplicate final transcript & duplicate tool request book only ONCE
             events_idempotent = [
@@ -474,6 +498,8 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
             orch3, _ = _setup_orchestrator(monkeypatch, db, customer, events_idempotent)
             sent3 = []
             asyncio.run(orch3.run_pipeline(lambda m: asyncio.sleep(0, result=sent3.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
+            assert db.scalars(select(Appointment)).all() == []
+            _complete_booking_otp(orch3, sent3)
             assert len(db.scalars(select(Appointment)).all()) == 1
 
             # 4. Concurrent booking / slot unavailable after confirmation
@@ -521,6 +547,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                     lambda m: asyncio.sleep(0, result=sent_dbfail.append(json.loads(m))),
                 )
             )
+            _complete_booking_otp(orch_dbfail, sent_dbfail)
             assert orch_dbfail.booking_confirmation.state == "FAILED"
             assert orch_dbfail._approved_booking_response.success is False
             assert len(db.scalars(select(Appointment)).all()) == 1
@@ -593,6 +620,8 @@ def test_changed_time_and_changed_property_cancel_old_and_book_new(monkeypatch):
             orch, _ = _setup_orchestrator(monkeypatch, db, customer, events)
             sent = []
             asyncio.run(orch.run_pipeline(lambda m: asyncio.sleep(0, result=sent.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
+            assert db.scalars(select(Appointment)).all() == []
+            _complete_booking_otp(orch, sent)
             appts = db.scalars(select(Appointment)).all()
             assert len(appts) == 1
             assert appts[0].visit_time == "12:00 PM - 01:00 PM"
@@ -757,6 +786,8 @@ def test_interrupted_positive_transcript_never_commits_and_complete_approval_boo
             orch_pos, _ = _setup_orchestrator(monkeypatch, db, customer, events_pos)
             sent_pos = []
             asyncio.run(orch_pos.run_pipeline(lambda m: asyncio.sleep(0, result=sent_pos.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
+            assert db.scalars(select(Appointment)).all() == []
+            _complete_booking_otp(orch_pos, sent_pos)
             appts = db.scalars(select(Appointment)).all()
             assert len(appts) == 1
             assert len(db.scalars(select(AppointmentReminder)).all()) == 2
@@ -848,6 +879,8 @@ def test_real_captured_nova_sonic_none_content_name_replay_books_once(monkeypatc
             sent = []
             asyncio.run(orch.run_pipeline(lambda m: asyncio.sleep(0, result=sent.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
 
+            assert db.scalars(select(Appointment)).all() == []
+            _complete_booking_otp(orch, sent)
             appts = db.scalars(select(Appointment)).all()
             assert len(appts) == 1
             assert appts[0].project_id == "BM-0013"
@@ -985,6 +1018,8 @@ def test_explicit_selected_southpoint_court_overrides_model_guess_brookfield_poi
             orch.session_state.set_selected_property({"project_id": "BM-0013", "project_name": "Southpoint Court"}, explicit=True)
             sent = []
             asyncio.run(orch.run_pipeline(lambda m: asyncio.sleep(0, result=sent.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
+            assert db.scalars(select(Appointment)).all() == []
+            _complete_booking_otp(orch, sent)
             appts = db.scalars(select(Appointment)).all()
             assert len(appts) == 1
             assert appts[0].project_id == "BM-0013"

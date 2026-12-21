@@ -20,6 +20,19 @@ const suites = [
   path.join(__dirname, "stage8_4_voice_lifecycle.test.mjs"),
   path.join(__dirname, "conversation_pdf.test.mjs"),
   path.join(__dirname, "p0_voice_audio_playback_recovery.test.mjs"),
+  path.join(__dirname, "voice_continuity_and_recovery.test.mjs"),
+  path.join(__dirname, "booking_spoken_otp_and_ui.test.mjs"),
+  path.join(__dirname, "phase14_voice_lifecycle.test.mjs"),
+  path.join(__dirname, "phase14_advisor_queue.test.mjs"),
+  path.join(__dirname, "phase14_company_visits_ui.test.mjs"),
+  path.join(__dirname, "phase14_company_gallery_ui.test.mjs"),
+  path.join(__dirname, "phase14_final_batch.test.mjs"),
+  path.join(__dirname, "phase14_memory_ui.test.mjs"),
+  path.join(__dirname, "phase14_advisor_transfer.test.mjs"),
+  path.join(__dirname, "phase14_customer_hierarchy.test.mjs"),
+  path.join(__dirname, "customer_auth_otp_onboarding.test.mjs"),
+  path.join(__dirname, "voice_quality_and_ptt.test.mjs"),
+  path.join(__dirname, "portals_and_super_owner.test.mjs"),
 ];
 
 let allPassed = true;

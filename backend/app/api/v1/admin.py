@@ -2,11 +2,11 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, List, Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool, StrictInt
 from sqlalchemy import case, desc, func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_role
+from app.api.deps import require_role, require_platform_role
 from app.db.session import get_db
 from app.models.conversation import Conversation
 from app.models.customer import Customer
@@ -27,6 +27,112 @@ from app.schemas.admin import (
 )
 
 router = APIRouter(prefix="/admin", tags=["Admin Portal"])
+
+
+class CompanyAdvisorRequestItem(BaseModel):
+    ticket_id: str
+    recorded_at: datetime
+    requester_user_id: uuid.UUID
+    status: str
+    notification_sent: bool
+
+
+@router.get("/company-advisor-requests", response_model=list[CompanyAdvisorRequestItem])
+def get_company_advisor_requests(
+    limit: int = Query(50, ge=1, le=100),
+    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    db: Session = Depends(get_db),
+):
+    from app.services.company_advisor import list_requests
+    if current_user.company_id is None:
+        raise HTTPException(status_code=403, detail="A company-scoped staff account is required.")
+    return list_requests(db, current_user.company_id, limit)
+
+
+@router.post("/company-advisor-requests/{ticket_id}/acknowledge", response_model=CompanyAdvisorRequestItem)
+def acknowledge_company_advisor_request(
+    ticket_id: str,
+    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    db: Session = Depends(get_db),
+):
+    from app.services.company_advisor import acknowledge_request, AdvisorAcknowledgementError
+    if current_user.company_id is None:
+        raise HTTPException(status_code=403, detail="A company-scoped staff account is required.")
+    try:
+        return acknowledge_request(db, staff_id=current_user.id,
+            company_id=current_user.company_id, ticket_id=ticket_id)
+    except AdvisorAcknowledgementError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+class AdvisorAssignmentItem(BaseModel):
+    ticket_id: str
+    state: str
+    assigned_to_me: bool
+    assignee_active: bool
+    notification_sent: bool
+
+
+@router.get("/company-advisor-assignments", response_model=list[AdvisorAssignmentItem])
+def company_advisor_assignments(limit: int = Query(100, ge=1, le=100), current_user: User = Depends(require_role(["admin", "super_owner"])), db: Session = Depends(get_db)):
+    from app.services.company_advisor_assignment import list_assignments, Error
+    try:
+        return list_assignments(db, current_user.id, current_user.company_id, limit)
+    except Error as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+@router.post("/company-advisor-assignments/{ticket_id}/{operation}", response_model=AdvisorAssignmentItem)
+def company_advisor_assignment_action(ticket_id: str, operation: str, confirmed: bool = Query(...), current_user: User = Depends(require_role(["admin", "super_owner"])), db: Session = Depends(get_db)):
+    from app.services.company_advisor_assignment import change, ASSIGN, CLOSE, Error
+    if not confirmed or operation not in ("assign-to-me", "close"):
+        raise HTTPException(422, "Explicit internal action confirmation required.")
+    try:
+        return change(db, staff_id=current_user.id, company=current_user.company_id, ticket=ticket_id, action=ASSIGN if operation=="assign-to-me" else CLOSE)
+    except Error as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
+
+
+class AdvisorTransferInput(BaseModel):
+    model_config={'extra':'forbid'}
+    target_staff_id: uuid.UUID
+    expected_revision: StrictInt
+    confirmed_transfer: StrictBool
+
+
+@router.get("/company-advisor-transfer/{ticket_id}")
+def advisor_transfer_details(ticket_id: str, current_user: User = Depends(require_role(["super_owner"])), db: Session = Depends(get_db)):
+    from app.services.company_advisor_assignment import transfer_details, Error
+    try:return transfer_details(db,current_user.id,current_user.company_id,ticket_id)
+    except Error as exc:raise HTTPException(exc.status_code,str(exc)) from exc
+
+
+@router.post("/company-advisor-transfer/{ticket_id}")
+def advisor_transfer(ticket_id: str,payload:AdvisorTransferInput,current_user: User = Depends(require_role(["super_owner"])),db:Session=Depends(get_db)):
+    from app.services.company_advisor_assignment import transfer, Error
+    if not payload.confirmed_transfer or not 0<=payload.expected_revision<16:raise HTTPException(422,'Explicit transfer confirmation and valid revision required.')
+    try:return transfer(db,staff_id=current_user.id,company=current_user.company_id,ticket=ticket_id,target=payload.target_staff_id,expected_revision=payload.expected_revision)
+    except Error as exc:raise HTTPException(exc.status_code,str(exc)) from exc
+
+
+@router.post("/company-semantic-index/rebuild")
+def rebuild_company_semantic_index(confirmed: bool = Query(...), current_user: User = Depends(require_role(["admin", "super_owner"])), db: Session = Depends(get_db)):
+    from app.services.dataset.semantic_vectors import build_index
+    if not confirmed:
+        raise HTTPException(422, "Explicit semantic index rebuild confirmation required.")
+    if current_user.company_id is None:
+        raise HTTPException(403, "Company staff required.")
+    try:
+        return build_index(db, current_user.company_id, current_user)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(409, str(exc)) from exc
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(503, "Semantic index unavailable.") from exc
 
 
 def format_seconds_to_duration(seconds: int) -> str:
@@ -80,7 +186,7 @@ class AdminDashboardSummaryResponse(BaseModel):
 
 @router.get("/dashboard-summary", response_model=AdminDashboardSummaryResponse)
 def get_admin_dashboard_summary(
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -121,7 +227,7 @@ def list_conversation_priority_table(
     date_to: Optional[datetime] = None,
     limit: int = 50,
     offset: int = 0,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -184,7 +290,7 @@ def list_total_customer_details_table(
     lead_priority: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -252,7 +358,7 @@ def list_registered_customers(
     status_filter: Optional[str] = None,
     limit: int = 15,
     offset: int = 0,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -351,7 +457,7 @@ def list_customer_priority_ranking(
     priority_filter: Optional[str] = None,
     limit: int = 15,
     offset: int = 0,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -503,7 +609,7 @@ def list_customer_priority_ranking(
 @router.get("/customers/{customer_id}/details", response_model=AdminCustomerDetailResponse)
 def get_customer_operational_details(
     customer_id: uuid.UUID,
-    current_user: User = Depends(require_role(["admin", "super_owner"])),
+    current_user: User = Depends(require_platform_role(["admin", "super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -666,7 +772,7 @@ class CreateOfferRequest(BaseModel):
 @router.get("/offers")
 def list_admin_offers(
     db: Session = Depends(get_db),
-    current_admin: User = Depends(require_role(["admin", "super_owner", "super_admin", "sales_manager"])),
+    current_admin: User = Depends(require_platform_role(["admin", "super_owner", "super_admin", "sales_manager"])),
 ):
     from app.models.offer import PropertyOffer
     offers = db.execute(select(PropertyOffer).order_by(PropertyOffer.created_at.desc())).scalars().all()
@@ -696,7 +802,7 @@ def list_admin_offers(
 def create_admin_offer(
     payload: CreateOfferRequest,
     db: Session = Depends(get_db),
-    current_admin: User = Depends(require_role(["admin", "super_owner", "super_admin", "sales_manager"])),
+    current_admin: User = Depends(require_platform_role(["admin", "super_owner", "super_admin", "sales_manager"])),
 ):
     from app.services.real_estate.offer_service import OfferService
     offer = OfferService.create_offer(

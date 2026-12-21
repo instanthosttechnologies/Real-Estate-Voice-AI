@@ -30,10 +30,17 @@ class SessionState(BaseModel):
     viewed_properties: List[uuid.UUID] = Field(default_factory=list)
     compared_properties: List[uuid.UUID] = Field(default_factory=list)
     last_search_criteria: Optional[Dict[str, Any]] = None
+    previous_search_requirements: Optional[Dict[str, Any]] = None
+    removed_requirements: Dict[str, Any] = Field(default_factory=dict)
+    viewed_property_records: List[Dict[str, Any]] = Field(default_factory=list)
+    compared_property_records: List[Dict[str, Any]] = Field(default_factory=list)
+    customer_corrections: List[Dict[str, Any]] = Field(default_factory=list)
+    last_authoritative_response: Optional[Dict[str, Any]] = None
     last_search_all_matches: List[Dict[str, Any]] = Field(default_factory=list)
     last_search_price_summary: Optional[Dict[str, Any]] = None
     last_search_total_matches: int = 0
     initial_requirements: Optional[Dict[str, Any]] = None
+    recovered_initial_requirements: bool = False
     initial_recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     requirement_history: List[Dict[str, Any]] = Field(default_factory=list)
     criteria_revision: int = 0
@@ -41,10 +48,14 @@ class SessionState(BaseModel):
     recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     previous_recommended_properties: List[Dict[str, Any]] = Field(default_factory=list)
     displayed_property_ids: List[str] = Field(default_factory=list)
+    active_reference_context: str = "recommendation"  # "recommendation" or "comparison"
+    compared_properties: List[Dict[str, Any]] = Field(default_factory=list)
     rejected_property_ids: List[str] = Field(default_factory=list)
     selected_property: Optional[Dict[str, Any]] = None
     explicitly_selected_property_id: Optional[str] = None  # Active property context for follow-up questions
     pending_image_request: Optional[Dict[str, Any]] = None
+    last_image_context: Optional[Dict[str, Any]] = None
+    active_answer_plan: Optional[Dict[str, Any]] = None
     pending_read_intent: Optional[Dict[str, Any]] = None
     last_image_filter: Optional[str] = None
     booked_visit_id: Optional[uuid.UUID] = None
@@ -128,48 +139,71 @@ class SessionState(BaseModel):
     def set_recommended_properties(self, props: List[Dict[str, Any]]) -> None:
         """Stores up to 3 recommended properties for quick ordinal and checkbox selection."""
         self.recommended_properties = list(props[:3])
+        self.active_reference_context = "recommendation"
         if self.recommended_properties and not self.selected_property:
             self.selected_property = self.recommended_properties[0]
         self.last_updated_at = datetime.now(timezone.utc)
 
+    def set_compared_properties(self, props: List[Dict[str, Any]]) -> None:
+        """Stores ordered properties from the latest comparison so ordinal references match spoken/displayed order."""
+        self.compared_properties = [dict(p) for p in (props or []) if isinstance(p, dict)]
+        if self.compared_properties:
+            self.active_reference_context = "comparison"
+        self.last_updated_at = datetime.now(timezone.utc)
+
     def select_property_by_ordinal(self, ordinal: int) -> Optional[Dict[str, Any]]:
         """
-        Selects a property by 1-based index (e.g. 1 for first, 2 for second, 3 for third).
+        Selects a property by 1-based index (e.g. 1 for first, 2 for second, 3 for third, -1 for last)
+        against the latest relevant context (latest comparison if active, otherwise latest recommendations).
         Returns the selected property dict or None if out of bounds.
         """
-        idx = ordinal - 1
-        if 0 <= idx < len(self.recommended_properties):
-            prop = self.recommended_properties[idx]
-            self.selected_property = prop
-            self.last_updated_at = datetime.now(timezone.utc)
+        if self.active_reference_context == "comparison" and self.compared_properties:
+            pool = self.compared_properties
+        else:
+            pool = self.recommended_properties or self.last_search_all_matches
+            if ordinal > len(pool) and len(self.last_search_all_matches) >= ordinal:
+                pool = self.last_search_all_matches
+        if not pool:
+            return None
+        idx = len(pool) - 1 if ordinal == -1 else (ordinal - 1)
+        if 0 <= idx < len(pool):
+            prop = pool[idx]
+            self.set_selected_property(prop, explicit=True)
             return prop
         return None
 
     def select_property_by_id(self, project_id: str) -> Optional[Dict[str, Any]]:
         """Selects a property by Project_ID or matching name across recommended and full search matches."""
-        import re as _re
+        import re
         pid_clean = str(project_id).strip().lower()
-        pid_compact = _re.sub(r"[^a-z0-9]+", "", pid_clean)
-        seen: set[int] = set()
-        candidates: List[Dict[str, Any]] = []
+        pid_compact = re.sub(r"[^a-z0-9]+", "", pid_clean)
+        if not pid_clean:
+            return None
+        # Deduplicate the same project across the visible and complete result lists.
+        candidates: Dict[str, Dict[str, Any]] = {}
         for prop in list(self.recommended_properties) + list(self.last_search_all_matches):
-            if id(prop) not in seen:
-                seen.add(id(prop))
-                candidates.append(prop)
-        for prop in candidates:
             cur_id = str(prop.get("project_id") or prop.get("unit_id") or "").strip().lower()
-            cur_name = str(prop.get("project_name") or prop.get("property_name") or "").strip().lower()
-            cur_compact = _re.sub(r"[^a-z0-9]+", "", cur_name)
-            if (
-                pid_clean == cur_id
-                or pid_clean == cur_name
-                or (pid_clean and pid_clean in cur_name)
-                or (pid_compact and cur_compact and (pid_compact == cur_compact or pid_compact in cur_compact))
-            ):
-                self.selected_property = prop
-                self.last_updated_at = datetime.now(timezone.utc)
-                return prop
-        return None
+            if cur_id:
+                candidates.setdefault(cur_id, prop)
+        def name(prop):
+            return str(prop.get("project_name") or prop.get("property_name") or "").strip().lower()
+        # An exact identifier is authoritative even when another name contains it.
+        exact = candidates.get(pid_clean)
+        if exact is None:
+            exact_names = [p for p in candidates.values() if name(p) == pid_clean or
+                           (pid_compact and re.sub(r"[^a-z0-9]+", "", name(p)) == pid_compact)]
+            if len(exact_names) == 1:
+                exact = exact_names[0]
+            elif len(exact_names) > 1:
+                return None
+        if exact is None:
+            partial = [p for p in candidates.values() if pid_clean in name(p) or
+                       (pid_compact and pid_compact in re.sub(r"[^a-z0-9]+", "", name(p)))]
+            if len(partial) != 1:
+                return None
+            exact = partial[0]
+        self.set_selected_property(exact, explicit=True)
+        return exact
 
     def set_selected_property(self, property_data: Dict[str, Any], explicit: bool = True) -> None:
         """Sets the active focused property for seamless follow-up questions."""
@@ -382,12 +416,26 @@ class SessionState(BaseModel):
                 for k in tracked
                 if after_dump.get(k) not in (None, "", [], {})
             }
+        elif (
+            self.initial_requirements is not None
+            and not self.recovered_initial_requirements
+            and not self.previous_recommended_properties
+            and self.last_search_criteria is None
+        ):
+            # Merge initial fragmented preferences (e.g. "preferably a nearby school") before first search completes
+            for k in ("allowed_bhks", "configuration_type", "desired_nearby_facilities", "budget_max", "desired_amenities"):
+                if after_dump.get(k) not in (None, "", [], {}) and not self.initial_requirements.get(k):
+                    self.initial_requirements[k] = (
+                        str(after_dump[k]) if "Decimal" in type(after_dump[k]).__name__ else after_dump[k]
+                    )
         changed = False
         for k in tracked:
             old_v = before_dump.get(k)
             new_v = after_dump.get(k)
             if old_v != new_v:
                 changed = True
+                if new_v in (None, "", []) and old_v not in (None, "", []):
+                    self.removed_requirements[k] = str(old_v) if "Decimal" in type(old_v).__name__ else old_v
                 self.requirement_history.append({
                     "turn_id": turn_id,
                     "field": k,
@@ -467,6 +515,76 @@ class SessionState(BaseModel):
             parts.append(f"Status: {r.property_status}")
         if r.furnishing:
             parts.append(f"Furnishing: {r.furnishing}")
+        if r.desired_amenities:
+            parts.append(f"Amenities: {', '.join(r.desired_amenities)}")
+        if getattr(r, "desired_nearby_facilities", None):
+            parts.append(f"Nearby: {', '.join(r.desired_nearby_facilities)}")
+        if not parts:
+            return "No active search preferences are currently set."
+        return f"Your current search preferences are: {'; '.join(parts)}."
+
+    def format_previous_requirements_summary(self) -> str:
+        prev = self.previous_search_requirements or {}
+        if not prev:
+            return self.format_historical_memory_summary()
+        parts = []
+        if prev.get("city"):
+            parts.append(f"City: {prev['city']}")
+        if prev.get("property_type") or prev.get("property_category"):
+            parts.append(f"Property: {prev.get('property_type') or prev.get('property_category')}")
+        if prev.get("allowed_bhks"):
+            parts.append(f"BHK: {' or '.join(str(b) for b in prev['allowed_bhks'])} BHK")
+        elif prev.get("configuration_type"):
+            parts.append(f"BHK: {prev['configuration_type']}")
+        if prev.get("max_budget"):
+            parts.append(f"Budget: up to INR {int(float(prev['max_budget'])):,}")
+        if prev.get("nearby_facilities"):
+            parts.append(f"Nearby: {', '.join(prev['nearby_facilities'])}")
+        return f"Your previous search requirements were: {'; '.join(parts)}."
+
+    def format_removed_requirements_summary(self) -> str:
+        removed = self.removed_requirements or {}
+        if not removed:
+            return "No search restrictions have been explicitly removed in this session."
+        items = [f"{k}: {v}" for k, v in removed.items()]
+        return f"The restrictions you removed were: {'; '.join(items)}."
+
+    def format_compared_and_recommended_summary(self, scope: str = "all") -> str:
+        parts = []
+        if scope in ("compared", "all") and self.compared_property_records:
+            names = [p.get("project_name") or p.get("project_id") for p in self.compared_property_records]
+            parts.append(f"Properties compared: {', '.join(names)}.")
+        if scope in ("recommended", "all") and self.recommended_properties:
+            names = [p.get("project_name") or p.get("project_id") for p in self.recommended_properties[:5]]
+            parts.append(f"Recommended properties: {', '.join(names)}.")
+        if scope in ("images", "all") and self.last_image_context:
+            ctx = self.last_image_context
+            cats = ", ".join(c.replace("_", " ") for c in (ctx.get("requested_categories") or []))
+            parts.append(f"Last image request for {ctx.get('project_name') or ctx.get('project_id')}: {cats or 'all'}.")
+        return " ".join(parts).strip() or "No property comparisons or image requests have been recorded yet."
+
+    def restore_original_requirements(self) -> str:
+        init = self.initial_requirements or {}
+        if not init:
+            return "No original requirements are available to restore."
+        self.requirements = ExtractedCustomerRequirements(
+            preferred_city=init.get("preferred_city"),
+            preferred_location=init.get("preferred_location"),
+            property_category=init.get("property_category"),
+            property_type=init.get("property_type"),
+            configuration_type=init.get("configuration_type"),
+            allowed_bhks=list(init.get("allowed_bhks") or []),
+            budget_min=init.get("budget_min"),
+            budget_max=init.get("budget_max"),
+            min_area_sqft=init.get("min_area_sqft"),
+            max_area_sqft=init.get("max_area_sqft"),
+            property_status=init.get("property_status"),
+            furnishing=init.get("furnishing"),
+            desired_amenities=list(init.get("desired_amenities") or []),
+            desired_nearby_facilities=list(init.get("desired_nearby_facilities") or []),
+        )
+        self.criteria_revision += 1
+        return f"Restored your original requirements. {self.format_historical_memory_summary()}"
         if r.desired_nearby_facilities:
             parts.append(f"Nearby: {', '.join(r.desired_nearby_facilities)}")
         if r.desired_amenities:

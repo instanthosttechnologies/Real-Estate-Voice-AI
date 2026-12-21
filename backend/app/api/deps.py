@@ -323,3 +323,55 @@ def get_current_actor(
             detail="Operation not permitted for this account role.",
         )
     return ("staff", user)
+
+
+# Legacy real-estate tables have no durable company namespace. These gates
+# preserve the existing platform lane without granting company accounts access
+# to unscoped reads or mutations. They are not a tenant booking implementation.
+LEGACY_SCOPE_DENIED = "This legacy operation is not available to company-scoped accounts."
+
+
+def _require_platform_staff(user: User) -> User:
+    if user.company_id is not None:
+        raise HTTPException(status_code=403, detail=LEGACY_SCOPE_DENIED)
+    return user
+
+
+def require_platform_role(allowed_roles: list[str]) -> Callable[[User], User]:
+    def platform_role_checker(current_user: User = Depends(require_role(allowed_roles))) -> User:
+        return _require_platform_staff(current_user)
+    return platform_role_checker
+
+
+def _require_platform_customer(customer, db: Session):
+    # Unverified contexts intentionally expose no linked account attributes.
+    # Existing read endpoints still return empty results for these contexts.
+    if not customer.is_verified:
+        return customer
+    if customer.user_id is not None:
+        account = db.execute(select(User.company_id, User.role, User.is_active).where(
+            User.id == customer.user_id)).one_or_none()
+        if account is None or account.role != "customer" or not account.is_active:
+            raise HTTPException(status_code=403, detail="Invalid customer account session.")
+        if account.company_id is not None:
+            raise HTTPException(status_code=403, detail=LEGACY_SCOPE_DENIED)
+    return customer
+
+
+def get_platform_customer(customer=Depends(get_current_customer), db: Session = Depends(get_db)):
+    return _require_platform_customer(customer, db)
+
+
+def get_verified_platform_customer(customer=Depends(get_platform_customer)):
+    if not customer.is_verified:
+        raise HTTPException(status_code=403, detail="Verified customer session required.")
+    return customer
+
+
+def get_platform_actor(actor=Depends(get_current_actor), db: Session = Depends(get_db)):
+    kind, account = actor
+    if kind == "customer":
+        _require_platform_customer(account, db)
+    else:
+        _require_platform_staff(account)
+    return actor

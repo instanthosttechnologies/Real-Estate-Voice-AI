@@ -425,7 +425,7 @@ try {
 
         Write-Host "[START] Starting Development backend on 127.0.0.1:8001..."
         $process = Start-Process -FilePath $pythonExe `
-            -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8001", "--log-level", "info") `
+            -ArgumentList @("-u", "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8001", "--log-level", "info") `
             -WorkingDirectory (Join-Path $root "backend") `
             -RedirectStandardOutput $backendLog `
             -RedirectStandardError $backendErrorLog `

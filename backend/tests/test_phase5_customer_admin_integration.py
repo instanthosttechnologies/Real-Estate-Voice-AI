@@ -126,7 +126,15 @@ def test_phase5_complete_customer_visitor_pass_reschedule_cancel_admin_and_remin
         assert r_cal.json()["total"] == 1
         assert r_cal.json()["items"][0]["visiting_id"] == visiting_id
 
-        # 4. Rescheduling: unauthorized customer blocked (403); past date rejected (409); valid reschedule preserves Visiting ID & updates reminders
+        # 4. Rescheduling: direct customer REST mutation blocked (403); unauthorized customer blocked (403);
+        # past date rejected for Admin (409); valid reschedule preserves Visiting ID & updates reminders
+        r_res_cust = client.put(
+            f"/api/v1/appointments/{appt_id}/reschedule",
+            json={"new_visit_date": (visit_day + timedelta(days=2)).isoformat(), "new_visit_time": "03:00 PM - 04:00 PM"},
+            headers={"Authorization": f"Bearer {tok_a}"},
+        )
+        assert r_res_cust.status_code == 403
+
         r_res_b = client.put(
             f"/api/v1/appointments/{appt_id}/reschedule",
             json={"new_visit_date": (visit_day + timedelta(days=1)).isoformat(), "new_visit_time": "02:00 PM - 03:00 PM"},
@@ -137,7 +145,7 @@ def test_phase5_complete_customer_visitor_pass_reschedule_cancel_admin_and_remin
         r_res_past = client.put(
             f"/api/v1/appointments/{appt_id}/reschedule",
             json={"new_visit_date": (date.today() - timedelta(days=1)).isoformat(), "new_visit_time": "02:00 PM - 03:00 PM"},
-            headers={"Authorization": f"Bearer {tok_a}"},
+            headers={"Authorization": f"Bearer {tok_admin}"},
         )
         assert r_res_past.status_code == 409
 
@@ -145,7 +153,7 @@ def test_phase5_complete_customer_visitor_pass_reschedule_cancel_admin_and_remin
         r_res_ok = client.put(
             f"/api/v1/appointments/{appt_id}/reschedule",
             json={"new_visit_date": new_day.isoformat(), "new_visit_time": "03:00 PM - 04:00 PM", "reschedule_reason": "Schedule shift"},
-            headers={"Authorization": f"Bearer {tok_a}"},
+            headers={"Authorization": f"Bearer {tok_admin}"},
         )
         assert r_res_ok.status_code == 200
         assert r_res_ok.json()["visiting_id"] == visiting_id
@@ -163,13 +171,16 @@ def test_phase5_complete_customer_visitor_pass_reschedule_cancel_admin_and_remin
             d2 = dispatch_due_reminders(db, now_utc=future_now)
             assert d2["delivered_count"] == 0
 
-        # 6. Cancellation: unauthorized blocked (403); authorized sets cancelled & preserves history row
+        # 6. Cancellation: direct customer REST cancellation blocked (403); authorized Admin sets cancelled & preserves history row
+        r_can_cust = client.delete(f"/api/v1/appointments/{appt_id}", headers={"Authorization": f"Bearer {tok_a}"})
+        assert r_can_cust.status_code == 403
+
         r_can_b = client.delete(f"/api/v1/appointments/{appt_id}", headers={"Authorization": f"Bearer {tok_b}"})
         assert r_can_b.status_code == 403
 
-        r_can_a = client.delete(f"/api/v1/appointments/{appt_id}?reason=Plans+changed", headers={"Authorization": f"Bearer {tok_a}"})
-        assert r_can_a.status_code == 200
-        assert r_can_a.json()["booking_status"] == "cancelled"
+        r_can_admin = client.delete(f"/api/v1/appointments/{appt_id}?reason=Plans+changed", headers={"Authorization": f"Bearer {tok_admin}"})
+        assert r_can_admin.status_code == 200
+        assert r_can_admin.json()["booking_status"] == "cancelled"
 
         r_cal_after = client.get("/api/v1/appointments", headers={"Authorization": f"Bearer {tok_admin}"})
         assert r_cal_after.status_code == 200

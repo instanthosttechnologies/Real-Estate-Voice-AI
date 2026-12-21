@@ -8,7 +8,7 @@ from app.services.voice.mock_driver import MockVoiceDriver
 from app.services.voice.orchestrator import VoiceSessionOrchestrator
 
 
-WELCOME = "Welcome! Thank you for being here. I'm your property assistant. How can I help you?"
+WELCOME = "Welcome! I'm your property assistant. How can I help you today?"
 FORBIDDEN = (
     "master real estate dataset",
     "brainmagic_realestate",

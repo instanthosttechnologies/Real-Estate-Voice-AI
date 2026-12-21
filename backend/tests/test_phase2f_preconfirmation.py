@@ -15,6 +15,7 @@ def validate(db, customer_id, project_id="BM-0013", slot="3 PM"):
     context = SimpleNamespace(
         db=db,
         customer_id=customer_id,
+        company_id=None,  # Explicit platform test context.
     )
 
     arguments = {

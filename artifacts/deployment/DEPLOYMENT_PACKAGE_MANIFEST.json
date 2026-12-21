@@ -1,0 +1,14 @@
+{
+  "package_filename": "BrainMagic_RealEstate_Voice_AI_AWS_Final_20261215.zip",
+  "package_path": "D:\\Brain Magic\\RealEstate_Agentic_Voice_AI_Development\\artifacts\\deployment\\BrainMagic_RealEstate_Voice_AI_AWS_Final_20261215.zip",
+  "generated_at_utc": "2026-12-15T06:23:19.322721+00:00",
+  "source_track": "Track A - Stable Client Release (D:\\Brain Magic\\RealEstate_Agentic_Voice_AI)",
+  "size_bytes": 8191026,
+  "size_mb": 7.81,
+  "file_count": 568,
+  "sha256": "280570093a59c5b8a904106a405810afd5b7a75c0e0cd55e19af77deb07dbc8e",
+  "client_excel_sha256": "1f535af19458668a01664bd977b8389fe1199717d7a0cb20400a17f7a2ed1f92",
+  "extracted_verification": "PASS",
+  "secret_scan": "PASS",
+  "required_files_verified": 17
+}

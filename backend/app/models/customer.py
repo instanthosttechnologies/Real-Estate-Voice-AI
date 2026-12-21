@@ -49,7 +49,6 @@ class Customer(Base, TimestampMixin):
 
     phone: Mapped[str] = mapped_column(
         String(50),
-        unique=True,
         index=True,
         nullable=False,
     )

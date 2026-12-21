@@ -523,6 +523,7 @@ def test_voice_orchestrator_dynamic_prompt_and_greeting(db_session, setup_tenant
         driver=mock_driver,
         db=db_session,
         customer_id=uuid.uuid4(),
+        company_id=ctx["comp_auto"].id,
     )
     orch.customer_name = "Alex"
 

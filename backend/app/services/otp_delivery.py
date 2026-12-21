@@ -236,36 +236,43 @@ def send_email_otp(
     destination = _validate_email(email)
     _validate_otp(otp)
 
+    from app.services.branded_email import otp_email_html
+    _send_branded_email(destination, "Your Brainmagic AI verification code",
+        f"Your verification code is {otp}. Valid for 10 minutes. Do not share this code.",
+        otp_email_html(otp, minutes=10))
+
+
+def _send_branded_email(
+    destination: str,
+    subject: str,
+    plain: str,
+    html: str,
+    attachments: list[tuple[str, bytes, str, str]] | None = None,
+) -> None:
+    load_otp_environment()
+    destination = _validate_email(destination)
     smtp_host = _required_env("OTP_SMTP_HOST")
     smtp_user = _required_env("OTP_SMTP_USER")
     smtp_password = _required_env("OTP_SMTP_PASSWORD")
     from_email = _validate_email(_required_env("OTP_SMTP_FROM_EMAIL"))
-
     try:
         smtp_port = int(os.getenv("OTP_SMTP_PORT", "587"))
     except ValueError as exc:
         raise OTPDeliveryError("Invalid SMTP port configuration.") from exc
-
     if smtp_port not in (465, 587):
         raise OTPDeliveryError("Use SMTP port 465 or 587 with TLS.")
-
     message = EmailMessage()
-
-    message["Subject"] = "Your Real Estate AI Verification Code"
+    message["Subject"] = subject
     message["From"] = from_email
     message["To"] = destination
-
-    message.set_content(
-        "Hello,\n\n"
-        "Your Real Estate AI verification code is:\n\n"
-        f"{otp}\n\n"
-        "This code expires in 10 minutes.\n\n"
-        "Do not share this code with anyone.\n"
-        "If you did not request verification, "
-        "you can ignore this email.\n\n"
-        "Real Estate AI Team"
-    )
-
+    message.set_content(plain)
+    message.add_alternative(html, subtype="html")
+    from app.services.branded_email import ASSETS
+    html_part = message.get_payload()[-1]
+    html_part.add_related((ASSETS / "brainmagic-logo.png").read_bytes(), maintype="image", subtype="png", cid="<brainmagic-logo>", disposition="inline")
+    html_part.add_related((ASSETS / "property-banner.jpg").read_bytes(), maintype="image", subtype="jpeg", cid="<brainmagic-property-banner>", disposition="inline")
+    for fname, data, maintype, subtype in attachments or []:
+        message.add_attachment(data, maintype=maintype, subtype=subtype, filename=fname)
     context = ssl.create_default_context()
 
     try:
@@ -305,7 +312,7 @@ def send_email_otp(
         OSError,
         ssl.SSLError,
     ) as exc:
-        raise OTPDeliveryError("Email OTP delivery failed.") from exc
+        raise OTPDeliveryError("Email delivery failed.") from exc
 
 
 # ============================================================

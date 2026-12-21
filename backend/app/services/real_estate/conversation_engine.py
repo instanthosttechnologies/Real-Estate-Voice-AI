@@ -416,12 +416,17 @@ def extract_multi_attribute_requirements(
 
     # 3. BHK (only for non-plot residential)
     bhk_word_map = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5"}
-    if re.search(r"\b(?:any\s+bhk|no\s+bhk\s+preference|flexible\s+on\s+bhk|forget\s+(?:the\s+)?bhk)\b", low):
+    if re.search(
+        r"\b(?:any|no|clear|remove|forget|drop|without|reset|ignore)\b[^.?!]{0,30}\b(?:bhk|bedrooms?|bedroom\s+configuration)\b|"
+        r"\bflexible\s+on\s+bhk\b",
+        low,
+    ):
         if req.configuration_type is not None or req.allowed_bhks:
             req.configuration_type = None
             req.allowed_bhks = []
             _mark_unique(result["updated_fields"], "configuration_type")
         _mark_unique(req.no_preference_fields, "configuration_type")
+        req.requirement_strength["configuration_type"] = "removed"
     else:
         multi_bhk_match = re.search(
             r"\b([1-5]|one|two|three|four|five)\s*(?:or|/|to)\s*([1-5]|one|two|three|four|five)\s*[- ]?(?:bhk|bedrooms?)\b",
@@ -445,13 +450,27 @@ def extract_multi_attribute_requirements(
                     req.allowed_bhks = []
                     _mark_unique(result["updated_fields"], "configuration_type")
 
-    # 4. Budget (explicit, relative "cheaper", or "any budget")
-    if re.search(
-        r"\b(?:any\s+budget|no\s+budget\s+(?:limit|restrictions?|constraints?)|"
-        r"(?:don'?t|do\s+not)\s+have\s+(?:any\s+)?budget\s+(?:restrictions?|limits?|constraints?)|"
-        r"flexible\s+on\s+budget|no\s+preference\s+on\s+budget)\b",
-        low,
-    ):
+    # 4. Budget (explicit positive bounds vs compositional removal/flexibility)
+    budget_probe = re.sub(r"\bcore\b", "crore", raw, flags=re.IGNORECASE)
+    parsed_budget = parse_numeric_budget(budget_probe)
+    has_positive_bound_cue = bool(
+        parsed_budget is not None
+        or re.search(
+            r"\b(?:no\s+more\s+than|not\s+(?:above|more\s+than|over)|at\s+(?:most|least)|between\s+.*\band\b|"
+            r"(?:under|below|within|up\s+to)\s+(?:rs|inr|₹|\d|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred))\b",
+            low,
+        )
+    )
+    has_budget_removal_cue = bool(
+        not has_positive_bound_cue
+        and re.search(
+            r"\b(?:without|remove|clear|forget|drop|reset|ignore|skip|no|any|flexible\s+on|"
+            r"(?:don'?t|do\s+not)\s+(?:have|apply|restrict|use))\b[^.?!]{0,45}\b(?:budget|price)\b|"
+            r"\b(?:budget|price)\b[^.?!]{0,30}\b(?:not\s+important|flexible|no\s+longer|doesn'?t\s+matter|is\s+fine)\b",
+            low,
+        )
+    )
+    if has_budget_removal_cue:
         if req.budget_min is not None:
             _mark_unique(result["updated_fields"], "budget_min")
         if req.budget_max is not None:
@@ -460,11 +479,11 @@ def extract_multi_attribute_requirements(
         req.budget_max = None
         _mark_unique(req.no_preference_fields, "budget_min")
         _mark_unique(req.no_preference_fields, "budget_max")
+        req.requirement_strength["budget_max"] = "removed"
     else:
-        budget_probe = re.sub(r"\bcore\b", "crore", raw, flags=re.IGNORECASE)
-        parsed_budget = parse_numeric_budget(budget_probe)
         if parsed_budget is not None and parsed_budget >= Decimal(100_000):
             req.budget_max = parsed_budget
+            req.requirement_strength["budget_max"] = "mandatory"
             _mark_unique(result["updated_fields"], "budget_max")
         elif re.search(r"\b(?:cheaper|lower budget|less expensive|more affordable)\b", low):
             if req.budget_max is not None:
@@ -503,14 +522,32 @@ def extract_multi_attribute_requirements(
         and not re.search(r"\b(?:show|find|search|need|want|looking\s+for|budget|bhk|book)\b|\b(?:under|below)\s+(?:\d|rs|inr|₹)", low)
     )
     if not is_general_knowledge_question:
-        if re.search(r"\bready[\s-]+to[\s-]+move\b", low):
+        if re.search(
+            r"\b(?:any|no|clear|remove|forget|drop|without|reset|ignore)\b[^.?!]{0,30}\b(?:construction\s+status|possession\s+status|property\s+status|status)\b",
+            low,
+        ):
+            if req.property_status is not None:
+                req.property_status = None
+                _mark_unique(result["updated_fields"], "property_status")
+            _mark_unique(req.no_preference_fields, "property_status")
+            req.requirement_strength["property_status"] = "removed"
+        elif re.search(r"\bready[\s-]+to[\s-]+move\b", low):
             req.property_status = "Ready to Move"
             _mark_unique(result["updated_fields"], "property_status")
         elif re.search(r"\bunder[\s-]+construction\b", low):
             req.property_status = "Under Construction"
             _mark_unique(result["updated_fields"], "property_status")
 
-        if re.search(r"\bfully[\s-]+furnished\b", low):
+        if re.search(
+            r"\b(?:any|no|clear|remove|forget|drop|without|reset|ignore|flexible\s+on)\b[^.?!]{0,30}\bfurnish(?:ing|ed)?\b",
+            low,
+        ):
+            if req.furnishing is not None:
+                req.furnishing = None
+                _mark_unique(result["updated_fields"], "furnishing")
+            _mark_unique(req.no_preference_fields, "furnishing")
+            req.requirement_strength["furnishing"] = "removed"
+        elif re.search(r"\bfully[\s-]+furnished\b", low):
             req.furnishing = "Fully furnished"
             _mark_unique(result["updated_fields"], "furnishing")
         elif re.search(r"\bsemi[\s-]+furnished\b", low):
@@ -520,14 +557,19 @@ def extract_multi_attribute_requirements(
             req.furnishing = "Unfurnished"
             _mark_unique(result["updated_fields"], "furnishing")
 
-    # 7. Amenities add & remove
-    remove_match = re.search(r"\b(?:remove|without|drop|no)\s+(?:the\s+)?(.+?)(?:\s+requirement|\s+amenity|$)", low)
+    # 7. Amenities add, remove & exclude
+    remove_match = re.search(r"\b(?:remove|without|drop|no|exclude)\s+(?:the\s+)?(.+?)(?:\s+requirement|\s+amenity|$)", low)
     if remove_match:
         removed_seg = remove_match.group(1)
+        is_excl = "exclude" in low
         for alias, canonical in AMENITY_ALIASES.items():
-            if alias in removed_seg and canonical in req.desired_amenities:
-                req.desired_amenities.remove(canonical)
-                _mark_unique(result["updated_fields"], "desired_amenities")
+            if alias in removed_seg:
+                if canonical in req.desired_amenities:
+                    req.desired_amenities.remove(canonical)
+                    _mark_unique(result["updated_fields"], "desired_amenities")
+                if is_excl and canonical not in req.excluded_amenities:
+                    req.excluded_amenities.append(canonical)
+                    req.requirement_strength["excluded_amenities"] = "exclude"
 
     for alias in sorted(AMENITY_ALIASES, key=len, reverse=True):
         if re.search(rf"\b{re.escape(alias)}\b", low):
@@ -597,6 +639,10 @@ def extract_multi_attribute_requirements(
         )
         or (getattr(session_state, "selected_property", None) is not None and not has_explicit_search_intent)
     )
+    is_prefer_nearby = bool(re.search(r"\b(?:preferabl(?:y|e)|nice\s+to\s+have|if\s+possible|ideally|optionally)\b", low))
+    is_must_nearby = bool(re.search(r"\b(?:must|mandatory|required|essential)\b", low))
+    keep_other_req = bool(re.search(r"\bkeep\s+(?:my\s+)?other\s+(?:requirements|preferences|filters)\b", low))
+
     if not is_selected_or_list_question:
         has_nearby_cue = bool(
             re.search(
@@ -604,15 +650,36 @@ def extract_multi_attribute_requirements(
                 low,
             )
         )
+        added_nf_this_turn = False
         if has_nearby_cue:
             for alias in sorted(NEARBY_FACILITY_ALIASES, key=len, reverse=True):
                 if re.search(rf"\b{re.escape(alias)}\b", low):
                     canonical_nf = NEARBY_FACILITY_ALIASES[alias]
                     if nf_remove_match and alias in nf_remove_match.group(1):
                         continue
+                    added_nf_this_turn = True
                     if canonical_nf not in req.desired_nearby_facilities:
                         req.desired_nearby_facilities.append(canonical_nf)
                         _mark_unique(result["updated_fields"], "desired_nearby_facilities")
+                    if is_prefer_nearby and not is_must_nearby:
+                        if canonical_nf not in req.optional_nearby_facilities:
+                            req.optional_nearby_facilities.append(canonical_nf)
+                        req.requirement_strength["desired_nearby_facilities"] = "prefer"
+                    else:
+                        if canonical_nf in req.optional_nearby_facilities:
+                            req.optional_nearby_facilities.remove(canonical_nf)
+                        req.requirement_strength["desired_nearby_facilities"] = "mandatory"
+
+        # An optional ("preferably") nearby preference should not silently block a new city/category pivot
+        if (
+            not added_nf_this_turn
+            and not keep_other_req
+            and req.requirement_strength.get("desired_nearby_facilities") == "prefer"
+            and any(f in result["updated_fields"] for f in ("preferred_city", "property_category", "property_type"))
+            and req.desired_nearby_facilities
+        ):
+            req.desired_nearby_facilities = []
+            _mark_unique(result["updated_fields"], "desired_nearby_facilities")
 
 
     # PHASE10_EXPLICIT_FILTER_RESET

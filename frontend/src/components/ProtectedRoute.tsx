@@ -8,17 +8,25 @@ import { ShieldAlert } from "lucide-react";
 interface ProtectedRouteProps {
   children: React.ReactNode;
   allowedRoles: ("customer" | "admin" | "super_owner")[];
+  requireVerifiedCustomer?: boolean;
 }
 
-export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
+export function ProtectedRoute({ children, allowedRoles, requireVerifiedCustomer = true }: ProtectedRouteProps) {
   const { session, isLoading } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
     if (!isLoading && !session) {
-      router.push("/login");
+      const loginTarget = allowedRoles.includes("customer")
+        ? "/"
+        : allowedRoles.length === 1 && allowedRoles[0] === "super_owner"
+        ? "/super-owner/login"
+        : "/admin/login";
+      router.push(loginTarget);
+    } else if (!isLoading && session && requireVerifiedCustomer && session.role === "customer" && session.isVerified !== true) {
+      router.push(session.otpExpiresAt ? "/verify-otp" : "/");
     }
-  }, [session, isLoading, router]);
+  }, [session, isLoading, router, requireVerifiedCustomer, allowedRoles]);
 
   if (isLoading) {
     return (
@@ -32,6 +40,10 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
   }
 
   if (!session) {
+    return null;
+  }
+
+  if (requireVerifiedCustomer && session.role === "customer" && session.isVerified !== true) {
     return null;
   }
 

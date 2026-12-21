@@ -593,7 +593,11 @@ def book_appointment(
         or (details.get("full_address") if details else None)
         or (f"{details.get('locality')}, {resolved_city}" if details and details.get("locality") else resolved_city)
     )
-    resolved_agent = assigned_agent or (details.get("developer_name") if details and details.get("developer_name") else None) or "Senior Property Advisor"
+    raw_agent = str(assigned_agent or "").strip()
+    if raw_agent.lower() in {"", "senior sales advisor", "senior property advisor", "unassigned", "none", "null"}:
+        resolved_agent = None
+    else:
+        resolved_agent = raw_agent
     canon_time = normalize_visit_time_slot(visit_time)
 
     # Serialize check and write operations.

@@ -1,0 +1,331 @@
+id,kind,utterance,expected,actual,passed
+P102-001,search,List available ready to move apartment properties in Bengaluru.,"[""BM-0006"", ""BM-0013"", ""BM-0022"", ""BM-0029"", ""BM-0038"", ""BM-0054"", ""BM-0061"", ""BM-0068"", ""BM-0077"", ""BM-0084"", ""BM-0086"", ""BM-0093""]","[""BM-0006"", ""BM-0013"", ""BM-0022"", ""BM-0029"", ""BM-0038"", ""BM-0054"", ""BM-0061"", ""BM-0068"", ""BM-0077"", ""BM-0084"", ""BM-0086"", ""BM-0093""]",True
+P102-002,search,List available apartment properties in Chennai.,"[""BM-0001"", ""BM-0008"", ""BM-0015"", ""BM-0024"", ""BM-0031"", ""BM-0040"", ""BM-0047"", ""BM-0056"", ""BM-0063"", ""BM-0072"", ""BM-0079"", ""BM-0088"", ""BM-0095"", ""BM-0122""]","[""BM-0001"", ""BM-0008"", ""BM-0015"", ""BM-0024"", ""BM-0031"", ""BM-0040"", ""BM-0047"", ""BM-0056"", ""BM-0063"", ""BM-0072"", ""BM-0079"", ""BM-0088"", ""BM-0095"", ""BM-0122""]",True
+P102-003,search,List available apartment properties in Coimbatore.,"[""BM-0002"", ""BM-0009"", ""BM-0016"", ""BM-0018"", ""BM-0025"", ""BM-0032"", ""BM-0041"", ""BM-0048"", ""BM-0057"", ""BM-0064"", ""BM-0073"", ""BM-0080"", ""BM-0089"", ""BM-0096"", ""BM-0131""]","[""BM-0002"", ""BM-0009"", ""BM-0016"", ""BM-0018"", ""BM-0025"", ""BM-0032"", ""BM-0041"", ""BM-0048"", ""BM-0057"", ""BM-0064"", ""BM-0073"", ""BM-0080"", ""BM-0089"", ""BM-0096"", ""BM-0131""]",True
+P102-004,search,List available under construction apartment properties in Hyderabad.,"[""BM-0020"", ""BM-0050"", ""BM-0075""]","[""BM-0020"", ""BM-0050"", ""BM-0075""]",True
+P102-005,search,List available apartment properties in Mumbai.,"[""BM-0005"", ""BM-0012"", ""BM-0021"", ""BM-0028"", ""BM-0037"", ""BM-0044"", ""BM-0051"", ""BM-0053"", ""BM-0060"", ""BM-0067"", ""BM-0069"", ""BM-0076"", ""BM-0083"", ""BM-0092"", ""BM-0099"", ""BM-0158""]","[""BM-0005"", ""BM-0012"", ""BM-0021"", ""BM-0028"", ""BM-0037"", ""BM-0044"", ""BM-0051"", ""BM-0053"", ""BM-0060"", ""BM-0067"", ""BM-0069"", ""BM-0076"", ""BM-0083"", ""BM-0092"", ""BM-0099"", ""BM-0158""]",True
+P102-006,search,List available apartment properties in New Delhi.,"[""BM-0003"", ""BM-0010"", ""BM-0017"", ""BM-0019"", ""BM-0026"", ""BM-0033"", ""BM-0035"", ""BM-0042"", ""BM-0049"", ""BM-0058"", ""BM-0065"", ""BM-0074"", ""BM-0081"", ""BM-0090"", ""BM-0097"", ""BM-0154""]","[""BM-0003"", ""BM-0010"", ""BM-0017"", ""BM-0019"", ""BM-0026"", ""BM-0033"", ""BM-0035"", ""BM-0042"", ""BM-0049"", ""BM-0058"", ""BM-0065"", ""BM-0074"", ""BM-0081"", ""BM-0090"", ""BM-0097"", ""BM-0154""]",True
+P102-007,search,List available ready to move apartment properties in Pune.,"[""BM-0007"", ""BM-0014"", ""BM-0023"", ""BM-0039"", ""BM-0046"", ""BM-0062"", ""BM-0071"", ""BM-0078"", ""BM-0087"", ""BM-0094"", ""BM-0134"", ""BM-0162""]","[""BM-0007"", ""BM-0014"", ""BM-0023"", ""BM-0039"", ""BM-0046"", ""BM-0062"", ""BM-0071"", ""BM-0078"", ""BM-0087"", ""BM-0094"", ""BM-0134"", ""BM-0162""]",True
+P102-008,search,List available villa properties in Bengaluru.,"[""BM-0102"", ""BM-0107"", ""BM-0112"", ""BM-0117"", ""BM-0153""]","[""BM-0102"", ""BM-0107"", ""BM-0112"", ""BM-0117""]",False
+P102-009,search,List available villa properties in Chennai.,"[""BM-0101"", ""BM-0106"", ""BM-0111"", ""BM-0116"", ""BM-0157""]","[""BM-0101"", ""BM-0106"", ""BM-0111"", ""BM-0116""]",False
+P102-010,search,List available under construction villa properties in Coimbatore.,[],[],True
+P102-011,search,List available villa properties in Hyderabad.,"[""BM-0103"", ""BM-0108"", ""BM-0113"", ""BM-0118""]","[""BM-0103"", ""BM-0108"", ""BM-0113"", ""BM-0118""]",True
+P102-012,search,List available villa properties in Mumbai.,"[""BM-0110"", ""BM-0120""]","[""BM-0110"", ""BM-0120""]",True
+P102-013,search,List available ready to move villa properties in New Delhi.,"[""BM-0109"", ""BM-0119""]","[""BM-0109"", ""BM-0119""]",True
+P102-014,search,List available villa properties in Pune.,"[""BM-0105"", ""BM-0115""]","[""BM-0105"", ""BM-0115""]",True
+P102-015,search,List available residential plots properties in Bengaluru.,[],"[""BM-0153""]",False
+P102-016,search,List available under construction residential plots properties in Chennai.,[],[],True
+P102-017,search,List available residential plots properties in Coimbatore.,"[""BM-0159""]","[""BM-0159""]",True
+P102-018,search,List available residential plots properties in Hyderabad.,"[""BM-0163""]","[""BM-0163"", ""BM-0183"", ""BM-0187"", ""BM-0191"", ""BM-0195"", ""BM-0199""]",False
+P102-019,search,List available ready to move residential plots properties in Mumbai.,[],[],True
+P102-020,search,List available residential plots properties in New Delhi.,[],"[""BM-0161""]",False
+P102-021,search,List available residential plots properties in Pune.,"[""BM-0155""]","[""BM-0155""]",True
+P102-022,search,List available under construction office building properties in Bengaluru.,[],[],True
+P102-023,search,List available office building properties in Chennai.,"[""BM-0136"", ""BM-0171""]","[""BM-0136"", ""BM-0171"", ""BM-0178""]",False
+P102-024,search,List available office building properties in Coimbatore.,"[""BM-0145""]","[""BM-0138"", ""BM-0145"", ""BM-0166""]",False
+P102-025,search,List available ready to move office building properties in Hyderabad.,"[""BM-0142""]","[""BM-0142""]",True
+P102-026,search,List available office building properties in Mumbai.,"[""BM-0179""]","[""BM-0144"", ""BM-0179""]",False
+P102-027,search,List available office building properties in New Delhi.,"[""BM-0175""]","[""BM-0175"", ""BM-0182""]",False
+P102-028,search,List available under construction office building properties in Pune.,[],[],True
+P102-029,search,List available retail mall properties in Bengaluru.,"[""BM-0125"", ""BM-0139""]",[],False
+P102-030,search,List available retail mall properties in Chennai.,"[""BM-0122"", ""BM-0136"", ""BM-0164""]","[""BM-0164""]",False
+P102-031,search,List available ready to move retail mall properties in Coimbatore.,"[""BM-0131""]",[],False
+P102-032,search,List available retail mall properties in Hyderabad.,"[""BM-0128"", ""BM-0142""]",[],False
+P102-033,search,List available retail mall properties in Mumbai.,"[""BM-0172""]","[""BM-0172""]",True
+P102-034,search,List available under construction retail mall properties in New Delhi.,[],[],True
+P102-035,search,List available retail mall properties in Pune.,"[""BM-0134"", ""BM-0176""]","[""BM-0176""]",False
+P102-036,search,List available warehouse park properties in Bengaluru.,"[""BM-0186"", ""BM-0190"", ""BM-0194"", ""BM-0198""]","[""BM-0186"", ""BM-0190"", ""BM-0194"", ""BM-0198""]",True
+P102-037,search,List available ready to move warehouse park properties in Chennai.,[],"[""BM-0149""]",False
+P102-038,search,List available warehouse park properties in Coimbatore.,[],[],True
+P102-039,search,List available warehouse park properties in Hyderabad.,[],"[""BM-0147""]",False
+P102-040,search,List available under construction warehouse park properties in Mumbai.,[],[],True
+P102-041,search,List available warehouse park properties in New Delhi.,[],[],True
+P102-042,search,List available warehouse park properties in Pune.,"[""BM-0184"", ""BM-0188"", ""BM-0192"", ""BM-0196"", ""BM-0200""]","[""BM-0184"", ""BM-0188"", ""BM-0192"", ""BM-0196"", ""BM-0200""]",True
+P102-043,search,List available ready to move industrial sheds properties in Bengaluru.,[],"[""BM-0146""]",False
+P102-044,search,List available industrial sheds properties in Chennai.,"[""BM-0185"", ""BM-0189"", ""BM-0193"", ""BM-0197""]","[""BM-0149"", ""BM-0185"", ""BM-0189"", ""BM-0193"", ""BM-0197""]",False
+P102-045,search,List available industrial sheds properties in Coimbatore.,[],[],True
+P102-046,search,List available under construction industrial sheds properties in Hyderabad.,[],[],True
+P102-047,search,List available industrial sheds properties in Mumbai.,[],[],True
+P102-048,search,List available industrial sheds properties in New Delhi.,[],[],True
+P102-049,search,List available ready to move industrial sheds properties in Pune.,[],"[""BM-0148""]",False
+P102-050,search,List available apartment properties in Bengaluru.,"[""BM-0006"", ""BM-0013"", ""BM-0022"", ""BM-0029"", ""BM-0038"", ""BM-0045"", ""BM-0054"", ""BM-0061"", ""BM-0068"", ""BM-0070"", ""BM-0077"", ""BM-0084"", ""BM-0086"", ""BM-0093"", ""BM-0100"", ""BM-0125""]","[""BM-0006"", ""BM-0013"", ""BM-0022"", ""BM-0029"", ""BM-0038"", ""BM-0045"", ""BM-0054"", ""BM-0061"", ""BM-0068"", ""BM-0070"", ""BM-0077"", ""BM-0084"", ""BM-0086"", ""BM-0093"", ""BM-0100"", ""BM-0125""]",True
+P102-051,search,List available apartment properties in Chennai.,"[""BM-0001"", ""BM-0008"", ""BM-0015"", ""BM-0024"", ""BM-0031"", ""BM-0040"", ""BM-0047"", ""BM-0056"", ""BM-0063"", ""BM-0072"", ""BM-0079"", ""BM-0088"", ""BM-0095"", ""BM-0122""]","[""BM-0001"", ""BM-0008"", ""BM-0015"", ""BM-0024"", ""BM-0031"", ""BM-0040"", ""BM-0047"", ""BM-0056"", ""BM-0063"", ""BM-0072"", ""BM-0079"", ""BM-0088"", ""BM-0095"", ""BM-0122""]",True
+P102-052,search,List available under construction apartment properties in Coimbatore.,"[""BM-0025"", ""BM-0080""]","[""BM-0025"", ""BM-0080""]",True
+P102-053,search,List available apartment properties in Hyderabad.,"[""BM-0004"", ""BM-0011"", ""BM-0020"", ""BM-0027"", ""BM-0034"", ""BM-0036"", ""BM-0043"", ""BM-0050"", ""BM-0052"", ""BM-0059"", ""BM-0066"", ""BM-0075"", ""BM-0082"", ""BM-0091"", ""BM-0098"", ""BM-0128""]","[""BM-0004"", ""BM-0011"", ""BM-0020"", ""BM-0027"", ""BM-0034"", ""BM-0036"", ""BM-0043"", ""BM-0050"", ""BM-0052"", ""BM-0059"", ""BM-0066"", ""BM-0075"", ""BM-0082"", ""BM-0091"", ""BM-0098"", ""BM-0128""]",True
+P102-054,search,List available apartment properties in Mumbai.,"[""BM-0005"", ""BM-0012"", ""BM-0021"", ""BM-0028"", ""BM-0037"", ""BM-0044"", ""BM-0051"", ""BM-0053"", ""BM-0060"", ""BM-0067"", ""BM-0069"", ""BM-0076"", ""BM-0083"", ""BM-0092"", ""BM-0099"", ""BM-0158""]","[""BM-0005"", ""BM-0012"", ""BM-0021"", ""BM-0028"", ""BM-0037"", ""BM-0044"", ""BM-0051"", ""BM-0053"", ""BM-0060"", ""BM-0067"", ""BM-0069"", ""BM-0076"", ""BM-0083"", ""BM-0092"", ""BM-0099"", ""BM-0158""]",True
+P102-055,search,List available ready to move apartment properties in New Delhi.,"[""BM-0003"", ""BM-0017"", ""BM-0019"", ""BM-0026"", ""BM-0033"", ""BM-0042"", ""BM-0049"", ""BM-0058"", ""BM-0074"", ""BM-0081"", ""BM-0097"", ""BM-0154""]","[""BM-0003"", ""BM-0017"", ""BM-0019"", ""BM-0026"", ""BM-0033"", ""BM-0042"", ""BM-0049"", ""BM-0058"", ""BM-0074"", ""BM-0081"", ""BM-0097"", ""BM-0154""]",True
+P102-056,search,List available apartment properties in Pune.,"[""BM-0007"", ""BM-0014"", ""BM-0023"", ""BM-0030"", ""BM-0039"", ""BM-0046"", ""BM-0055"", ""BM-0062"", ""BM-0071"", ""BM-0078"", ""BM-0085"", ""BM-0087"", ""BM-0094"", ""BM-0134"", ""BM-0162""]","[""BM-0007"", ""BM-0014"", ""BM-0023"", ""BM-0030"", ""BM-0039"", ""BM-0046"", ""BM-0055"", ""BM-0062"", ""BM-0071"", ""BM-0078"", ""BM-0085"", ""BM-0087"", ""BM-0094"", ""BM-0134"", ""BM-0162""]",True
+P102-057,search,List available villa properties in Bengaluru.,"[""BM-0102"", ""BM-0107"", ""BM-0112"", ""BM-0117"", ""BM-0153""]","[""BM-0102"", ""BM-0107"", ""BM-0112"", ""BM-0117""]",False
+P102-058,search,List available under construction villa properties in Chennai.,[],[],True
+P102-059,search,List available villa properties in Coimbatore.,"[""BM-0104"", ""BM-0114""]","[""BM-0104"", ""BM-0114""]",True
+P102-060,search,List available villa properties in Hyderabad.,"[""BM-0103"", ""BM-0108"", ""BM-0113"", ""BM-0118""]","[""BM-0103"", ""BM-0108"", ""BM-0113"", ""BM-0118""]",True
+P102-061,search,List available ready to move villa properties in Mumbai.,[],[],True
+P102-062,search,List available villa properties in New Delhi.,"[""BM-0109"", ""BM-0119"", ""BM-0161""]","[""BM-0109"", ""BM-0119""]",False
+P102-063,search,List available villa properties in Pune.,"[""BM-0105"", ""BM-0115""]","[""BM-0105"", ""BM-0115""]",True
+P102-064,search,List available under construction residential plots properties in Bengaluru.,[],[],True
+P102-065,search,List available residential plots properties in Chennai.,[],"[""BM-0157""]",False
+P102-066,search,List available residential plots properties in Coimbatore.,"[""BM-0159""]","[""BM-0159""]",True
+P102-067,search,List available ready to move residential plots properties in Hyderabad.,[],[],True
+P102-068,search,List available residential plots properties in Mumbai.,"[""BM-0151""]","[""BM-0151""]",True
+P102-069,search,List available residential plots properties in New Delhi.,[],"[""BM-0161""]",False
+P102-070,search,List available under construction residential plots properties in Pune.,[],[],True
+P102-071,search,List available office building properties in Bengaluru.,"[""BM-0139"", ""BM-0167""]","[""BM-0139"", ""BM-0167"", ""BM-0174""]",False
+P102-072,search,List available office building properties in Chennai.,"[""BM-0136"", ""BM-0171""]","[""BM-0136"", ""BM-0171"", ""BM-0178""]",False
+P102-073,search,List available ready to move office building properties in Coimbatore.,[],"[""BM-0138"", ""BM-0166""]",False
+P102-074,search,List available office building properties in Hyderabad.,"[""BM-0142""]","[""BM-0135"", ""BM-0142"", ""BM-0170""]",False
+P102-075,search,List available office building properties in Mumbai.,"[""BM-0179""]","[""BM-0144"", ""BM-0179""]",False
+P102-076,search,List available under construction office building properties in New Delhi.,"[""BM-0175""]","[""BM-0175""]",True
+P102-077,search,List available office building properties in Pune.,[],"[""BM-0141""]",False
+P102-078,search,List available retail mall properties in Bengaluru.,"[""BM-0125"", ""BM-0139""]",[],False
+P102-079,search,List available ready to move retail mall properties in Chennai.,"[""BM-0122"", ""BM-0136"", ""BM-0164""]","[""BM-0164""]",False
+P102-080,search,List available retail mall properties in Coimbatore.,"[""BM-0131"", ""BM-0145"", ""BM-0180""]","[""BM-0180""]",False
+P102-081,search,List available retail mall properties in Hyderabad.,"[""BM-0128"", ""BM-0142""]",[],False
+P102-082,search,List available under construction retail mall properties in Mumbai.,[],[],True
+P102-083,search,List available retail mall properties in New Delhi.,"[""BM-0168""]","[""BM-0168""]",True
+P102-084,search,List available retail mall properties in Pune.,"[""BM-0134"", ""BM-0176""]","[""BM-0176""]",False
+P102-085,search,List available ready to move warehouse park properties in Bengaluru.,"[""BM-0186"", ""BM-0194"", ""BM-0198""]","[""BM-0186"", ""BM-0194"", ""BM-0198""]",True
+P102-086,search,List available warehouse park properties in Chennai.,[],"[""BM-0149""]",False
+P102-087,search,List available warehouse park properties in Coimbatore.,[],[],True
+P102-088,search,List available under construction warehouse park properties in Hyderabad.,[],[],True
+P102-089,search,List available warehouse park properties in Mumbai.,[],[],True
+P102-090,search,List available warehouse park properties in New Delhi.,[],[],True
+P102-091,details,How much does Verdant District cost and what is its furnishing status?,BM-0126,BM-0126,True
+P102-092,details,Is Rosewood Court still under construction or ready to move?,BM-0073,BM-0073,True
+P102-093,details,"Give me the area, pricing, advantages and limitations for Skylark Business Park 173.",BM-0173,BM-0173,True
+P102-094,details,How much does Cedarbrook District cost and what is its furnishing status?,BM-0141,BM-0141,True
+P102-095,details,Is Sapphire Business Park still under construction or ready to move?,BM-0163,BM-0163,True
+P102-096,details,"Give me the area, pricing, advantages and limitations for Oakstone Villa Estates.",BM-0119,BM-0119,True
+P102-097,details,How much does Brookfield Point cost and what is its furnishing status?,BM-0006,BM-0006,True
+P102-098,details,Is Stonebridge Hub still under construction or ready to move?,BM-0132,BM-0132,True
+P102-099,details,"Give me the area, pricing, advantages and limitations for Orchard Hub 187.",BM-0187,BM-0187,True
+P102-100,details,How much does Verdant Point cost and what is its furnishing status?,BM-0085,BM-0085,True
+P102-101,details,Is Oakstone Gardens still under construction or ready to move?,BM-0008,BM-0008,True
+P102-102,details,"Give me the area, pricing, advantages and limitations for Westbrook Villas.",BM-0112,BM-0112,True
+P102-103,details,How much does Aster Business Park cost and what is its furnishing status?,BM-0133,BM-0133,True
+P102-104,details,Is Palm Meadows still under construction or ready to move?,BM-0053,BM-0053,True
+P102-105,details,"Give me the area, pricing, advantages and limitations for Everbloom Business Park 178.",BM-0178,BM-0178,True
+P102-106,details,How much does Sterling Haven cost and what is its furnishing status?,BM-0080,BM-0080,True
+P102-107,details,Is Orchard Hub still under construction or ready to move?,BM-0137,BM-0137,True
+P102-108,details,"Give me the area, pricing, advantages and limitations for Northgate Terraces.",BM-0086,BM-0086,True
+P102-109,details,How much does Cobalt Enclave cost and what is its furnishing status?,BM-0052,BM-0052,True
+P102-110,details,Is Meridian Green City still under construction or ready to move?,BM-0139,BM-0139,True
+P102-111,details,"Give me the area, pricing, advantages and limitations for Emerald Residences.",BM-0076,BM-0076,True
+P102-112,details,How much does Goldleaf Hub cost and what is its furnishing status?,BM-0162,BM-0162,True
+P102-113,details,Is Springvale Integrated Park still under construction or ready to move?,BM-0170,BM-0170,True
+P102-114,details,"Give me the area, pricing, advantages and limitations for Grandview Garden Villas.",BM-0110,BM-0110,True
+P102-115,details,How much does Summit Green City 179 cost and what is its furnishing status?,BM-0179,BM-0179,True
+P102-116,details,Is Southpoint Green City still under construction or ready to move?,BM-0154,BM-0154,True
+P102-117,details,"Give me the area, pricing, advantages and limitations for Opal Enclave.",BM-0033,BM-0033,True
+P102-118,details,How much does Evergreen Woods cost and what is its furnishing status?,BM-0059,BM-0059,True
+P102-119,details,Is Silverpine Integrated Park still under construction or ready to move?,BM-0130,BM-0130,True
+P102-120,details,"Give me the area, pricing, advantages and limitations for Palm Green City 194.",BM-0194,BM-0194,True
+P102-121,details,How much does Pearl Gardens cost and what is its furnishing status?,BM-0090,BM-0090,True
+P102-122,details,Is Westbrook Haven still under construction or ready to move?,BM-0001,BM-0001,True
+P102-123,details,"Give me the area, pricing, advantages and limitations for Stonebridge Avenue.",BM-0091,BM-0091,True
+P102-124,details,How much does Verdant Residences cost and what is its furnishing status?,BM-0035,BM-0035,True
+P102-125,details,Is Summit Green City still under construction or ready to move?,BM-0129,BM-0129,True
+P102-126,details,"Give me the area, pricing, advantages and limitations for Dawnridge Business Park.",BM-0148,BM-0148,True
+P102-127,details,How much does Coral Villas cost and what is its furnishing status?,BM-0104,BM-0104,True
+P102-128,details,Is Pearl Woods still under construction or ready to move?,BM-0040,BM-0040,True
+P102-129,details,"Give me the area, pricing, advantages and limitations for Coral Green City 184.",BM-0184,BM-0184,True
+P102-130,details,How much does Lakefront Integrated Park 185 cost and what is its furnishing status?,BM-0185,BM-0185,True
+P102-131,details,Is Silverpine Integrated Park 180 still under construction or ready to move?,BM-0180,BM-0180,True
+P102-132,details,"Give me the area, pricing, advantages and limitations for Harbor District.",BM-0156,BM-0156,True
+P102-133,details,How much does Stonebridge Residency cost and what is its furnishing status?,BM-0041,BM-0041,True
+P102-134,details,Is Oakstone Green City still under construction or ready to move?,BM-0149,BM-0149,True
+P102-135,details,"Give me the area, pricing, advantages and limitations for Cloudnine Heights.",BM-0019,BM-0019,True
+P102-136,images,Show me how the building looks from outside at Meridian Terraces.,"{""pid"": ""BM-0048"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0048"", ""filter"": ""EXTERIOR""}",True
+P102-137,images,Can I see what it looks like inside Emerald Residences?,"{""pid"": ""BM-0076"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0076"", ""filter"": ""INTERIOR""}",True
+P102-138,images,Let me have a look at the front of the building for Stonebridge Hub 182.,"{""pid"": ""BM-0182"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0182"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-139,images,Share some outside and inside pictures of Sterling Gardens.,"{""pid"": ""BM-0030"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0030"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-140,images,Show me the facilities available inside the community of Rosewood Green City.,"{""pid"": ""BM-0164"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0164"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-141,images,Show me how the building looks from outside at Silverpine Integrated Park.,"{""pid"": ""BM-0130"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0130"", ""filter"": ""EXTERIOR""}",True
+P102-142,images,Can I see what it looks like inside Cobalt Estate?,"{""pid"": ""BM-0002"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0002"", ""filter"": ""INTERIOR""}",True
+P102-143,images,Let me have a look at the front of the building for Maplewood Avenue.,"{""pid"": ""BM-0012"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0012"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-144,images,Share some outside and inside pictures of Olive District.,"{""pid"": ""BM-0146"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0146"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-145,images,Show me the facilities available inside the community of Silverpine Integrated Park 180.,"{""pid"": ""BM-0180"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0180"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-146,images,Show me how the building looks from outside at Lakefront Integrated Park.,"{""pid"": ""BM-0135"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0135"", ""filter"": ""EXTERIOR""}",True
+P102-147,images,Can I see what it looks like inside Parkside Grande?,"{""pid"": ""BM-0045"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0045"", ""filter"": ""INTERIOR""}",True
+P102-148,images,Let me have a look at the front of the building for Azure Court.,"{""pid"": ""BM-0054"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0054"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-149,images,Share some outside and inside pictures of Bluecrest Crest.,"{""pid"": ""BM-0070"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0070"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-150,images,Show me the facilities available inside the community of Evergreen Integrated Park.,"{""pid"": ""BM-0150"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0150"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-151,images,Show me how the building looks from outside at Aster Haven.,"{""pid"": ""BM-0042"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0042"", ""filter"": ""EXTERIOR""}",True
+P102-152,images,Can I see what it looks like inside Coral Green City 184?,"{""pid"": ""BM-0184"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0184"", ""filter"": ""INTERIOR""}",True
+P102-153,images,Let me have a look at the front of the building for Aster Business Park.,"{""pid"": ""BM-0133"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0133"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-154,images,Share some outside and inside pictures of Olive Vista.,"{""pid"": ""BM-0055"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0055"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-155,images,Show me the facilities available inside the community of Cloudnine Heights.,"{""pid"": ""BM-0019"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0019"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-156,images,Show me how the building looks from outside at Amberfield Point.,"{""pid"": ""BM-0066"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0066"", ""filter"": ""EXTERIOR""}",True
+P102-157,images,Can I see what it looks like inside Grandview Integrated Park 190?,"{""pid"": ""BM-0190"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0190"", ""filter"": ""INTERIOR""}",True
+P102-158,images,Let me have a look at the front of the building for Westbrook Hub.,"{""pid"": ""BM-0142"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0142"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-159,images,Share some outside and inside pictures of Azure Integrated Park 195.,"{""pid"": ""BM-0195"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0195"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-160,images,Show me the facilities available inside the community of Grandview Garden Villas.,"{""pid"": ""BM-0110"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0110"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-161,images,Show me how the building looks from outside at Bluecrest Haven.,"{""pid"": ""BM-0020"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0020"", ""filter"": ""EXTERIOR""}",True
+P102-162,images,Can I see what it looks like inside Evergreen Park?,"{""pid"": ""BM-0009"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0009"", ""filter"": ""INTERIOR""}",True
+P102-163,images,Let me have a look at the front of the building for Summit Heights.,"{""pid"": ""BM-0038"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0038"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-164,images,Share some outside and inside pictures of Olive District 196.,"{""pid"": ""BM-0196"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0196"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-165,images,Show me the facilities available inside the community of Horizon Terraces.,"{""pid"": ""BM-0067"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0067"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-166,images,Show me how the building looks from outside at Lakefront Meadows.,"{""pid"": ""BM-0094"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0094"", ""filter"": ""EXTERIOR""}",True
+P102-167,images,Can I see what it looks like inside Meridian Green City?,"{""pid"": ""BM-0139"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0139"", ""filter"": ""INTERIOR""}",True
+P102-168,images,Let me have a look at the front of the building for Rosewood Grande.,"{""pid"": ""BM-0023"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0023"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-169,images,Share some outside and inside pictures of Cedarbrook District.,"{""pid"": ""BM-0141"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0141"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-170,images,Show me the facilities available inside the community of Parkside Residences.,"{""pid"": ""BM-0095"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0095"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-171,images,Show me how the building looks from outside at Skylark Business Park 173.,"{""pid"": ""BM-0173"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0173"", ""filter"": ""EXTERIOR""}",True
+P102-172,images,Can I see what it looks like inside Coral Villas?,"{""pid"": ""BM-0104"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0104"", ""filter"": ""INTERIOR""}",True
+P102-173,images,Let me have a look at the front of the building for Northgate Hub.,"{""pid"": ""BM-0127"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0127"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-174,images,Share some outside and inside pictures of Crescent Living.,"{""pid"": ""BM-0097"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0097"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-175,images,Show me the facilities available inside the community of Marina Gardens.,"{""pid"": ""BM-0068"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0068"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-176,images,Show me how the building looks from outside at Westbrook Hub 192.,"{""pid"": ""BM-0192"", ""filter"": ""EXTERIOR""}","{""pid"": ""BM-0192"", ""filter"": ""EXTERIOR""}",True
+P102-177,images,Can I see what it looks like inside Sapphire Business Park?,"{""pid"": ""BM-0163"", ""filter"": ""INTERIOR""}","{""pid"": ""BM-0163"", ""filter"": ""INTERIOR""}",True
+P102-178,images,Let me have a look at the front of the building for Clearwater Integrated Park 175.,"{""pid"": ""BM-0175"", ""filter"": ""FRONT_ELEVATION""}","{""pid"": ""BM-0175"", ""filter"": ""FRONT_ELEVATION""}",True
+P102-179,images,Share some outside and inside pictures of Meadow Hub.,"{""pid"": ""BM-0152"", ""filter"": ""EXTERIOR_AND_INTERIOR""}","{""pid"": ""BM-0152"", ""filter"": ""EXTERIOR_AND_INTERIOR""}",True
+P102-180,images,Show me the facilities available inside the community of Clearwater Meadows.,"{""pid"": ""BM-0034"", ""filter"": ""AMENITIES""}","{""pid"": ""BM-0034"", ""filter"": ""INTERIOR_AND_AMENITIES""}",False
+P102-181,nearby,How close is the nearest metro to Olive Vista?,BM-0055,BM-0055,True
+P102-182,nearby,What educational and medical facilities are near Brookfield Hub 197?,BM-0197,BM-0197,True
+P102-183,nearby,Is public transportation easily accessible from Palm Residency?,BM-0003,BM-0003,True
+P102-184,nearby,How close is the nearest metro to Cedarbrook Avenue?,BM-0050,BM-0050,True
+P102-185,nearby,What educational and medical facilities are near Clearwater Integrated Park?,BM-0125,BM-0125,True
+P102-186,nearby,Is public transportation easily accessible from Orchard Hub?,BM-0137,BM-0137,True
+P102-187,nearby,How close is the nearest metro to Coral Green City 184?,BM-0184,BM-0184,True
+P102-188,nearby,What educational and medical facilities are near Amberfield Hub?,BM-0157,BM-0157,True
+P102-189,nearby,Is public transportation easily accessible from Sapphire Avenue?,BM-0072,BM-0072,True
+P102-190,nearby,How close is the nearest metro to Meridian Villa Enclave?,BM-0109,BM-0109,True
+P102-191,nearby,What educational and medical facilities are near Horizon Terraces?,BM-0067,BM-0067,True
+P102-192,nearby,Is public transportation easily accessible from Sterling District?,BM-0121,BM-0121,True
+P102-193,nearby,How close is the nearest metro to Skylark Residency?,BM-0082,BM-0082,True
+P102-194,nearby,What educational and medical facilities are near Sterling Haven?,BM-0080,BM-0080,True
+P102-195,nearby,Is public transportation easily accessible from Northgate Hub?,BM-0127,BM-0127,True
+P102-196,nearby,How close is the nearest metro to Aster Business Park?,BM-0133,BM-0133,True
+P102-197,nearby,What educational and medical facilities are near Marina Gardens?,BM-0068,BM-0068,True
+P102-198,nearby,Is public transportation easily accessible from Meridian Terraces?,BM-0048,BM-0048,True
+P102-199,nearby,How close is the nearest metro to Summit Green City?,BM-0129,BM-0129,True
+P102-200,nearby,What educational and medical facilities are near Springvale Heights?,BM-0079,BM-0079,True
+P102-201,nearby,Is public transportation easily accessible from Coral Green City?,BM-0134,BM-0134,True
+P102-202,nearby,How close is the nearest metro to Azure Grande?,BM-0004,BM-0004,True
+P102-203,nearby,What educational and medical facilities are near Harbor Meadows?,BM-0015,BM-0015,True
+P102-204,nearby,Is public transportation easily accessible from Olive District?,BM-0146,BM-0146,True
+P102-205,nearby,How close is the nearest metro to Oakstone Square?,BM-0058,BM-0058,True
+P102-206,nearby,What educational and medical facilities are near Stonebridge Residency?,BM-0041,BM-0041,True
+P102-207,nearby,Is public transportation easily accessible from Stonebridge Hub 182?,BM-0182,BM-0182,True
+P102-208,nearby,How close is the nearest metro to Bluecrest Haven?,BM-0020,BM-0020,True
+P102-209,nearby,What educational and medical facilities are near Harbor District?,BM-0156,BM-0156,True
+P102-210,nearby,Is public transportation easily accessible from Brookfield Villa Enclave?,BM-0117,BM-0117,True
+P102-211,nearby,How close is the nearest metro to Cedarbrook District?,BM-0141,BM-0141,True
+P102-212,nearby,What educational and medical facilities are near Orchard Hub 187?,BM-0187,BM-0187,True
+P102-213,nearby,Is public transportation easily accessible from Cobalt Villa Enclave?,BM-0113,BM-0113,True
+P102-214,nearby,How close is the nearest metro to Summit Park?,BM-0088,BM-0088,True
+P102-215,nearby,What educational and medical facilities are near Opal Enclave?,BM-0033,BM-0033,True
+P102-216,compound,"Can you show me the outside and inside of Harbor Arcade, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0065"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0065"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-217,compound,"Can you show me the outside and inside of Evergreen Integrated Park, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0150"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0150"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-218,compound,"Can you show me the outside and inside of Parkside Garden Villas, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0106"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0106"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-219,compound,"Can you show me the outside and inside of Coral Enclave, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0093"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0093"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-220,compound,"Can you show me the outside and inside of Olive Vista, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0055"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0055"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-221,compound,"Can you show me the outside and inside of Parkside Residences, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0095"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0095"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-222,compound,"Can you show me the outside and inside of Crescent Business Park 188, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0188"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0188"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-223,compound,"Can you show me the outside and inside of Brookfield Villa Enclave, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0117"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0117"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-224,compound,"Can you show me the outside and inside of Pearl Woods, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0040"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0040"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-225,compound,"Can you show me the outside and inside of Dawnridge Business Park 198, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0198"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0198"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-226,compound,"Can you show me the outside and inside of Sterling Gardens, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0030"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0030"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-227,compound,"Can you show me the outside and inside of Grandview Gardens, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0049"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0049"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-228,compound,"Can you show me the outside and inside of Opal Grande, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0083"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0083"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-229,compound,"Can you show me the outside and inside of Oakstone Green City, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0149"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0149"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-230,compound,"Can you show me the outside and inside of Stonebridge Hub, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0132"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0132"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-231,compound,"Can you show me the outside and inside of Cloudnine Heights, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0019"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0019"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-232,compound,"Can you show me the outside and inside of Orchard Hub, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0137"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0137"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-233,compound,"Can you show me the outside and inside of Emerald Residences, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0076"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0076"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-234,compound,"Can you show me the outside and inside of Sterling District 171, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0171"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0171"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-235,compound,"Can you show me the outside and inside of Maplewood Business Park, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0153"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0153"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-236,compound,"Can you show me the outside and inside of Asterwood Vista, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0074"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0074"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-237,compound,"Can you show me the outside and inside of Coral Estate, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0043"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0043"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-238,compound,"Can you show me the outside and inside of Sterling District, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0121"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0121"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-239,compound,"Can you show me the outside and inside of Westbrook Hub 192, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0192"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0192"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-240,compound,"Can you show me the outside and inside of Riverstone Park, tell me its price and check whether there is a school or hospital nearby?","{""pid"": ""BM-0028"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""actions"": [""show_property_images"", ""get_property_details"", ""get_property_location""]}","{""pid"": ""BM-0028"", ""filter"": ""EXTERIOR_AND_INTERIOR"", ""has_all_actions"": true}",True
+P102-241,visit_named,Can someone show me Maplewood Estate?,BM-0062,BM-0062,True
+P102-242,visit_named,I would like to see Meridian Villa Enclave in person.,BM-0109,BM-0109,True
+P102-243,visit_named,I'd like to tour Suncrest Meadows.,BM-0075,BM-0075,True
+P102-244,visit_named,Can someone show me Coral Green City 184?,BM-0184,BM-0184,True
+P102-245,visit_named,I would like to see Sapphire Residency in person.,BM-0022,BM-0022,True
+P102-246,visit_named,I'd like to tour Meridian Heights.,BM-0098,BM-0098,True
+P102-247,visit_named,Can someone show me Clearwater Estate?,BM-0084,BM-0084,True
+P102-248,visit_named,I would like to see Harbor Arcade in person.,BM-0065,BM-0065,True
+P102-249,visit_named,I'd like to tour Grandview Integrated Park 190.,BM-0190,BM-0190,True
+P102-250,visit_named,Can someone show me Grandview Integrated Park?,BM-0140,BM-0140,True
+P102-251,visit_named,I would like to see Rosewood Green City in person.,BM-0164,BM-0164,True
+P102-252,visit_named,I'd like to tour Palm Green City.,BM-0144,BM-0144,True
+P102-253,visit_named,Can someone show me Cedarbrook Woods?,BM-0100,BM-0100,True
+P102-254,visit_named,I would like to see Westbrook Villas in person.,BM-0112,BM-0112,True
+P102-255,visit_named,I'd like to tour Parkside Garden Villas.,BM-0106,BM-0106,True
+P102-256,visit_named,Can someone show me Lakefront Integrated Park?,BM-0135,BM-0135,True
+P102-257,visit_named,I would like to see Riverstone Living in person.,BM-0078,BM-0078,True
+P102-258,visit_named,I'd like to tour Azure Integrated Park.,BM-0145,BM-0145,True
+P102-259,visit_named,Can someone show me Everbloom Business Park?,BM-0128,BM-0128,True
+P102-260,visit_named,I would like to see Cedarbrook Avenue in person.,BM-0050,BM-0050,True
+P102-261,visit_named,I'd like to tour Emerald Hub.,BM-0167,BM-0167,True
+P102-262,visit_named,Can someone show me Skylark Court?,BM-0032,BM-0032,True
+P102-263,visit_named,I would like to see Horizon Square in person.,BM-0017,BM-0017,True
+P102-264,visit_named,I'd like to tour Dawnridge Business Park 198.,BM-0198,BM-0198,True
+P102-265,visit_named,Can someone show me Skylark Business Park 173?,BM-0173,BM-0173,True
+P102-266,recall_init,Have I changed my budget since we started?,initial,initial,True
+P102-267,recall_init,Which city did I choose first?,initial,initial,True
+P102-268,recall_curr,What restrictions have I given you?,current,current,True
+P102-269,recall_curr,What exactly are you searching for right now?,current,current,True
+P102-270,recall_curr,Can you remind me of my latest preferences?,current,current,True
+P102-271,repeat,"Sorry, I missed that, could you repeat your answer?",True,True,True
+P102-272,ambiguous,Tell me about Southpoint.,ambiguous,ambiguous,True
+P102-273,recall_init,Have I changed my budget since we started?,initial,initial,True
+P102-274,recall_init,Which city did I choose first?,initial,initial,True
+P102-275,recall_curr,What restrictions have I given you?,current,current,True
+P102-276,recall_curr,What exactly are you searching for right now?,current,current,True
+P102-277,recall_curr,Can you remind me of my latest preferences?,current,current,True
+P102-278,repeat,"Sorry, I missed that, could you repeat your answer?",True,True,True
+P102-279,ambiguous,Tell me about Southpoint.,ambiguous,ambiguous,True
+P102-280,recall_init,Have I changed my budget since we started?,initial,initial,True
+P102-281,recall_init,Which city did I choose first?,initial,initial,True
+P102-282,recall_curr,What restrictions have I given you?,current,current,True
+P102-283,recall_curr,What exactly are you searching for right now?,current,current,True
+P102-284,recall_curr,Can you remind me of my latest preferences?,current,current,True
+P102-285,repeat,"Sorry, I missed that, could you repeat your answer?",True,True,True
+P102-286,ambiguous,Tell me about Southpoint.,ambiguous,ambiguous,True
+P102-287,recall_init,Have I changed my budget since we started?,initial,initial,True
+P102-288,recall_init,Which city did I choose first?,initial,initial,True
+P102-289,recall_curr,What restrictions have I given you?,current,current,True
+P102-290,recall_curr,What exactly are you searching for right now?,current,current,True
+P102-291,recall_curr,Can you remind me of my latest preferences?,current,current,True
+P102-292,repeat,"Sorry, I missed that, could you repeat your answer?",True,True,True
+P102-293,ambiguous,Tell me about Southpoint.,ambiguous,ambiguous,True
+P102-294,recall_init,Have I changed my budget since we started?,initial,initial,True
+P102-295,recall_init,Which city did I choose first?,initial,initial,True
+P102-296,recall_curr,What restrictions have I given you?,current,current,True
+P102-297,recall_curr,What exactly are you searching for right now?,current,current,True
+P102-298,recall_curr,Can you remind me of my latest preferences?,current,current,True
+P102-299,repeat,"Sorry, I missed that, could you repeat your answer?",True,True,True
+P102-300,ambiguous,Tell me about Southpoint.,ambiguous,ambiguous,True
+P102-MT-01,multi_turn_15step,Bengaluru->Coimbatore 15-turn realistic sequence,True,True,True
+P102-MT-02,multi_turn_15step,Chennai->Hyderabad 15-turn realistic sequence,True,True,True
+P102-MT-03,multi_turn_15step,Coimbatore->Mumbai 15-turn realistic sequence,True,True,True
+P102-MT-04,multi_turn_15step,Hyderabad->New Delhi 15-turn realistic sequence,True,True,True
+P102-MT-05,multi_turn_15step,Mumbai->Pune 15-turn realistic sequence,True,True,True
+P102-MT-06,multi_turn_15step,New Delhi->Bengaluru 15-turn realistic sequence,True,True,True
+P102-MT-07,multi_turn_15step,Pune->Chennai 15-turn realistic sequence,True,True,True
+P102-MT-08,multi_turn_15step,Bengaluru->Coimbatore 15-turn realistic sequence,True,True,True
+P102-MT-09,multi_turn_15step,Chennai->Hyderabad 15-turn realistic sequence,True,True,True
+P102-MT-10,multi_turn_15step,Coimbatore->Mumbai 15-turn realistic sequence,True,True,True
+P102-MT-11,multi_turn_15step,Hyderabad->New Delhi 15-turn realistic sequence,True,True,True
+P102-MT-12,multi_turn_15step,Mumbai->Pune 15-turn realistic sequence,True,True,True
+P102-MT-13,multi_turn_15step,New Delhi->Bengaluru 15-turn realistic sequence,True,True,True
+P102-MT-14,multi_turn_15step,Pune->Chennai 15-turn realistic sequence,True,True,True
+P102-MT-15,multi_turn_15step,Bengaluru->Coimbatore 15-turn realistic sequence,True,True,True
+P102-MT-16,multi_turn_15step,Chennai->Hyderabad 15-turn realistic sequence,True,True,True
+P102-MT-17,multi_turn_15step,Coimbatore->Mumbai 15-turn realistic sequence,True,True,True
+P102-MT-18,multi_turn_15step,Hyderabad->New Delhi 15-turn realistic sequence,True,True,True
+P102-MT-19,multi_turn_15step,Mumbai->Pune 15-turn realistic sequence,True,True,True
+P102-MT-20,multi_turn_15step,New Delhi->Bengaluru 15-turn realistic sequence,True,True,True
+P102-MT-21,multi_turn_15step,Pune->Chennai 15-turn realistic sequence,True,True,True
+P102-MT-22,multi_turn_15step,Bengaluru->Coimbatore 15-turn realistic sequence,True,True,True
+P102-MT-23,multi_turn_15step,Chennai->Hyderabad 15-turn realistic sequence,True,True,True
+P102-MT-24,multi_turn_15step,Coimbatore->Mumbai 15-turn realistic sequence,True,True,True
+P102-MT-25,multi_turn_15step,Hyderabad->New Delhi 15-turn realistic sequence,True,True,True
+P102-MT-26,multi_turn_15step,Mumbai->Pune 15-turn realistic sequence,True,True,True
+P102-MT-27,multi_turn_15step,New Delhi->Bengaluru 15-turn realistic sequence,True,True,True
+P102-MT-28,multi_turn_15step,Pune->Chennai 15-turn realistic sequence,True,True,True
+P102-MT-29,multi_turn_15step,Bengaluru->Coimbatore 15-turn realistic sequence,True,True,True
+P102-MT-30,multi_turn_15step,Chennai->Hyderabad 15-turn realistic sequence,True,True,True

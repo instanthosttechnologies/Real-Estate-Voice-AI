@@ -1,0 +1,2572 @@
+{
+  "total": 300,
+  "scenarios": [
+    {
+      "id": "F300-001",
+      "kind": "search",
+      "utterance": "Search ready to move apartment choices in Bengaluru.",
+      "expected": [
+        "BM-0006",
+        "BM-0013",
+        "BM-0022",
+        "BM-0029",
+        "BM-0038",
+        "BM-0054",
+        "BM-0061",
+        "BM-0068",
+        "BM-0077",
+        "BM-0084",
+        "BM-0086",
+        "BM-0093"
+      ]
+    },
+    {
+      "id": "F300-002",
+      "kind": "search",
+      "utterance": "Search apartment choices in Hyderabad.",
+      "expected": [
+        "BM-0004",
+        "BM-0011",
+        "BM-0020",
+        "BM-0027",
+        "BM-0034",
+        "BM-0036",
+        "BM-0043",
+        "BM-0050",
+        "BM-0052",
+        "BM-0059",
+        "BM-0066",
+        "BM-0075",
+        "BM-0082",
+        "BM-0091",
+        "BM-0098",
+        "BM-0128"
+      ]
+    },
+    {
+      "id": "F300-003",
+      "kind": "search",
+      "utterance": "Search apartment choices in Pune.",
+      "expected": [
+        "BM-0007",
+        "BM-0014",
+        "BM-0023",
+        "BM-0030",
+        "BM-0039",
+        "BM-0046",
+        "BM-0055",
+        "BM-0062",
+        "BM-0071",
+        "BM-0078",
+        "BM-0085",
+        "BM-0087",
+        "BM-0094",
+        "BM-0134",
+        "BM-0162"
+      ]
+    },
+    {
+      "id": "F300-004",
+      "kind": "search",
+      "utterance": "Search apartment choices in Coimbatore.",
+      "expected": [
+        "BM-0002",
+        "BM-0009",
+        "BM-0016",
+        "BM-0018",
+        "BM-0025",
+        "BM-0032",
+        "BM-0041",
+        "BM-0048",
+        "BM-0057",
+        "BM-0064",
+        "BM-0073",
+        "BM-0080",
+        "BM-0089",
+        "BM-0096",
+        "BM-0131"
+      ]
+    },
+    {
+      "id": "F300-005",
+      "kind": "search",
+      "utterance": "Search ready to move apartment choices in New Delhi.",
+      "expected": [
+        "BM-0003",
+        "BM-0017",
+        "BM-0019",
+        "BM-0026",
+        "BM-0033",
+        "BM-0042",
+        "BM-0049",
+        "BM-0058",
+        "BM-0074",
+        "BM-0081",
+        "BM-0097",
+        "BM-0154"
+      ]
+    },
+    {
+      "id": "F300-006",
+      "kind": "search",
+      "utterance": "Search apartment choices in Chennai.",
+      "expected": [
+        "BM-0001",
+        "BM-0008",
+        "BM-0015",
+        "BM-0024",
+        "BM-0031",
+        "BM-0040",
+        "BM-0047",
+        "BM-0056",
+        "BM-0063",
+        "BM-0072",
+        "BM-0079",
+        "BM-0088",
+        "BM-0095",
+        "BM-0122"
+      ]
+    },
+    {
+      "id": "F300-007",
+      "kind": "search",
+      "utterance": "Search apartment choices in Mumbai.",
+      "expected": [
+        "BM-0005",
+        "BM-0012",
+        "BM-0021",
+        "BM-0028",
+        "BM-0037",
+        "BM-0044",
+        "BM-0051",
+        "BM-0053",
+        "BM-0060",
+        "BM-0067",
+        "BM-0069",
+        "BM-0076",
+        "BM-0083",
+        "BM-0092",
+        "BM-0099",
+        "BM-0158"
+      ]
+    },
+    {
+      "id": "F300-008",
+      "kind": "search",
+      "utterance": "Search villa choices in Bengaluru.",
+      "expected": [
+        "BM-0102",
+        "BM-0107",
+        "BM-0112",
+        "BM-0117"
+      ]
+    },
+    {
+      "id": "F300-009",
+      "kind": "search",
+      "utterance": "Search ready to move villa choices in Hyderabad.",
+      "expected": [
+        "BM-0103",
+        "BM-0108",
+        "BM-0113",
+        "BM-0118"
+      ]
+    },
+    {
+      "id": "F300-010",
+      "kind": "search",
+      "utterance": "Search villa choices in Pune.",
+      "expected": [
+        "BM-0105",
+        "BM-0115"
+      ]
+    },
+    {
+      "id": "F300-011",
+      "kind": "search",
+      "utterance": "Search villa choices in Coimbatore.",
+      "expected": [
+        "BM-0104",
+        "BM-0114"
+      ]
+    },
+    {
+      "id": "F300-012",
+      "kind": "search",
+      "utterance": "Search villa choices in New Delhi.",
+      "expected": [
+        "BM-0109",
+        "BM-0119"
+      ]
+    },
+    {
+      "id": "F300-013",
+      "kind": "search",
+      "utterance": "Search ready to move villa choices in Chennai.",
+      "expected": [
+        "BM-0101",
+        "BM-0106",
+        "BM-0111",
+        "BM-0116"
+      ]
+    },
+    {
+      "id": "F300-014",
+      "kind": "search",
+      "utterance": "Search villa choices in Mumbai.",
+      "expected": [
+        "BM-0110",
+        "BM-0120"
+      ]
+    },
+    {
+      "id": "F300-015",
+      "kind": "search",
+      "utterance": "Search residential plots choices in Bengaluru.",
+      "expected": [
+        "BM-0153"
+      ]
+    },
+    {
+      "id": "F300-016",
+      "kind": "search",
+      "utterance": "Search residential plots choices in Hyderabad.",
+      "expected": [
+        "BM-0163"
+      ]
+    },
+    {
+      "id": "F300-017",
+      "kind": "search",
+      "utterance": "Search ready to move residential plots choices in Pune.",
+      "expected": []
+    },
+    {
+      "id": "F300-018",
+      "kind": "search",
+      "utterance": "Search residential plots choices in Coimbatore.",
+      "expected": [
+        "BM-0159"
+      ]
+    },
+    {
+      "id": "F300-019",
+      "kind": "search",
+      "utterance": "Search residential plots choices in New Delhi.",
+      "expected": [
+        "BM-0161"
+      ]
+    },
+    {
+      "id": "F300-020",
+      "kind": "search",
+      "utterance": "Search residential plots choices in Chennai.",
+      "expected": [
+        "BM-0157"
+      ]
+    },
+    {
+      "id": "F300-021",
+      "kind": "search",
+      "utterance": "Search ready to move residential plots choices in Mumbai.",
+      "expected": []
+    },
+    {
+      "id": "F300-022",
+      "kind": "search",
+      "utterance": "Search office building choices in Bengaluru.",
+      "expected": [
+        "BM-0139",
+        "BM-0167",
+        "BM-0174"
+      ]
+    },
+    {
+      "id": "F300-023",
+      "kind": "search",
+      "utterance": "Search office building choices in Hyderabad.",
+      "expected": [
+        "BM-0135",
+        "BM-0142",
+        "BM-0170"
+      ]
+    },
+    {
+      "id": "F300-024",
+      "kind": "search",
+      "utterance": "Search office building choices in Pune.",
+      "expected": [
+        "BM-0141"
+      ]
+    },
+    {
+      "id": "F300-025",
+      "kind": "search",
+      "utterance": "Search ready to move office building choices in Coimbatore.",
+      "expected": [
+        "BM-0138",
+        "BM-0166"
+      ]
+    },
+    {
+      "id": "F300-026",
+      "kind": "search",
+      "utterance": "Search office building choices in New Delhi.",
+      "expected": [
+        "BM-0175",
+        "BM-0182"
+      ]
+    },
+    {
+      "id": "F300-027",
+      "kind": "search",
+      "utterance": "Search office building choices in Chennai.",
+      "expected": [
+        "BM-0136",
+        "BM-0171",
+        "BM-0178"
+      ]
+    },
+    {
+      "id": "F300-028",
+      "kind": "search",
+      "utterance": "Search office building choices in Mumbai.",
+      "expected": [
+        "BM-0144",
+        "BM-0179"
+      ]
+    },
+    {
+      "id": "F300-029",
+      "kind": "search",
+      "utterance": "Search ready to move retail mall choices in Bengaluru.",
+      "expected": [
+        "BM-0139",
+        "BM-0181"
+      ]
+    },
+    {
+      "id": "F300-030",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Hyderabad.",
+      "expected": [
+        "BM-0128",
+        "BM-0135",
+        "BM-0142",
+        "BM-0177"
+      ]
+    },
+    {
+      "id": "F300-031",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Pune.",
+      "expected": [
+        "BM-0134",
+        "BM-0141",
+        "BM-0169",
+        "BM-0176"
+      ]
+    },
+    {
+      "id": "F300-032",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Coimbatore.",
+      "expected": [
+        "BM-0131",
+        "BM-0138",
+        "BM-0145",
+        "BM-0173",
+        "BM-0180"
+      ]
+    },
+    {
+      "id": "F300-033",
+      "kind": "search",
+      "utterance": "Search ready to move retail mall choices in New Delhi.",
+      "expected": [
+        "BM-0168"
+      ]
+    },
+    {
+      "id": "F300-034",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Chennai.",
+      "expected": [
+        "BM-0122",
+        "BM-0136",
+        "BM-0164"
+      ]
+    },
+    {
+      "id": "F300-035",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Mumbai.",
+      "expected": [
+        "BM-0144",
+        "BM-0165",
+        "BM-0172"
+      ]
+    },
+    {
+      "id": "F300-036",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in Bengaluru.",
+      "expected": [
+        "BM-0186",
+        "BM-0190",
+        "BM-0194",
+        "BM-0198"
+      ]
+    },
+    {
+      "id": "F300-037",
+      "kind": "search",
+      "utterance": "Search ready to move warehouse park choices in Hyderabad.",
+      "expected": [
+        "BM-0147"
+      ]
+    },
+    {
+      "id": "F300-038",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in Pune.",
+      "expected": [
+        "BM-0184",
+        "BM-0188",
+        "BM-0192",
+        "BM-0196",
+        "BM-0200"
+      ]
+    },
+    {
+      "id": "F300-039",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in Coimbatore.",
+      "expected": []
+    },
+    {
+      "id": "F300-040",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in New Delhi.",
+      "expected": []
+    },
+    {
+      "id": "F300-041",
+      "kind": "search",
+      "utterance": "Search ready to move warehouse park choices in Chennai.",
+      "expected": [
+        "BM-0149"
+      ]
+    },
+    {
+      "id": "F300-042",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in Mumbai.",
+      "expected": []
+    },
+    {
+      "id": "F300-043",
+      "kind": "search",
+      "utterance": "Search industrial sheds choices in Bengaluru.",
+      "expected": []
+    },
+    {
+      "id": "F300-044",
+      "kind": "search",
+      "utterance": "Search industrial sheds choices in Hyderabad.",
+      "expected": []
+    },
+    {
+      "id": "F300-045",
+      "kind": "search",
+      "utterance": "Search ready to move industrial sheds choices in Pune.",
+      "expected": []
+    },
+    {
+      "id": "F300-046",
+      "kind": "search",
+      "utterance": "Search industrial sheds choices in Coimbatore.",
+      "expected": []
+    },
+    {
+      "id": "F300-047",
+      "kind": "search",
+      "utterance": "Search industrial sheds choices in New Delhi.",
+      "expected": []
+    },
+    {
+      "id": "F300-048",
+      "kind": "search",
+      "utterance": "Search industrial sheds choices in Chennai.",
+      "expected": [
+        "BM-0185",
+        "BM-0189",
+        "BM-0193",
+        "BM-0197"
+      ]
+    },
+    {
+      "id": "F300-049",
+      "kind": "search",
+      "utterance": "Search ready to move industrial sheds choices in Mumbai.",
+      "expected": []
+    },
+    {
+      "id": "F300-050",
+      "kind": "search",
+      "utterance": "Search apartment choices in Bengaluru.",
+      "expected": [
+        "BM-0006",
+        "BM-0013",
+        "BM-0022",
+        "BM-0029",
+        "BM-0038",
+        "BM-0045",
+        "BM-0054",
+        "BM-0061",
+        "BM-0068",
+        "BM-0070",
+        "BM-0077",
+        "BM-0084",
+        "BM-0086",
+        "BM-0093",
+        "BM-0100",
+        "BM-0125"
+      ]
+    },
+    {
+      "id": "F300-051",
+      "kind": "search",
+      "utterance": "Search apartment choices in Hyderabad.",
+      "expected": [
+        "BM-0004",
+        "BM-0011",
+        "BM-0020",
+        "BM-0027",
+        "BM-0034",
+        "BM-0036",
+        "BM-0043",
+        "BM-0050",
+        "BM-0052",
+        "BM-0059",
+        "BM-0066",
+        "BM-0075",
+        "BM-0082",
+        "BM-0091",
+        "BM-0098",
+        "BM-0128"
+      ]
+    },
+    {
+      "id": "F300-052",
+      "kind": "search",
+      "utterance": "Search apartment choices in Pune.",
+      "expected": [
+        "BM-0007",
+        "BM-0014",
+        "BM-0023",
+        "BM-0030",
+        "BM-0039",
+        "BM-0046",
+        "BM-0055",
+        "BM-0062",
+        "BM-0071",
+        "BM-0078",
+        "BM-0085",
+        "BM-0087",
+        "BM-0094",
+        "BM-0134",
+        "BM-0162"
+      ]
+    },
+    {
+      "id": "F300-053",
+      "kind": "search",
+      "utterance": "Search ready to move apartment choices in Coimbatore.",
+      "expected": [
+        "BM-0002",
+        "BM-0009",
+        "BM-0016",
+        "BM-0018",
+        "BM-0032",
+        "BM-0041",
+        "BM-0048",
+        "BM-0057",
+        "BM-0064",
+        "BM-0073",
+        "BM-0089",
+        "BM-0096",
+        "BM-0131"
+      ]
+    },
+    {
+      "id": "F300-054",
+      "kind": "search",
+      "utterance": "Search apartment choices in New Delhi.",
+      "expected": [
+        "BM-0003",
+        "BM-0010",
+        "BM-0017",
+        "BM-0019",
+        "BM-0026",
+        "BM-0033",
+        "BM-0035",
+        "BM-0042",
+        "BM-0049",
+        "BM-0058",
+        "BM-0065",
+        "BM-0074",
+        "BM-0081",
+        "BM-0090",
+        "BM-0097",
+        "BM-0154"
+      ]
+    },
+    {
+      "id": "F300-055",
+      "kind": "search",
+      "utterance": "Search apartment choices in Chennai.",
+      "expected": [
+        "BM-0001",
+        "BM-0008",
+        "BM-0015",
+        "BM-0024",
+        "BM-0031",
+        "BM-0040",
+        "BM-0047",
+        "BM-0056",
+        "BM-0063",
+        "BM-0072",
+        "BM-0079",
+        "BM-0088",
+        "BM-0095",
+        "BM-0122"
+      ]
+    },
+    {
+      "id": "F300-056",
+      "kind": "search",
+      "utterance": "Search apartment choices in Mumbai.",
+      "expected": [
+        "BM-0005",
+        "BM-0012",
+        "BM-0021",
+        "BM-0028",
+        "BM-0037",
+        "BM-0044",
+        "BM-0051",
+        "BM-0053",
+        "BM-0060",
+        "BM-0067",
+        "BM-0069",
+        "BM-0076",
+        "BM-0083",
+        "BM-0092",
+        "BM-0099",
+        "BM-0158"
+      ]
+    },
+    {
+      "id": "F300-057",
+      "kind": "search",
+      "utterance": "Search ready to move villa choices in Bengaluru.",
+      "expected": [
+        "BM-0102",
+        "BM-0107",
+        "BM-0112",
+        "BM-0117"
+      ]
+    },
+    {
+      "id": "F300-058",
+      "kind": "search",
+      "utterance": "Search villa choices in Hyderabad.",
+      "expected": [
+        "BM-0103",
+        "BM-0108",
+        "BM-0113",
+        "BM-0118"
+      ]
+    },
+    {
+      "id": "F300-059",
+      "kind": "search",
+      "utterance": "Search villa choices in Pune.",
+      "expected": [
+        "BM-0105",
+        "BM-0115"
+      ]
+    },
+    {
+      "id": "F300-060",
+      "kind": "search",
+      "utterance": "Search villa choices in Coimbatore.",
+      "expected": [
+        "BM-0104",
+        "BM-0114"
+      ]
+    },
+    {
+      "id": "F300-061",
+      "kind": "search",
+      "utterance": "Search ready to move villa choices in New Delhi.",
+      "expected": [
+        "BM-0109",
+        "BM-0119"
+      ]
+    },
+    {
+      "id": "F300-062",
+      "kind": "search",
+      "utterance": "Search villa choices in Chennai.",
+      "expected": [
+        "BM-0101",
+        "BM-0106",
+        "BM-0111",
+        "BM-0116"
+      ]
+    },
+    {
+      "id": "F300-063",
+      "kind": "search",
+      "utterance": "Search villa choices in Mumbai.",
+      "expected": [
+        "BM-0110",
+        "BM-0120"
+      ]
+    },
+    {
+      "id": "F300-064",
+      "kind": "search",
+      "utterance": "Search residential plots choices in Bengaluru.",
+      "expected": [
+        "BM-0153"
+      ]
+    },
+    {
+      "id": "F300-065",
+      "kind": "search",
+      "utterance": "Search ready to move residential plots choices in Hyderabad.",
+      "expected": []
+    },
+    {
+      "id": "F300-066",
+      "kind": "search",
+      "utterance": "Search residential plots choices in Pune.",
+      "expected": [
+        "BM-0155"
+      ]
+    },
+    {
+      "id": "F300-067",
+      "kind": "search",
+      "utterance": "Search residential plots choices in Coimbatore.",
+      "expected": [
+        "BM-0159"
+      ]
+    },
+    {
+      "id": "F300-068",
+      "kind": "search",
+      "utterance": "Search residential plots choices in New Delhi.",
+      "expected": [
+        "BM-0161"
+      ]
+    },
+    {
+      "id": "F300-069",
+      "kind": "search",
+      "utterance": "Search ready to move residential plots choices in Chennai.",
+      "expected": []
+    },
+    {
+      "id": "F300-070",
+      "kind": "search",
+      "utterance": "Search residential plots choices in Mumbai.",
+      "expected": [
+        "BM-0151"
+      ]
+    },
+    {
+      "id": "F300-071",
+      "kind": "search",
+      "utterance": "Search office building choices in Bengaluru.",
+      "expected": [
+        "BM-0139",
+        "BM-0167",
+        "BM-0174"
+      ]
+    },
+    {
+      "id": "F300-072",
+      "kind": "search",
+      "utterance": "Search office building choices in Hyderabad.",
+      "expected": [
+        "BM-0135",
+        "BM-0142",
+        "BM-0170"
+      ]
+    },
+    {
+      "id": "F300-073",
+      "kind": "search",
+      "utterance": "Search ready to move office building choices in Pune.",
+      "expected": [
+        "BM-0141"
+      ]
+    },
+    {
+      "id": "F300-074",
+      "kind": "search",
+      "utterance": "Search office building choices in Coimbatore.",
+      "expected": [
+        "BM-0138",
+        "BM-0145",
+        "BM-0166"
+      ]
+    },
+    {
+      "id": "F300-075",
+      "kind": "search",
+      "utterance": "Search office building choices in New Delhi.",
+      "expected": [
+        "BM-0175",
+        "BM-0182"
+      ]
+    },
+    {
+      "id": "F300-076",
+      "kind": "search",
+      "utterance": "Search office building choices in Chennai.",
+      "expected": [
+        "BM-0136",
+        "BM-0171",
+        "BM-0178"
+      ]
+    },
+    {
+      "id": "F300-077",
+      "kind": "search",
+      "utterance": "Search ready to move office building choices in Mumbai.",
+      "expected": [
+        "BM-0144",
+        "BM-0179"
+      ]
+    },
+    {
+      "id": "F300-078",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Bengaluru.",
+      "expected": [
+        "BM-0125",
+        "BM-0139",
+        "BM-0181"
+      ]
+    },
+    {
+      "id": "F300-079",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Hyderabad.",
+      "expected": [
+        "BM-0128",
+        "BM-0135",
+        "BM-0142",
+        "BM-0177"
+      ]
+    },
+    {
+      "id": "F300-080",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Pune.",
+      "expected": [
+        "BM-0134",
+        "BM-0141",
+        "BM-0169",
+        "BM-0176"
+      ]
+    },
+    {
+      "id": "F300-081",
+      "kind": "search",
+      "utterance": "Search ready to move retail mall choices in Coimbatore.",
+      "expected": [
+        "BM-0131",
+        "BM-0138",
+        "BM-0173"
+      ]
+    },
+    {
+      "id": "F300-082",
+      "kind": "search",
+      "utterance": "Search retail mall choices in New Delhi.",
+      "expected": [
+        "BM-0168"
+      ]
+    },
+    {
+      "id": "F300-083",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Chennai.",
+      "expected": [
+        "BM-0122",
+        "BM-0136",
+        "BM-0164"
+      ]
+    },
+    {
+      "id": "F300-084",
+      "kind": "search",
+      "utterance": "Search retail mall choices in Mumbai.",
+      "expected": [
+        "BM-0144",
+        "BM-0165",
+        "BM-0172"
+      ]
+    },
+    {
+      "id": "F300-085",
+      "kind": "search",
+      "utterance": "Search ready to move warehouse park choices in Bengaluru.",
+      "expected": [
+        "BM-0186",
+        "BM-0194",
+        "BM-0198"
+      ]
+    },
+    {
+      "id": "F300-086",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in Hyderabad.",
+      "expected": [
+        "BM-0147"
+      ]
+    },
+    {
+      "id": "F300-087",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in Pune.",
+      "expected": [
+        "BM-0184",
+        "BM-0188",
+        "BM-0192",
+        "BM-0196",
+        "BM-0200"
+      ]
+    },
+    {
+      "id": "F300-088",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in Coimbatore.",
+      "expected": []
+    },
+    {
+      "id": "F300-089",
+      "kind": "search",
+      "utterance": "Search ready to move warehouse park choices in New Delhi.",
+      "expected": []
+    },
+    {
+      "id": "F300-090",
+      "kind": "search",
+      "utterance": "Search warehouse park choices in Chennai.",
+      "expected": [
+        "BM-0149"
+      ]
+    },
+    {
+      "id": "F300-091",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Brookfield Villa Enclave?",
+      "expected": "BM-0117"
+    },
+    {
+      "id": "F300-092",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Lakefront Integrated Park.",
+      "expected": "BM-0135"
+    },
+    {
+      "id": "F300-093",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Parkside District 186.",
+      "expected": "BM-0186"
+    },
+    {
+      "id": "F300-094",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Silverpine Integrated Park?",
+      "expected": "BM-0130"
+    },
+    {
+      "id": "F300-095",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Greenwich Hub 172.",
+      "expected": "BM-0172"
+    },
+    {
+      "id": "F300-096",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Orchard Villa Estates.",
+      "expected": "BM-0107"
+    },
+    {
+      "id": "F300-097",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Skylark Business Park?",
+      "expected": "BM-0123"
+    },
+    {
+      "id": "F300-098",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Dawnridge Business Park.",
+      "expected": "BM-0148"
+    },
+    {
+      "id": "F300-099",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Stonebridge Residency.",
+      "expected": "BM-0041"
+    },
+    {
+      "id": "F300-100",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Suncrest Point?",
+      "expected": "BM-0025"
+    },
+    {
+      "id": "F300-101",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Goldleaf Enclave.",
+      "expected": "BM-0071"
+    },
+    {
+      "id": "F300-102",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Palm Residency.",
+      "expected": "BM-0003"
+    },
+    {
+      "id": "F300-103",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Skylark Court?",
+      "expected": "BM-0032"
+    },
+    {
+      "id": "F300-104",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Orchard Arcade.",
+      "expected": "BM-0046"
+    },
+    {
+      "id": "F300-105",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Ivory Heights.",
+      "expected": "BM-0060"
+    },
+    {
+      "id": "F300-106",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Azure Integrated Park?",
+      "expected": "BM-0145"
+    },
+    {
+      "id": "F300-107",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Suncrest Meadows.",
+      "expected": "BM-0075"
+    },
+    {
+      "id": "F300-108",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Lakefront Meadows.",
+      "expected": "BM-0094"
+    },
+    {
+      "id": "F300-109",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Lakefront Villa Enclave?",
+      "expected": "BM-0105"
+    },
+    {
+      "id": "F300-110",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Pearl Gardens.",
+      "expected": "BM-0090"
+    },
+    {
+      "id": "F300-111",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Summit Green City.",
+      "expected": "BM-0129"
+    },
+    {
+      "id": "F300-112",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Cobalt Business Park?",
+      "expected": "BM-0143"
+    },
+    {
+      "id": "F300-113",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Stonebridge Avenue.",
+      "expected": "BM-0091"
+    },
+    {
+      "id": "F300-114",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Aster Court.",
+      "expected": "BM-0092"
+    },
+    {
+      "id": "F300-115",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Harbor Arcade?",
+      "expected": "BM-0065"
+    },
+    {
+      "id": "F300-116",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Westbrook Haven.",
+      "expected": "BM-0001"
+    },
+    {
+      "id": "F300-117",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Oakstone Green City 199.",
+      "expected": "BM-0199"
+    },
+    {
+      "id": "F300-118",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Meridian Terraces?",
+      "expected": "BM-0048"
+    },
+    {
+      "id": "F300-119",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Sapphire Residency.",
+      "expected": "BM-0022"
+    },
+    {
+      "id": "F300-120",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Rosewood Court.",
+      "expected": "BM-0073"
+    },
+    {
+      "id": "F300-121",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Everbloom Business Park?",
+      "expected": "BM-0128"
+    },
+    {
+      "id": "F300-122",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Clearwater Meadows.",
+      "expected": "BM-0034"
+    },
+    {
+      "id": "F300-123",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Horizon Terraces.",
+      "expected": "BM-0067"
+    },
+    {
+      "id": "F300-124",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Bluecrest Crest?",
+      "expected": "BM-0070"
+    },
+    {
+      "id": "F300-125",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Silverline Square.",
+      "expected": "BM-0077"
+    },
+    {
+      "id": "F300-126",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Riverstone Green City.",
+      "expected": "BM-0169"
+    },
+    {
+      "id": "F300-127",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Brookfield Hub?",
+      "expected": "BM-0147"
+    },
+    {
+      "id": "F300-128",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Southpoint Green City.",
+      "expected": "BM-0154"
+    },
+    {
+      "id": "F300-129",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Cloudnine Integrated Park.",
+      "expected": "BM-0160"
+    },
+    {
+      "id": "F300-130",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Harbor District?",
+      "expected": "BM-0156"
+    },
+    {
+      "id": "F300-131",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Emerald Terraces.",
+      "expected": "BM-0026"
+    },
+    {
+      "id": "F300-132",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Southpoint Residency.",
+      "expected": "BM-0063"
+    },
+    {
+      "id": "F300-133",
+      "kind": "details",
+      "utterance": "What is the price and furnishing for Clearwater Integrated Park?",
+      "expected": "BM-0125"
+    },
+    {
+      "id": "F300-134",
+      "kind": "details",
+      "utterance": "Tell me the construction status and amenities of Marina Living.",
+      "expected": "BM-0018"
+    },
+    {
+      "id": "F300-135",
+      "kind": "details",
+      "utterance": "Give me specs, advantages and drawbacks for Marina Gardens.",
+      "expected": "BM-0068"
+    },
+    {
+      "id": "F300-136",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Orchard Arcade?",
+      "expected": {
+        "pid": "BM-0046",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-137",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Emerald Terraces.",
+      "expected": {
+        "pid": "BM-0026",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-138",
+      "kind": "images",
+      "utterance": "Show the front facade of Silverline Arcade.",
+      "expected": {
+        "pid": "BM-0027",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-139",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Ivory Heights.",
+      "expected": {
+        "pid": "BM-0060",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-140",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Cloudnine Heights.",
+      "expected": {
+        "pid": "BM-0019",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-141",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Oakstone Green City 199?",
+      "expected": {
+        "pid": "BM-0199",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-142",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Lakefront Villa Enclave.",
+      "expected": {
+        "pid": "BM-0105",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-143",
+      "kind": "images",
+      "utterance": "Show the front facade of Sterling Haven.",
+      "expected": {
+        "pid": "BM-0080",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-144",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Coral Enclave.",
+      "expected": {
+        "pid": "BM-0093",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-145",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Westbrook Haven.",
+      "expected": {
+        "pid": "BM-0001",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-146",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Pearl Woods?",
+      "expected": {
+        "pid": "BM-0040",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-147",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Greenwich Hub 172.",
+      "expected": {
+        "pid": "BM-0172",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-148",
+      "kind": "images",
+      "utterance": "Show the front facade of Silverline Square.",
+      "expected": {
+        "pid": "BM-0077",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-149",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Suncrest Point.",
+      "expected": {
+        "pid": "BM-0025",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-150",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Marina Green City.",
+      "expected": {
+        "pid": "BM-0159",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-151",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Westbrook Crest?",
+      "expected": {
+        "pid": "BM-0051",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-152",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Northgate Vista.",
+      "expected": {
+        "pid": "BM-0036",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-153",
+      "kind": "images",
+      "utterance": "Show the front facade of Summit Heights.",
+      "expected": {
+        "pid": "BM-0038",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-154",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Cloudnine Integrated Park.",
+      "expected": {
+        "pid": "BM-0160",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-155",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Olive Vista.",
+      "expected": {
+        "pid": "BM-0055",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-156",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Oakstone Green City?",
+      "expected": {
+        "pid": "BM-0149",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-157",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Coral Green City.",
+      "expected": {
+        "pid": "BM-0134",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-158",
+      "kind": "images",
+      "utterance": "Show the front facade of Goldleaf Enclave.",
+      "expected": {
+        "pid": "BM-0071",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-159",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Asterwood Estate.",
+      "expected": {
+        "pid": "BM-0024",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-160",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Parkside Residences.",
+      "expected": {
+        "pid": "BM-0095",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-161",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Pearl Gardens?",
+      "expected": {
+        "pid": "BM-0090",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-162",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Horizon Business Park.",
+      "expected": {
+        "pid": "BM-0158",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-163",
+      "kind": "images",
+      "utterance": "Show the front facade of Oakstone Villa Estates.",
+      "expected": {
+        "pid": "BM-0119",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-164",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Westbrook Hub.",
+      "expected": {
+        "pid": "BM-0142",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-165",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Cedarbrook Woods.",
+      "expected": {
+        "pid": "BM-0100",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-166",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Meridian Terraces?",
+      "expected": {
+        "pid": "BM-0048",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-167",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Clearwater Integrated Park.",
+      "expected": {
+        "pid": "BM-0125",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-168",
+      "kind": "images",
+      "utterance": "Show the front facade of Sapphire Avenue.",
+      "expected": {
+        "pid": "BM-0072",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-169",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Dawnridge Terraces.",
+      "expected": {
+        "pid": "BM-0007",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-170",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Parkside District.",
+      "expected": {
+        "pid": "BM-0136",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-171",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Azure Court?",
+      "expected": {
+        "pid": "BM-0054",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-172",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Aster Court.",
+      "expected": {
+        "pid": "BM-0092",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-173",
+      "kind": "images",
+      "utterance": "Show the front facade of Cobalt Business Park.",
+      "expected": {
+        "pid": "BM-0143",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-174",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Azure Villa Estates.",
+      "expected": {
+        "pid": "BM-0115",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-175",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Verdant District 176.",
+      "expected": {
+        "pid": "BM-0176",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-176",
+      "kind": "images",
+      "utterance": "Can you display the outside view of Evergreen Integrated Park 200?",
+      "expected": {
+        "pid": "BM-0200",
+        "filter": "EXTERIOR"
+      }
+    },
+    {
+      "id": "F300-177",
+      "kind": "images",
+      "utterance": "Let me see the interior look of Evergreen Woods.",
+      "expected": {
+        "pid": "BM-0059",
+        "filter": "INTERIOR"
+      }
+    },
+    {
+      "id": "F300-178",
+      "kind": "images",
+      "utterance": "Show the front facade of Clearwater Integrated Park 175.",
+      "expected": {
+        "pid": "BM-0175",
+        "filter": "FRONT_ELEVATION"
+      }
+    },
+    {
+      "id": "F300-179",
+      "kind": "images",
+      "utterance": "Share exterior and interior visuals of Amberfield Hub.",
+      "expected": {
+        "pid": "BM-0157",
+        "filter": "EXTERIOR_AND_INTERIOR"
+      }
+    },
+    {
+      "id": "F300-180",
+      "kind": "images",
+      "utterance": "Show me the community amenities of Dawnridge Business Park.",
+      "expected": {
+        "pid": "BM-0148",
+        "filter": "AMENITIES"
+      }
+    },
+    {
+      "id": "F300-181",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Goldleaf Hub?",
+      "expected": "BM-0162"
+    },
+    {
+      "id": "F300-182",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Southpoint Green City?",
+      "expected": "BM-0154"
+    },
+    {
+      "id": "F300-183",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Orchard Hub?",
+      "expected": "BM-0137"
+    },
+    {
+      "id": "F300-184",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Meridian Villa Enclave?",
+      "expected": "BM-0109"
+    },
+    {
+      "id": "F300-185",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Asterwood Vista?",
+      "expected": "BM-0074"
+    },
+    {
+      "id": "F300-186",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Skylark Business Park?",
+      "expected": "BM-0123"
+    },
+    {
+      "id": "F300-187",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Cloudnine Heights?",
+      "expected": "BM-0019"
+    },
+    {
+      "id": "F300-188",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Greenwich Hub 172?",
+      "expected": "BM-0172"
+    },
+    {
+      "id": "F300-189",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Grandview Integrated Park?",
+      "expected": "BM-0140"
+    },
+    {
+      "id": "F300-190",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Cobalt Estate?",
+      "expected": "BM-0002"
+    },
+    {
+      "id": "F300-191",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Sterling Gardens?",
+      "expected": "BM-0030"
+    },
+    {
+      "id": "F300-192",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Meridian Terraces?",
+      "expected": "BM-0048"
+    },
+    {
+      "id": "F300-193",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Oakstone Green City 199?",
+      "expected": "BM-0199"
+    },
+    {
+      "id": "F300-194",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Meridian Green City?",
+      "expected": "BM-0139"
+    },
+    {
+      "id": "F300-195",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Olive District?",
+      "expected": "BM-0146"
+    },
+    {
+      "id": "F300-196",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Willow Vista?",
+      "expected": "BM-0014"
+    },
+    {
+      "id": "F300-197",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Southpoint Residency?",
+      "expected": "BM-0063"
+    },
+    {
+      "id": "F300-198",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Evergreen Woods?",
+      "expected": "BM-0059"
+    },
+    {
+      "id": "F300-199",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Summit Green City?",
+      "expected": "BM-0129"
+    },
+    {
+      "id": "F300-200",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Coral Estate?",
+      "expected": "BM-0043"
+    },
+    {
+      "id": "F300-201",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Clearwater Integrated Park?",
+      "expected": "BM-0125"
+    },
+    {
+      "id": "F300-202",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Asterwood Integrated Park?",
+      "expected": "BM-0165"
+    },
+    {
+      "id": "F300-203",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Oakstone Gardens?",
+      "expected": "BM-0008"
+    },
+    {
+      "id": "F300-204",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Silverline Square?",
+      "expected": "BM-0077"
+    },
+    {
+      "id": "F300-205",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Coral Enclave?",
+      "expected": "BM-0093"
+    },
+    {
+      "id": "F300-206",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Brookfield Living?",
+      "expected": "BM-0056"
+    },
+    {
+      "id": "F300-207",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Marina Gardens?",
+      "expected": "BM-0068"
+    },
+    {
+      "id": "F300-208",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Meridian Green City 189?",
+      "expected": "BM-0189"
+    },
+    {
+      "id": "F300-209",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Lakefront Villa Enclave?",
+      "expected": "BM-0105"
+    },
+    {
+      "id": "F300-210",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Summit Park?",
+      "expected": "BM-0088"
+    },
+    {
+      "id": "F300-211",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Verdant District 176?",
+      "expected": "BM-0176"
+    },
+    {
+      "id": "F300-212",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Meadow Haven?",
+      "expected": "BM-0061"
+    },
+    {
+      "id": "F300-213",
+      "kind": "nearby",
+      "utterance": "How is rail and bus connectivity around Stonebridge Garden Villas?",
+      "expected": "BM-0102"
+    },
+    {
+      "id": "F300-214",
+      "kind": "nearby",
+      "utterance": "Which metro stations are close to Suncrest Point?",
+      "expected": "BM-0025"
+    },
+    {
+      "id": "F300-215",
+      "kind": "nearby",
+      "utterance": "Are hospitals and schools nearby Springvale Integrated Park?",
+      "expected": "BM-0170"
+    },
+    {
+      "id": "F300-216",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Grandview Garden Villas, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0110",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-217",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Brookfield Point, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0006",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-218",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Asterwood Estate, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0024",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-219",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Dawnridge Business Park 198, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0198",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-220",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Azure Villa Estates, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0115",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-221",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Crescent Park, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0047",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-222",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Horizon Business Park, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0158",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-223",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Maplewood Estate, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0062",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-224",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Parkside District 186, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0186",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-225",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Southpoint Green City, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0154",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-226",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Sapphire Residency, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0022",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-227",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Lakefront Meadows, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0094",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-228",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Meadow Enclave, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0011",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-229",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Maplewood Avenue, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0012",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-230",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Westbrook Haven, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0001",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-231",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Orchard Hub 187, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0187",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-232",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Riverstone Park, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0028",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-233",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Willow Integrated Park, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0155",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-234",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Silverline Arcade, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0027",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-235",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Meadow Haven, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0061",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-236",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Suncrest Point, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0025",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-237",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Lakefront Integrated Park 185, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0185",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-238",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Maplewood Business Park, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0153",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-239",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Skylark Business Park 173, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0173",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-240",
+      "kind": "compound",
+      "utterance": "Please show the outside and inside of Bluecrest Haven, tell me its price and check nearby schools and hospitals.",
+      "expected": {
+        "pid": "BM-0020",
+        "filter": "EXTERIOR_AND_INTERIOR",
+        "actions": [
+          "show_property_images",
+          "get_property_details",
+          "get_property_location"
+        ]
+      }
+    },
+    {
+      "id": "F300-241",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Sterling District 171?",
+      "expected": "BM-0171"
+    },
+    {
+      "id": "F300-242",
+      "kind": "visit_named",
+      "utterance": "I want to see Westbrook Villas in person.",
+      "expected": "BM-0112"
+    },
+    {
+      "id": "F300-243",
+      "kind": "visit_named",
+      "utterance": "I would like to visit Marina Green City.",
+      "expected": "BM-0159"
+    },
+    {
+      "id": "F300-244",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Emerald Terraces?",
+      "expected": "BM-0026"
+    },
+    {
+      "id": "F300-245",
+      "kind": "visit_named",
+      "utterance": "I want to see Cobalt Enclave in person.",
+      "expected": "BM-0052"
+    },
+    {
+      "id": "F300-246",
+      "kind": "visit_named",
+      "utterance": "I would like to visit Everbloom Arcade.",
+      "expected": "BM-0087"
+    },
+    {
+      "id": "F300-247",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Grandview Garden Villas?",
+      "expected": "BM-0110"
+    },
+    {
+      "id": "F300-248",
+      "kind": "visit_named",
+      "utterance": "I want to see Parkside Residences in person.",
+      "expected": "BM-0095"
+    },
+    {
+      "id": "F300-249",
+      "kind": "visit_named",
+      "utterance": "I would like to visit Aster Business Park.",
+      "expected": "BM-0133"
+    },
+    {
+      "id": "F300-250",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Crescent Business Park?",
+      "expected": "BM-0138"
+    },
+    {
+      "id": "F300-251",
+      "kind": "visit_named",
+      "utterance": "I want to see Palm Garden Villas in person.",
+      "expected": "BM-0114"
+    },
+    {
+      "id": "F300-252",
+      "kind": "visit_named",
+      "utterance": "I would like to visit Harbor Arcade.",
+      "expected": "BM-0065"
+    },
+    {
+      "id": "F300-253",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Aster Haven?",
+      "expected": "BM-0042"
+    },
+    {
+      "id": "F300-254",
+      "kind": "visit_named",
+      "utterance": "I want to see Dawnridge Business Park 198 in person.",
+      "expected": "BM-0198"
+    },
+    {
+      "id": "F300-255",
+      "kind": "visit_named",
+      "utterance": "I would like to visit Meridian Heights.",
+      "expected": "BM-0098"
+    },
+    {
+      "id": "F300-256",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Asterwood Integrated Park?",
+      "expected": "BM-0165"
+    },
+    {
+      "id": "F300-257",
+      "kind": "visit_named",
+      "utterance": "I want to see Oakstone Green City 199 in person.",
+      "expected": "BM-0199"
+    },
+    {
+      "id": "F300-258",
+      "kind": "visit_named",
+      "utterance": "I would like to visit Willow Vista.",
+      "expected": "BM-0014"
+    },
+    {
+      "id": "F300-259",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Greenwich Hub?",
+      "expected": "BM-0122"
+    },
+    {
+      "id": "F300-260",
+      "kind": "visit_named",
+      "utterance": "I want to see Emerald Hub in person.",
+      "expected": "BM-0167"
+    },
+    {
+      "id": "F300-261",
+      "kind": "visit_named",
+      "utterance": "I would like to visit Brookfield Living.",
+      "expected": "BM-0056"
+    },
+    {
+      "id": "F300-262",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Everbloom Living?",
+      "expected": "BM-0037"
+    },
+    {
+      "id": "F300-263",
+      "kind": "visit_named",
+      "utterance": "I want to see Silverpine Integrated Park in person.",
+      "expected": "BM-0130"
+    },
+    {
+      "id": "F300-264",
+      "kind": "visit_named",
+      "utterance": "I would like to visit Ivory Heights.",
+      "expected": "BM-0060"
+    },
+    {
+      "id": "F300-265",
+      "kind": "visit_named",
+      "utterance": "Can someone arrange a tour of Northgate Vista?",
+      "expected": "BM-0036"
+    },
+    {
+      "id": "F300-266",
+      "kind": "recall_init",
+      "utterance": "What was my first budget when we started?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-267",
+      "kind": "recall_init",
+      "utterance": "Which city did I pick originally?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-268",
+      "kind": "recall_curr",
+      "utterance": "What filters are currently active?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-269",
+      "kind": "recall_curr",
+      "utterance": "What are you searching for right now?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-270",
+      "kind": "recall_curr",
+      "utterance": "Remind me of my current preferences.",
+      "expected": "current"
+    },
+    {
+      "id": "F300-271",
+      "kind": "repeat",
+      "utterance": "Could you repeat your last response?",
+      "expected": true
+    },
+    {
+      "id": "F300-272",
+      "kind": "ambiguous",
+      "utterance": "Tell me about Southpoint.",
+      "expected": "ambiguous"
+    },
+    {
+      "id": "F300-273",
+      "kind": "recall_init",
+      "utterance": "What was my first budget when we started?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-274",
+      "kind": "recall_init",
+      "utterance": "Which city did I pick originally?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-275",
+      "kind": "recall_curr",
+      "utterance": "What filters are currently active?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-276",
+      "kind": "recall_curr",
+      "utterance": "What are you searching for right now?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-277",
+      "kind": "recall_curr",
+      "utterance": "Remind me of my current preferences.",
+      "expected": "current"
+    },
+    {
+      "id": "F300-278",
+      "kind": "repeat",
+      "utterance": "Could you repeat your last response?",
+      "expected": true
+    },
+    {
+      "id": "F300-279",
+      "kind": "ambiguous",
+      "utterance": "Tell me about Southpoint.",
+      "expected": "ambiguous"
+    },
+    {
+      "id": "F300-280",
+      "kind": "recall_init",
+      "utterance": "What was my first budget when we started?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-281",
+      "kind": "recall_init",
+      "utterance": "Which city did I pick originally?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-282",
+      "kind": "recall_curr",
+      "utterance": "What filters are currently active?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-283",
+      "kind": "recall_curr",
+      "utterance": "What are you searching for right now?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-284",
+      "kind": "recall_curr",
+      "utterance": "Remind me of my current preferences.",
+      "expected": "current"
+    },
+    {
+      "id": "F300-285",
+      "kind": "repeat",
+      "utterance": "Could you repeat your last response?",
+      "expected": true
+    },
+    {
+      "id": "F300-286",
+      "kind": "ambiguous",
+      "utterance": "Tell me about Southpoint.",
+      "expected": "ambiguous"
+    },
+    {
+      "id": "F300-287",
+      "kind": "recall_init",
+      "utterance": "What was my first budget when we started?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-288",
+      "kind": "recall_init",
+      "utterance": "Which city did I pick originally?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-289",
+      "kind": "recall_curr",
+      "utterance": "What filters are currently active?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-290",
+      "kind": "recall_curr",
+      "utterance": "What are you searching for right now?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-291",
+      "kind": "recall_curr",
+      "utterance": "Remind me of my current preferences.",
+      "expected": "current"
+    },
+    {
+      "id": "F300-292",
+      "kind": "repeat",
+      "utterance": "Could you repeat your last response?",
+      "expected": true
+    },
+    {
+      "id": "F300-293",
+      "kind": "ambiguous",
+      "utterance": "Tell me about Southpoint.",
+      "expected": "ambiguous"
+    },
+    {
+      "id": "F300-294",
+      "kind": "recall_init",
+      "utterance": "What was my first budget when we started?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-295",
+      "kind": "recall_init",
+      "utterance": "Which city did I pick originally?",
+      "expected": "initial"
+    },
+    {
+      "id": "F300-296",
+      "kind": "recall_curr",
+      "utterance": "What filters are currently active?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-297",
+      "kind": "recall_curr",
+      "utterance": "What are you searching for right now?",
+      "expected": "current"
+    },
+    {
+      "id": "F300-298",
+      "kind": "recall_curr",
+      "utterance": "Remind me of my current preferences.",
+      "expected": "current"
+    },
+    {
+      "id": "F300-299",
+      "kind": "repeat",
+      "utterance": "Could you repeat your last response?",
+      "expected": true
+    },
+    {
+      "id": "F300-300",
+      "kind": "ambiguous",
+      "utterance": "Tell me about Southpoint.",
+      "expected": "ambiguous"
+    }
+  ]
+}

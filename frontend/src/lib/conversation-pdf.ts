@@ -20,8 +20,18 @@ export function buildConversationPdf({
   fallbackPhone,
   fallbackEmail,
 }: ConversationPdfInput): jsPDF {
-  const messages = entries.filter((entry) => entry.text.trim().length > 0);
+  const safeEntries = Array.isArray(entries) ? entries : [];
+  const messages = safeEntries.filter((entry) => String(entry?.text ?? "").trim().length > 0);
   if (!messages.length) throw new Error("A conversation transcript is required.");
+
+  const safeProfile = profile && typeof profile === "object" ? profile : {};
+  const rawDate = startedAt instanceof Date && !Number.isNaN(startedAt.getTime()) ? startedAt : new Date();
+  let formattedDate = "";
+  try {
+    formattedDate = rawDate.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  } catch {
+    formattedDate = rawDate.toISOString();
+  }
 
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const pageWidth = doc.internal.pageSize.getWidth();
@@ -29,8 +39,21 @@ export function buildConversationPdf({
   const margin = 15;
   let y = 18;
 
+  const sanitizePdfText = (raw: string): string =>
+    String(raw ?? "")
+      .replace(/Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/gi, "[REDACTED]")
+      .replace(/\beyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\b/g, "[REDACTED]")
+      .replace(/\[(Tool Call Result|BookingDiag|TranscriptDiag|NovaEventDiag|PerfDiag)[^\]]*\]/gi, "")
+      .replace(/\u20B9/g, "INR ")
+      .replace(/[\u2022\u2023\u25E6\u2043\u2219]/g, "-")
+      .replace(/[\u2013\u2014]/g, "-")
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[^\x20-\x7E\r\n]/g, "")
+      .trim();
+
   const write = (value: unknown, style: "normal" | "bold" = "normal") => {
-    const text = String(value ?? "").trim();
+    const text = sanitizePdfText(String(value ?? "").trim());
     if (!text) return;
     doc.setFont("helvetica", style);
     doc.setFontSize(style === "bold" ? 11 : 10);
@@ -51,14 +74,15 @@ export function buildConversationPdf({
   doc.text("Real Estate Voice Conversation", margin, y);
   y += 10;
   write(`Conversation reference: ${sessionId || "Unavailable"}`);
-  write(`Conversation date and time: ${(startedAt || new Date()).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`);
-  write(`Customer: ${profile.full_name || profile.fullName || fallbackName || "Unavailable"}`);
-  write(`Mobile: ${profile.phone || profile.mobile_number || fallbackPhone || "Not available in this session"}`);
-  write(`Email: ${profile.email || fallbackEmail || "Not available in this session"}`);
+  write(`Conversation date and time: ${formattedDate}`);
+  write(`Customer: ${safeProfile.full_name || safeProfile.fullName || fallbackName || "Unavailable"}`);
+  write(`Mobile: ${safeProfile.phone || safeProfile.mobile_number || fallbackPhone || "Not available in this session"}`);
+  write(`Email: ${safeProfile.email || fallbackEmail || "Not available in this session"}`);
   y += 3;
   write("Complete conversation transcript", "bold");
 
   const propertySummary = (property: any) => {
+    if (!property || typeof property !== "object") return "Property";
     const name = property?.project_name || property?.Project_Name || property?.property_name || "Property";
     const projectId = property?.project_id || property?.Project_ID;
     const location = [property?.locality || property?.Locality, property?.city || property?.City].filter(Boolean).join(", ");
@@ -68,44 +92,40 @@ export function buildConversationPdf({
     return `${name}${facts ? ` (${facts})` : ""}`;
   };
 
-  const sanitizePdfText = (raw: string): string =>
-    raw
-      .replace(/Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/gi, "[REDACTED]")
-      .replace(/\beyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\b/g, "[REDACTED]")
-      .replace(/\[(Tool Call Result|BookingDiag|TranscriptDiag|NovaEventDiag|PerfDiag)[^\]]*\]/gi, "")
-      .replace(/\u20B9/g, "INR ")
-      .replace(/[\u2022\u2023\u25E6\u2043\u2219]/g, "-")
-      .replace(/[\u2013\u2014]/g, "-")
-      .replace(/[\u2018\u2019]/g, "'")
-      .replace(/[\u201C\u201D]/g, '"')
-      .replace(/[^\x20-\x7E\r\n]/g, "")
-      .trim();
-
   for (const entry of messages) {
-    const cleanBody = sanitizePdfText(entry.text);
+    const cleanBody = sanitizePdfText(String(entry?.text ?? ""));
     if (!cleanBody) continue;
     // Keep timestamp header together with at least the first line of the message body
     if (y + 11 > pageHeight - margin) {
       doc.addPage();
       y = 16;
     }
-    write(`${entry.timestamp} - ${entry.speaker}`, "bold");
+    const ts = String(entry?.timestamp || "").trim();
+    const speaker = String(entry?.speaker || (entry?.role === "user" ? "Customer" : "Robot")).trim();
+    write(ts ? `${ts} - ${speaker}` : speaker, "bold");
     write(cleanBody);
-    for (const part of entry.richParts || []) {
+    for (const part of Array.isArray(entry.richParts) ? entry.richParts : []) {
+      if (!part || typeof part !== "object") continue;
       if (part.kind === "catalogue") {
         write("Property recommendations discussed:", "bold");
-        for (const property of part.properties || []) write(`- ${sanitizePdfText(propertySummary(property))}`);
+        const seenIds = new Set<string>();
+        for (const property of Array.isArray(part.properties) ? part.properties : []) {
+          const pid = String(property?.project_id || property?.Project_ID || "").trim();
+          if (pid && seenIds.has(pid)) continue;
+          if (pid) seenIds.add(pid);
+          write(`- ${propertySummary(property)}`);
+        }
       } else if (part.kind === "property") {
         write("Property details discussed:", "bold");
         write(propertySummary(part.property));
         const gallery = part.gallery;
-        if (gallery?.images?.length) {
-          write(`Images discussed: ${gallery.images.map((image: any) => image.label || image.category).filter(Boolean).join(", ")}`);
+        if (Array.isArray(gallery?.images) && gallery.images.length) {
+          write(`Images discussed: ${gallery.images.map((image: any) => image?.label || image?.category).filter(Boolean).join(", ")}`);
         } else if (gallery?.unavailable_reason || gallery?.message) {
           write(`Image availability: ${gallery.unavailable_reason || gallery.message}`);
         }
       } else if (part.kind === "visitor_pass") {
-        const booking = part.booking || {};
+        const booking = part.booking && typeof part.booking === "object" ? part.booking : {};
         write("Confirmed appointment / Digital Visitor Pass:", "bold");
         write(`Status: ${booking.booking_status || booking.status || "Confirmed"}`);
         write(`Visiting ID: ${booking.visiting_id || "Unavailable"}`);

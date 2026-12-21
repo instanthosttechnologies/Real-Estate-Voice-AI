@@ -27,16 +27,17 @@ function runTest(name, fn) {
 }
 
 // ----------------------------------------------------------------------------
-// TEST 1: Password Complexity Enforcement (Argon2id Compatibility)
+// TEST 1: Customer Onboarding & Disabled Public Registration
 // ----------------------------------------------------------------------------
-runTest("Registration password rules match backend Argon2id complexity requirements", () => {
+runTest("Customer onboarding replaces public registration with New and Existing Customer flows", () => {
   const registerSrc = fs.readFileSync(path.join(rootDir, "src/app/register/page.tsx"), "utf8");
+  const pageSrc = fs.readFileSync(path.join(rootDir, "src/app/page.tsx"), "utf8");
 
-  assert(registerSrc.includes("password.length >= 8"), "Must require minimum 8 characters");
-  assert(registerSrc.includes("/[A-Z]/.test(password)"), "Must require uppercase letter");
-  assert(registerSrc.includes("/[a-z]/.test(password)"), "Must require lowercase letter");
-  assert(registerSrc.includes("/\\d/.test(password)") || registerSrc.includes("/[0-9]/.test(password)"), "Must require number");
-  assert(registerSrc.includes("special:"), "Must require special character");
+  assert(registerSrc.includes('redirect("/")') && !registerSrc.includes("password"), "Public /register must redirect to / without password form");
+  assert(pageSrc.includes("Customer Onboarding"), "Homepage must host Customer Onboarding");
+  assert(pageSrc.includes("New Customer") && pageSrc.includes("Existing Customer"), "Both New Customer and Existing Customer options must exist");
+  assert(pageSrc.includes("data-valid-tick") && (pageSrc.includes("Send OTP") || pageSrc.includes("Start Conversation")), "Blue validation ticks and primary submit button must exist");
+  assert(!/<input[^>]*type="password"/i.test(pageSrc), "Customer onboarding must not require a password");
 });
 
 // ----------------------------------------------------------------------------
@@ -119,7 +120,7 @@ runTest("Welcome and advisor pages use clean photographic art with React-owned U
   assert(styles.includes("background-size:cover, cover") && styles.includes("background-position: center center, center center"), "Photographic background must cover and stay centered responsively");
   assert(!styles.includes("/design/estate-scenery.webp"), "Do not use the screenshot-derived scenery image as a full-page background");
   assert(photo.subarray(0, 4).toString("ascii") === "RIFF" && photo.subarray(8, 12).toString("ascii") === "WEBP", "Supplied scenery must be a valid WebP image");
-  assert(page.includes("bm-entry-card-customer") && page.includes("bm-entry-card-admin"), "Welcome and Admin cards must remain real React controls");
+  assert(page.includes("bm-entry-card-customer") && !page.includes("bm-entry-card-admin"), "Demo homepage must keep Customer card and hide Admin Login card");
 });
 
 // ----------------------------------------------------------------------------
@@ -168,17 +169,16 @@ runTest("API client implements JWT storage, automatic refresh rotation, and Bear
   assert(apiSrc.includes("clearStoredSession"), "API client must clear credentials on logout or refresh expiration");
 });
 
-runTest("Returning customer can load mocked OTP from the Development inbox", () => {
+runTest("Administrator login is isolated and site-visit booking requires secure OTP", () => {
   const loginSrc = fs.readFileSync(path.join(rootDir, "src/app/login/page.tsx"), "utf8");
-  const customerOtpFormStart = loginSrc.indexOf('<form onSubmit={handleCustomerVerifyOtp}');
-  const devInboxButton = loginSrc.indexOf('otpDeliveryMode === "development_test_inbox"');
-  const customerOtpFormEnd = loginSrc.indexOf("</form>", customerOtpFormStart);
+  const bookingSrc = fs.readFileSync(path.join(rootDir, "src/components/BookingVerification.tsx"), "utf8");
+  const voiceClientSrc = fs.readFileSync(path.join(rootDir, "src/lib/voice-client.ts"), "utf8");
 
-  assert(customerOtpFormStart >= 0, "Customer OTP verification form must exist");
-  assert(devInboxButton > customerOtpFormStart && devInboxButton < customerOtpFormEnd,
-    "Development inbox control must be inside the customer OTP form");
-  assert(loginSrc.includes("Load the code from the Development test inbox. No email was sent."),
-    "Mocked delivery must not imply a real email was sent");
+  assert(loginSrc.includes("Administrator Sign In") && loginSrc.includes("login(email,password,true)"), "Login page must be restricted to Administrator Sign In");
+  assert(!loginSrc.includes("handleCustomerVerifyOtp"), "Customer OTP login must not exist on /login");
+  assert(bookingSrc.includes("Verify your site visit") && bookingSrc.includes('pattern="[0-9]{6}"'), "BookingVerification must enforce 6-digit booking OTP");
+  assert(bookingSrc.includes("never sent to the voice model"), "Booking OTP must never be sent to the voice model");
+  assert(voiceClientSrc.includes('type: "booking_otp"') && voiceClientSrc.includes('type: "booking_otp_cancel"'), "VoiceClient must send dedicated booking OTP control frames");
 });
 
 console.log("------------------------------------------------------------------");

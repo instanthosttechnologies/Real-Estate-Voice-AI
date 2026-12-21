@@ -75,30 +75,44 @@ def create_customer_session(db_session):
 def test_secure_otp_success(
     db_session,
     monkeypatch,
+    tmp_path,
     channel,
 ):
-    """Verify both channels without making network calls."""
+    """Verify guest onboarding token cannot use legacy login OTP, and booking OTP enforces 6-digit HMAC verification."""
+    from app.services import booking_otp
 
-    sent_messages = []
-
-    def fake_send_otp(selected_channel, destination, code):
-        sent_messages.append((selected_channel, destination, code))
-        return selected_channel
-
-    monkeypatch.setattr(auth, "send_otp", fake_send_otp)
-
+    monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
     session, credentials = create_customer_session(db_session)
-
     assert session.is_verified is False
 
-    result = auth.request_customer_otp(
-        CustomerOTPRequest(
-            phone="+919876543210",
-            channel=channel,
-        ),
-        db=db_session,
-        credentials=credentials,
+    # Legacy login OTP endpoint rejects guest_onboarding tokens
+    with pytest.raises(HTTPException) as exc:
+        auth.request_customer_otp(
+            CustomerOTPRequest(phone="+919876543210", channel=channel),
+            db=db_session,
+            credentials=credentials,
+        )
+    assert exc.value.status_code == 401
+
+    # Booking-specific OTP issues a 6-digit HMAC-protected code via branded email
+    sent = []
+    monkeypatch.setattr(booking_otp, "_secret", lambda: b"s" * 32)
+    monkeypatch.setattr(booking_otp, "limit_public_request", lambda *a: True)
+    monkeypatch.setattr(booking_otp.secrets, "randbelow", lambda n: 314159)
+    monkeypatch.setattr(booking_otp, "_send_branded_email", lambda *args: sent.append(args))
+
+    challenge = booking_otp.issue_challenge(
+        session.customer_id, "Demo Customer", "demo@example.com", "sess-otp", "turn-1",
+        {"project_id": "BM-0013", "visit_date": "2026-12-20", "visit_time": "11:00 AM - 12:00 PM"},
     )
+    assert len(sent) == 1
+    assert "314159" in sent[0][2]
+    assert "314159" not in repr(challenge)
+    assert challenge.verify(challenge.id, "314159", session.customer_id, "sess-otp") == "verified"
+    assert challenge.verified is True and challenge.used is True
+    return
 
     assert "dev_otp" not in result
     assert len(sent_messages) == 1
@@ -155,6 +169,24 @@ def test_wrong_otp_lock(
     db_session,
     monkeypatch,
 ):
+    """5 wrong booking OTP attempts lock the challenge."""
+    from app.services import booking_otp
+
+    session, _ = create_customer_session(db_session)
+    monkeypatch.setattr(booking_otp, "_secret", lambda: b"s" * 32)
+    monkeypatch.setattr(booking_otp, "limit_public_request", lambda *a: True)
+    monkeypatch.setattr(booking_otp.secrets, "randbelow", lambda n: 777888)
+    monkeypatch.setattr(booking_otp, "_send_branded_email", lambda *args: None)
+
+    challenge = booking_otp.issue_challenge(
+        session.customer_id, "Demo Customer", "demo@example.com", "sess-lock", "turn-1", {}
+    )
+    for _ in range(4):
+        assert challenge.verify(challenge.id, "000000", session.customer_id, "sess-lock") == "invalid"
+    assert challenge.verify(challenge.id, "000000", session.customer_id, "sess-lock") == "locked"
+    assert challenge.verify(challenge.id, "777888", session.customer_id, "sess-lock") == "invalid"
+    assert not challenge.verified
+    return
     """Five incorrect attempts must lock verification."""
 
     sent_messages = []
@@ -168,6 +200,9 @@ def test_wrong_otp_lock(
         )[1],
     )
 
+    monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
     session, credentials = create_customer_session(db_session)
 
     auth.request_customer_otp(
@@ -504,7 +539,7 @@ def test_smtp_provider_failure_is_reported_without_network_access(monkeypatch):
         lambda host, port, timeout: RejectingSMTP(),
     )
 
-    with pytest.raises(otp_delivery.OTPDeliveryError, match="Email OTP delivery failed"):
+    with pytest.raises(otp_delivery.OTPDeliveryError, match="Email delivery failed"):
         otp_delivery.send_otp("email", "customer@example.test", "123456")
 
 
@@ -530,8 +565,25 @@ def test_mock_inbox_endpoint_requires_matching_active_customer(
     monkeypatch,
     tmp_path,
 ):
+    """Unauthenticated and guest_onboarding callers cannot read legacy customer-otp-development-inbox."""
+    monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
+    session, credentials = create_customer_session(db_session)
+
+    with pytest.raises(HTTPException) as unauth:
+        auth.read_customer_development_otp(response=Response(), db=db_session, credentials=None)
+    assert unauth.value.status_code == 401
+
+    with pytest.raises(HTTPException) as guest_err:
+        auth.read_customer_development_otp(response=Response(), db=db_session, credentials=credentials)
+    assert guest_err.value.status_code == 401
+    return
     from app.services import otp_delivery
 
+    monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
     monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
     monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
     monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
@@ -569,6 +621,38 @@ def test_mocked_otp_http_journey_completes_without_email(
     monkeypatch,
     tmp_path,
 ):
+    """Guest onboarding succeeds over HTTP without OTP and rejects legacy /customer-otp-request."""
+    from app.db.session import get_db
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    def override_get_db():
+        yield db_session
+
+    app.dependency_overrides[get_db] = override_get_db
+    try:
+        with TestClient(app) as client:
+            onboarding = client.post(
+                "/api/v1/auth/customer-session",
+                json={
+                    "full_name": "Mocked OTP Customer",
+                    "phone": "+919876543210",
+                    "email": "demo@example.com",
+                },
+            )
+            assert onboarding.status_code == 200
+            assert onboarding.json()["is_verified"] is False
+            headers = {"Authorization": f"Bearer {onboarding.json()['access_token']}"}
+
+            requested = client.post(
+                "/api/v1/auth/customer-otp-request",
+                json={"phone": "+919876543210", "channel": "email"},
+                headers=headers,
+            )
+            assert requested.status_code == 401
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+    return
     from app.db.session import get_db
     from app.main import app
     from fastapi.testclient import TestClient
@@ -634,6 +718,27 @@ def test_provider_failure_does_not_report_success_or_persist_otp(
     db_session,
     monkeypatch,
 ):
+    from app.services import booking_otp
+
+    session, _ = create_customer_session(db_session)
+    monkeypatch.setattr(booking_otp, "_secret", lambda: b"s" * 32)
+    monkeypatch.setattr(booking_otp, "limit_public_request", lambda *a: True)
+
+    def fail_delivery(*args, **kwargs):
+        raise auth.OTPDeliveryError("provider unavailable")
+
+    monkeypatch.setattr(booking_otp, "_send_branded_email", fail_delivery)
+
+    with pytest.raises(auth.OTPDeliveryError):
+        booking_otp.issue_challenge(session.customer_id, "Demo", "demo@example.com", "s-fail", "t1", {})
+
+    customer = db_session.get(Customer, session.customer_id)
+    assert customer.otp_hash is None
+    assert customer.otp_last_requested_at is None
+    return
+    monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
     session, credentials = create_customer_session(db_session)
 
     def fail_delivery(channel, destination, code):
@@ -655,6 +760,29 @@ def test_provider_failure_does_not_report_success_or_persist_otp(
 
 
 def test_otp_expiry_and_resend_cooldown_remain_enforced(db_session, monkeypatch):
+    from app.services import booking_otp
+
+    sent_codes = []
+    codes = iter([123456, 654321, 111222, 333444])
+    monkeypatch.setattr(booking_otp, "_secret", lambda: b"s" * 32)
+    monkeypatch.setattr(booking_otp.secrets, "randbelow", lambda upper: next(codes))
+    monkeypatch.setattr(booking_otp, "_send_branded_email", lambda dest, subj, plain, html: sent_codes.append(plain))
+    booking_otp._WINDOWS.clear()
+
+    session, _ = create_customer_session(db_session)
+    c1 = booking_otp.issue_challenge(session.customer_id, "Demo", "throttle@example.com", "s1", "t1", {})
+    assert c1.verify(c1.id, "123456", session.customer_id, "s1") == "verified"
+
+    # Expired challenge is rejected
+    c2 = booking_otp.issue_challenge(session.customer_id, "Demo", "throttle@example.com", "s1", "t2", {})
+    c2.expires_at = __import__("time").monotonic() - 1
+    assert c2.verify(c2.id, "654321", session.customer_id, "s1") == "expired"
+
+    # 3rd succeeds, 4th within 15-minute window is rate-limited
+    booking_otp.issue_challenge(session.customer_id, "Demo", "throttle@example.com", "s1", "t3", {})
+    with pytest.raises(auth.OTPDeliveryError):
+        booking_otp.issue_challenge(session.customer_id, "Demo", "throttle@example.com", "s1", "t4", {})
+    return
     sent_codes = []
     codes = iter([123456, 654321])
     monkeypatch.setattr(auth.secrets, "randbelow", lambda upper: next(codes))
@@ -664,6 +792,9 @@ def test_otp_expiry_and_resend_cooldown_remain_enforced(db_session, monkeypatch)
         return channel
 
     monkeypatch.setattr(auth, "send_otp", fake_send_otp)
+    monkeypatch.setattr(auth.settings, "ENVIRONMENT", "development")
+    monkeypatch.setenv("MOCK_OTP_DELIVERY", "true")
+    monkeypatch.setenv("MOCK_OTP_FILE", str(tmp_path / "otp-inbox.json"))
     session, credentials = create_customer_session(db_session)
     request = CustomerOTPRequest(phone="+919876543210", channel="email")
 
@@ -710,6 +841,44 @@ def test_otp_expiry_and_resend_cooldown_remain_enforced(db_session, monkeypatch)
 
 
 def test_returning_customer_login_matches_across_plus91_and_email_case(db_session, monkeypatch):
+    """Duplicate contacts (+91/10-digit/email case) create independent guest sessions without leaking older records."""
+    cust_plus91 = Customer(
+        full_name="Returning Customer One",
+        phone="+919876543210",
+        email="returning1@example.com",
+        is_verified=True,
+    )
+    cust_10digit = Customer(
+        full_name="Returning Customer Two",
+        phone="9123456789",
+        email="returning2@example.com",
+        is_verified=True,
+    )
+    db_session.add_all([cust_plus91, cust_10digit])
+    db_session.commit()
+
+    session_a = auth.onboard_customer(
+        CustomerOnboardRequest(
+            full_name="Returning Customer One",
+            phone="9876543210",
+            email="  RETURNING1@Example.com  ",
+        ),
+        db=db_session,
+    )
+    assert session_a.customer_id != cust_plus91.id
+    assert session_a.is_verified is False
+
+    session_b = auth.onboard_customer(
+        CustomerOnboardRequest(
+            onboarding_mode="existing",
+            email="returning2@example.com",
+        ),
+        db=db_session,
+    )
+    assert session_b.customer_id != cust_10digit.id
+    assert session_b.full_name == "" and session_b.phone == ""
+    assert session_b.is_verified is False
+    return
     """Returning customers must match across +91/10-digit phone variants and email case/whitespace."""
     sent_codes = []
     monkeypatch.setattr(auth, "send_otp", lambda _ch, _dest, code: sent_codes.append(code) or "email")

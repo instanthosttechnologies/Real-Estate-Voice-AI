@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_role
+from app.api.deps import require_platform_role
 from app.db.session import get_db
 from app.models.ingestion import IngestionBatch
 from app.models.user import User
@@ -27,7 +27,7 @@ router = APIRouter(prefix="/ingestion", tags=["Dynamic Dataset Ingestion"])
 @router.post("/preview", response_model=IngestionPreviewResponse)
 async def preview_uploaded_file(
     file: UploadFile = File(...),
-    current_user: User = Depends(require_role(["super_owner", "admin"])),
+    current_user: User = Depends(require_platform_role(["super_owner", "admin"])),
 ):
     """
     Parses dynamic file upload (Excel, CSV, JSON, PDF) and returns 15 sample preview rows
@@ -49,7 +49,7 @@ async def execute_batch_ingestion(
     file: UploadFile = File(...),
     mappings_json: str = Form(..., description="JSON string of source_col -> canonical_field"),
     conflict_strategy: ConflictResolutionStrategy = Form(default=ConflictResolutionStrategy.NEW_VERSION),
-    current_user: User = Depends(require_role(["super_owner"])),
+    current_user: User = Depends(require_platform_role(["super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -82,7 +82,7 @@ async def execute_batch_ingestion(
 @router.post("/rollback/{batch_id}", response_model=RollbackResponse)
 def rollback_batch(
     batch_id: uuid.UUID,
-    current_user: User = Depends(require_role(["super_owner"])),
+    current_user: User = Depends(require_platform_role(["super_owner"])),
     db: Session = Depends(get_db),
 ):
     """
@@ -106,7 +106,7 @@ def rollback_batch(
 
 @router.get("/batches", response_model=List[IngestionResultResponse])
 def list_ingestion_batches(
-    current_user: User = Depends(require_role(["super_owner", "admin"])),
+    current_user: User = Depends(require_platform_role(["super_owner", "admin"])),
     db: Session = Depends(get_db),
 ):
     """
