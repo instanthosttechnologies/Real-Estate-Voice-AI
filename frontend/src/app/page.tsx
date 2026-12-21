@@ -3,14 +3,21 @@ import React, { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { Mic, User, ArrowRight, ArrowLeft, Sparkles, AlertCircle, Building2, Layers3, Waves, CalendarDays, Globe2, CheckCircle2, Loader2 } from "lucide-react";
+import { Mic, User, ArrowRight, ArrowLeft, AlertCircle, Building2, Layers3, Waves, CalendarDays, Globe2, CheckCircle2, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { CountryCodePhoneInput } from "@/components/CountryCodePhoneInput";
+import {
+  DEFAULT_PHONE_COUNTRY,
+  validateInternationalPhone,
+  type PhoneCountry,
+} from "@/lib/phone-countries";
 export default function WelcomePage() {
   const { isLoading, registerSendOtp } = useAuth();
   const router = useRouter();
   const [viewMode, setViewMode] = useState<"selection" | "customer_form">("selection");
   const [customerMode, setCustomerMode] = useState<"new" | "existing">("new");
   const [fullName,setFullName] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState<PhoneCountry>(DEFAULT_PHONE_COUNTRY);
   const [phone,setPhone] = useState("");
   const [email,setEmail] = useState("");
   const [formError,setFormError] = useState<string|null>(null);
@@ -18,8 +25,8 @@ export default function WelcomePage() {
   const submissionIdRef = useRef<string>("");
 
   const isNameValid = fullName.trim().length >= 2 && fullName.trim().length <= 255;
-  const phoneDigits = phone.replace(/\D/g, "");
-  const isPhoneValid = phoneDigits.length >= 7 && phoneDigits.length <= 15 && phone.trim().length <= 25;
+  const phoneValidation = validateInternationalPhone(phoneCountry, phone);
+  const isPhoneValid = phoneValidation.valid;
   const isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim()) && email.trim().length <= 254;
   const isFormValid = customerMode === "new" ? (isNameValid && isPhoneValid && isEmailValid) : isEmailValid;
 
@@ -32,7 +39,7 @@ export default function WelcomePage() {
     try {
       await registerSendOtp(
         customerMode === "new" ? fullName.trim() : "",
-        customerMode === "new" ? phone.trim() : "",
+        customerMode === "new" ? phoneValidation.e164 : "",
         email.trim(),
         customerMode
       );
@@ -65,7 +72,6 @@ export default function WelcomePage() {
 
       <main className={`bm-welcome-main ${viewMode !== "selection" ? "bm-form-view" : ""}`}>
         <div className="bm-home-intro">
-          <span className="bm-eyebrow"><Sparkles size={19} aria-hidden="true" /> Voice Assistance <span aria-hidden="true">•</span> Real Estate AI</span>
           <h1>Real Estate Voice AI</h1>
           <p>Speak naturally to discover properties, get project details, explore amenities,<br className="bm-desktop-only" /> and schedule site visits — all through a simple voice conversation.</p>
         </div>
@@ -152,25 +158,18 @@ export default function WelcomePage() {
                         )}
                       </div>
                     </label>
-                    <label className="block text-sm font-semibold">
-                      Phone Number
-                      <div className="relative mt-1">
-                        <input
-                          type="tel"
-                          autoComplete="tel"
-                          required
-                          minLength={7}
-                          maxLength={25}
-                          value={phone}
-                          onChange={e => { setPhone(e.target.value); resetSubmissionId(); }}
-                          className="block w-full border border-slate-300 rounded-lg p-3 pr-10"
-                          placeholder="Enter your phone number"
-                        />
-                        {isPhoneValid && (
-                          <CheckCircle2 size={18} className="absolute right-3 top-1/2 -translate-y-1/2 text-sky-600" aria-label="Phone number format valid" data-valid-tick="phone" />
-                        )}
-                      </div>
-                    </label>
+                    <div className="block text-sm font-semibold">
+                      Mobile Number
+                      <CountryCodePhoneInput
+                        country={phoneCountry}
+                        onCountryChange={(next) => { setPhoneCountry(next); resetSubmissionId(); }}
+                        nationalNumber={phone}
+                        onNationalNumberChange={(val) => { setPhone(val); resetSubmissionId(); }}
+                        isValid={isPhoneValid}
+                        error={phoneValidation.error}
+                        required={true}
+                      />
+                    </div>
                   </>
                 )}
                 <label className="block text-sm font-semibold">

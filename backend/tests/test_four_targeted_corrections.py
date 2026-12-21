@@ -179,3 +179,67 @@ def test_correction3_and_4_visitor_pass_and_advisor_scoping():
     assert summary_b2["confirmed_booking_found"] is True
     assert summary_b2["assigned_agent"] == "Ananya Krishnan"
     assert "Ananya Krishnan" in summary_b2["voice_summary"]
+
+
+def test_correction_locality_and_city_voice_announcement_and_fallback():
+    from app.services.real_estate.demo_dataset import DemoDatasetService
+
+    # 1. General search_properties preserves both city and locality for natural announcement,
+    #    while omitting full street address unless explicitly requested via details/location.
+    sample_bangalore_1 = {
+        "project_id": "P_BLR_1",
+        "project_name": "Stonebridge Garden Villas",
+        "city": "Bengaluru",
+        "locality": "Electronic City",
+        "full_address": "101 Tech Park Road, Electronic City, Bengaluru",
+    }
+    sample_bangalore_2 = {
+        "project_id": "P_BLR_2",
+        "project_name": "Westbrook Villas",
+        "city": "Bengaluru",
+        "locality": "Yelahanka",
+        "full_address": "22 Lake View Road, Yelahanka, Bengaluru",
+    }
+    sample_no_locality = {
+        "project_id": "P_CHE_NOLOC",
+        "project_name": "Coastal Enclave",
+        "city": "Chennai",
+        "locality": None,
+        "full_address": "Chennai",
+    }
+    search_payload = {
+        "tool_name": "search_properties",
+        "success": True,
+        "data": {
+            "properties": [dict(sample_bangalore_1), dict(sample_bangalore_2), dict(sample_no_locality)],
+            "voice_summary": "I found 3 matching villa listings.",
+        },
+    }
+    sanitized_search = VoiceSessionOrchestrator._customer_safe_tool_result(search_payload)
+    props = sanitized_search["data"]["properties"]
+    assert props[0]["city"] == "Bengaluru" and props[0]["locality"] == "Electronic City"
+    assert props[1]["city"] == "Bengaluru" and props[1]["locality"] == "Yelahanka"
+    assert props[2]["city"] == "Chennai" and props[2]["locality"] is None
+    for vp in props:
+        assert "full_address" not in vp
+        assert "address" not in vp
+
+    # 2. Explicit details/location request preserves full_address
+    details_payload = {
+        "tool_name": "get_property_details",
+        "success": True,
+        "data": dict(sample_bangalore_1),
+    }
+    sanitized_details = VoiceSessionOrchestrator._customer_safe_tool_result(details_payload)
+    assert sanitized_details["data"]["locality"] == "Electronic City"
+    assert sanitized_details["data"]["full_address"] == "101 Tech Park Road, Electronic City, Bengaluru"
+
+    # 3. Switching between Bangalore and Chennai + strict BHK/budget filtering
+    svc = DemoDatasetService.get_instance()
+    blr_villas = svc.search_properties(city="Bangalore", property_type="Villa", allowed_bhks=[4, 5], limit=10)
+    chn_villas = svc.search_properties(city="Chennai", property_type="Villa", allowed_bhks=[4, 5], limit=10)
+    for m in blr_villas:
+        assert "bengaluru" in str(m.get("city") or "").lower() or "bangalore" in str(m.get("city") or "").lower()
+    for m in chn_villas:
+        assert "chennai" in str(m.get("city") or "").lower()
+        assert "3 bhk" not in str(m.get("featured_bhk") or "").lower()

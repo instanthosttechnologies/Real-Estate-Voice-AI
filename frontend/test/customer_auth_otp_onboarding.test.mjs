@@ -15,7 +15,7 @@ const protectedSrc = fs.readFileSync(path.join(rootDir, "src/components/Protecte
 const globalsSrc = fs.readFileSync(path.join(rootDir, "src/app/globals.css"), "utf8");
 
 // 1. Registration 3 mandatory fields for New Customer, email-only for Existing Customer + Send OTP
-assert(pageSrc.includes("Full Name") && pageSrc.includes("Phone Number") && pageSrc.includes("Email Address"));
+assert(pageSrc.includes("Full Name") && (pageSrc.includes("Mobile Number") || pageSrc.includes("Phone Number")) && pageSrc.includes("Email Address"));
 assert(pageSrc.includes('customerMode === "new" &&') && pageSrc.includes('customerMode === "new" ? (isNameValid && isPhoneValid && isEmailValid) : isEmailValid'));
 assert(pageSrc.includes("Send OTP") && pageSrc.includes('router.push("/verify-otp")'));
 assert(pageSrc.includes("registerSendOtp"));
@@ -44,7 +44,8 @@ assert(miniRobotSrc.includes("Play Welcome Audio"), "MiniRobotGuide must include
 assert(protectedSrc.includes("requireVerifiedCustomer") && protectedSrc.includes('session.isVerified !== true'));
 assert(!customerSrc.includes('?start=1'), "Customer portal must not auto-start voice session before explicit Start Conversation");
 assert(customerSrc.includes("data-spotlight-overlay") && customerSrc.includes("Click Here."));
-assert(customerSrc.includes("Welcome to Brainmagic Real Estate Company! Click here to explore our property services. Our AI property assistant is ready to help you find your dream property."));
+assert(customerSrc.includes("Welcome to Brainmagic! I'm your property assistant. Let's explore properties that match your preferences. When you find one you like, I can help you schedule a site visit. Select Start Conversation to begin."));
+assert(!customerSrc.includes("compare options"), "Mini robot intro must not mention compare options");
 assert(customerSrc.includes("bm-start-conversation-btn"));
 assert(customerSrc.includes("speechSynthesis.cancel()"));
 assert(customerSrc.includes("bm_spotlight_pending"));

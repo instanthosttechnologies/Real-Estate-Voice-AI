@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative CCTV Security amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#38bdf8" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M480 80 760 185v175c0 140-115 230-280 300-165-70-280-160-280-300V185z" fill="#dbeafe" stroke="#2563eb" stroke-width="18"/><path d="M260 255h240l90 65-90 65H260z" fill="#1e40af"/><circle cx="295" cy="320" r="30" fill="#7dd3fc"/><path d="M520 255v130m0-65h110v100" fill="none" stroke="#1e40af" stroke-width="22"/><circle cx="630" cy="420" r="35" fill="#0ea5e9"/><path d="M150 515h120m420 0h120" stroke="#60a5fa" stroke-width="16"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#38bdf8" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · CCTV SECURITY</text></svg>

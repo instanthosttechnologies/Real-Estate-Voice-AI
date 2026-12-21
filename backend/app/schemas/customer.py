@@ -28,11 +28,20 @@ def normalize_customer_phone(value: str) -> str:
     phone normalization behavior.
     """
 
-    clean = re.sub(r"[^\d+]", "", value.strip())
+    raw = value.strip()
+    # Collapse accidental repeated calling code prefixes like "+91+91 9876543210"
+    raw = re.sub(r"^(\+\d{1,4})\s*\1(?=\s*\d)", r"\1", raw)
+    if raw.startswith("00"):
+        raw = "+" + raw[2:]
+    clean = re.sub(r"[^\d+]", "", raw)
+    if clean.count("+") > 1 or ("+" in clean and not clean.startswith("+")):
+        clean = ("+" if clean.startswith("+") else "") + clean.replace("+", "")
     digits = re.sub(r"\D", "", clean)
 
     if len(digits) < 7:
         raise ValueError("Phone number must contain at least 7 digits.")
+    if len(digits) > 15:
+        raise ValueError("Phone number must not exceed 15 digits.")
 
     return clean
 

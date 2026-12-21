@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative Power Backup amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#facc15" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M480 80 740 175v180c0 125-105 210-260 270-155-60-260-145-260-270V175z" fill="#fef9c3" stroke="#ca8a04" stroke-width="18"/><path d="m515 165-150 190h115l-30 145 160-220H485z" fill="#eab308"/><path d="M190 525h580" stroke="#a16207" stroke-width="16"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#facc15" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · POWER BACKUP</text></svg>

@@ -1957,7 +1957,7 @@ export default function CustomerPortal() {
                       compact={true}
                       autoSpeak={true}
                       pointDirection={placeAbove ? "down" : "up"}
-                      message="Welcome to Brainmagic Real Estate Company! Click here to explore our property services. Our AI property assistant is ready to help you find your dream property."
+                      message="Welcome to Brainmagic! I'm your property assistant. Let's explore properties that match your preferences. When you find one you like, I can help you schedule a site visit. Select Start Conversation to begin."
                     />
                   </div>
                   {placeAbove && (

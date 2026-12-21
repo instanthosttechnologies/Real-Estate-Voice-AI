@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Illustrative Co-working Lounge amenity reference</title>
+<desc id="desc">Original vector illustration, not a photograph of any specific property. Illustrative reference image — not a photograph of the actual property.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#f8fafc"/><stop offset="1" stop-color="#2dd4bf" stop-opacity=".20"/></linearGradient></defs>
+<rect width="960" height="600" rx="30" fill="url(#bg)"/><path d="M100 160h760v360H100z" fill="#ccfbf1"/><path d="M160 400h290v30H160zm350 0h290v30H510z" fill="#0f766e"/><path d="M190 290h230v100H190zm350 0h230v100H540z" fill="#fff" stroke="#14b8a6" stroke-width="12"/><path d="M290 430v80m150-80v80m180-80v80m150-80v80" stroke="#115e59" stroke-width="16"/><circle cx="300" cy="235" r="28" fill="#fbbf24"/><circle cx="660" cy="235" r="28" fill="#fbbf24"/>
+<rect x="22" y="22" width="916" height="556" rx="24" fill="none" stroke="#2dd4bf" stroke-opacity=".55" stroke-width="4"/>
+<text x="480" y="565" text-anchor="middle" font-family="Arial,sans-serif" font-size="25" font-weight="700" fill="#0f172a">ILLUSTRATIVE AMENITY REFERENCE · CO-WORKING LOUNGE</text></svg>
