@@ -225,6 +225,12 @@ export function isApprovedIllustrativePropertyImage(data: any): boolean {
   }
 
   if (
+    /^\/property-images\/demo-catalogue\/[a-f0-9]+\.(?:jpg|jpeg|png|webp)$/i.test(url)
+  ) {
+    return true;
+  }
+
+  if (
     category === "front_elevation" &&
     /^\/property-images\/apartments\/[a-z0-9-]+\.jpg$/.test(url)
   ) {

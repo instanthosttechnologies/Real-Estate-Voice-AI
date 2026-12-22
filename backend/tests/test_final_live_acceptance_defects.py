@@ -13,15 +13,15 @@ EXCEL_PATH = str(Path(__file__).resolve().parents[2] / "BrainMagic_RealEstate_Up
 
 def test_explicit_property_switch_and_south_point_court_spelling_after_industrial_search():
     ds = DemoDatasetService(EXCEL_PATH)
-    # 1. Simulate active industrial property selection (Grandview Integrated Park 190)
+    # 1. Simulate active industrial property selection (Logistics Hub 2)
     gv = ds.get_property_details("BM-0190")
     assert gv is not None
     state = SessionState(session_id="test-prop-switch")
     state.set_search_context(criteria={"property_category": "industrial"}, recommended=[gv], all_matches=[gv], total_matches=1)
     assert state.get_selected_property()["project_id"] == "BM-0190"
 
-    # 2. Customer explicitly requests "South Point Court" (with space) outside industrial filter
-    for variant in ("South Point Court", "Southpoint Court", "BM-0013"):
+    # 2. Customer explicitly requests "Residential Property 13" (with space) outside industrial filter
+    for variant in ("Residential Property 13", "Residential Property 13", "BM-0013"):
         details = ds.get_property_details(variant)
         assert details is not None, f"Expected resolution for {variant}"
         assert details["project_id"] == "BM-0013"
@@ -38,7 +38,7 @@ def test_explicit_property_switch_and_south_point_court_spelling_after_industria
 
 def test_multiple_amenities_partial_availability_and_southpoint_amenities():
     ds = DemoDatasetService(EXCEL_PATH)
-    # Grandview Integrated Park 190 has Loading Dock, Fire Safety, Power Backup, Conference Hall — NOT Truck Parking
+    # Logistics Hub 2 has Loading Dock, Fire Safety, Power Backup, Conference Hall — NOT Truck Parking
     res = ds.get_property_images("BM-0190", "truck parking and loading dock")
     assert res["success"] is True
     assert res["has_images"] is True
@@ -49,7 +49,7 @@ def test_multiple_amenities_partial_availability_and_southpoint_amenities():
     assert "Truck Parking" in res["message"]
     assert "not listed" in res["message"].lower()
 
-    # Southpoint Court 4 recorded amenities
+    # Residential Property 13 4 recorded amenities
     sc_amens = ds.get_property_images("BM-0013", "amenities")
     assert sc_amens["success"] is True
     assert sc_amens["reference_count"] == 4

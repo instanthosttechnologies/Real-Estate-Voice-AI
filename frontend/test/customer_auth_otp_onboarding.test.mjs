@@ -32,11 +32,11 @@ assert(verifyOtpSrc.includes("Resend OTP"));
 assert(verifyOtpSrc.includes("Your OTP has expired. Please request a new verification code."));
 assert(verifyOtpSrc.includes('inputMode="numeric"') && verifyOtpSrc.includes("handlePaste"));
 
-// 3. Mini animated robot welcome screen
-assert(welcomeSrc.includes("Welcome to Brainmagic Real Estate Voice AI!"));
-assert(welcomeSrc.includes("Come, let's explore your dream property."));
-assert(welcomeSrc.includes("Let&apos;s Get Started") || welcomeSrc.includes("Let's Get Started"));
-assert(welcomeSrc.includes('router.push("/customer?guide=1")'));
+// 3. First full-screen /welcome robot screen removed; direct redirect to /customer?guide=1
+assert(!welcomeSrc.includes("MiniRobotGuide"), "First full-screen /welcome Spotlight robot must be removed");
+assert(!welcomeSrc.includes("WELCOME_SPEECH"), "First introductory welcome speech must be removed");
+assert(welcomeSrc.includes('router.replace("/customer?guide=1")'), "Direct /welcome visits must redirect straight to /customer?guide=1");
+assert(!verifyOtpSrc.includes('"/welcome"'), "OTP verification must redirect directly to /customer?guide=1, never /welcome");
 assert(!welcomeSrc.includes("getUserMedia"), "Welcome page must not request microphone permission");
 assert(miniRobotSrc.includes("Play Welcome Audio"), "MiniRobotGuide must include autoplay fallback button");
 

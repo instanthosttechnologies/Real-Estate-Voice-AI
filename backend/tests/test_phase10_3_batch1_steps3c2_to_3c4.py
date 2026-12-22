@@ -115,8 +115,8 @@ def test_step3c2_self_correction_rechecks_authoritative_dataset():
     ]
     orch, driver, _ = _run_events(events)
     corr = driver.tool_results[2]["result"]["data"]
-    assert "Parkside Garden Villas" in corr["voice_summary"]
-    assert "Cedarbrook Villa Estates" in corr["voice_summary"]
+    assert "Villa 6" in corr["voice_summary"]
+    assert "Villa 11" in corr["voice_summary"]
     assert len(orch.session_state.customer_corrections) == 1
 
 

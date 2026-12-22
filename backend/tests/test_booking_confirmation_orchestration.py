@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import json
 import uuid
 from types import SimpleNamespace
@@ -51,14 +51,14 @@ def test_final_approval_executes_once_without_waiting_for_model_tool_request(mon
     orchestrator.booking_confirmation.prepare(
         {
             "project_id": "BM-0013",
-            "property_name": "Southpoint Court",
+            "property_name": "Residential Property 13",
             "visit_date": "2026-12-08",
             "visit_time": "03:00 PM - 04:00 PM",
         },
         "test-booking-session:turn:1",
     )
     orchestrator.booking_confirmation.observe_assistant(
-        "Your requested visit is to Southpoint Court on December 8 at 3 PM. "
+        "Your requested visit is to Residential Property 13 on December 8 at 3 PM. "
         "Shall I confirm your appointment?",
         "test-booking-session:turn:1",
     )
@@ -100,7 +100,7 @@ def test_final_approval_executes_once_without_waiting_for_model_tool_request(mon
                 "visit_id": str(visit_id),
                 "visiting_id": "VIS-TEST-ONCE",
                 "project_id": "BM-0013",
-                "property_name": "Southpoint Court",
+                "property_name": "Residential Property 13",
                 "visit_date": "2026-12-08",
                 "visit_time": "03:00 PM - 04:00 PM",
             },
@@ -125,7 +125,7 @@ def test_final_approval_executes_once_without_waiting_for_model_tool_request(mon
             tool_use_id="model-retry-1",
             arguments={
                 "project_id": "BM-0013",
-                "property_name": "Southpoint Court",
+                "property_name": "Residential Property 13",
                 "visit_date": "2026-12-08",
                 "visit_time": "03:00 PM - 04:00 PM",
             },
@@ -225,7 +225,7 @@ def test_live_confirmation_loop_reproduction_with_fragmented_readback_and_db_per
                 session_id=orch.session_id,
                 transcript_payload=TranscriptDeltaPayload(
                     role="user",
-                    delta="Can you book Southpoint Court for tomorrow at four PM?",
+                    delta="Can you book Residential Property 13 for tomorrow at four PM?",
                     is_final=True,
                     turn_id="u1",
                 ),
@@ -238,7 +238,7 @@ def test_live_confirmation_loop_reproduction_with_fragmented_readback_and_db_per
                     tool_use_id="call-prep-1",
                     arguments={
                         "project_id": "BM-0013",
-                        "property_name": "Southpoint Court",
+                        "property_name": "Residential Property 13",
                         "visit_date": visit_day,
                         "visit_time": "04:00 PM - 05:00 PM",
                     },
@@ -249,7 +249,7 @@ def test_live_confirmation_loop_reproduction_with_fragmented_readback_and_db_per
                 session_id=orch.session_id,
                 transcript_payload=TranscriptDeltaPayload(
                     role="assistant",
-                    delta=f"Your requested visit is to Southpoint Court on {visit_day} at 04: 00 PM - 05:00 PM.",
+                    delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 04: 00 PM - 05:00 PM.",
                     is_final=False,
                     turn_id="a1",
                 ),
@@ -292,7 +292,7 @@ def test_live_confirmation_loop_reproduction_with_fragmented_readback_and_db_per
                     tool_use_id="call-retry-1",
                     arguments={
                         "project_id": "BM-0013",
-                        "property_name": "Southpoint Court",
+                        "property_name": "Residential Property 13",
                         "visit_date": visit_day,
                         "visit_time": "04:00 PM - 05:00 PM",
                     },
@@ -328,7 +328,7 @@ def test_live_confirmation_loop_reproduction_with_fragmented_readback_and_db_per
 
         appts = db.scalars(select(Appointment)).all()
         assert len(appts) == 1
-        assert appts[0].property_name == "Southpoint Court"
+        assert appts[0].property_name == "Residential Property 13"
         assert appts[0].visiting_id.startswith("VIS-")
         assert appts[0].booking_status == "confirmed"
         assert len(sent_emails) == 2
@@ -416,7 +416,7 @@ def test_second_live_booking_conversation_perfect_then_confirmed(monkeypatch):
                     tool_use_id="prep-1",
                     arguments={
                         "project_id": "BM-0013",
-                        "property_name": "Southpoint Court",
+                        "property_name": "Residential Property 13",
                         "visit_date": visit_day,
                         "visit_time": "11:00 AM - 12:00 PM",
                     },
@@ -427,7 +427,7 @@ def test_second_live_booking_conversation_perfect_then_confirmed(monkeypatch):
                 session_id=orch.session_id,
                 transcript_payload=TranscriptDeltaPayload(
                     role="assistant",
-                    delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11: 00 AM - 12: 00 PM. Shall I confirm your appointment?",
+                    delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 11: 00 AM - 12: 00 PM. Shall I confirm your appointment?",
                     is_final=True,
                     turn_id="a1",
                 ),
@@ -450,7 +450,7 @@ def test_second_live_booking_conversation_perfect_then_confirmed(monkeypatch):
                     tool_use_id="prep-2",
                     arguments={
                         "project_id": "BM-0013",
-                        "property_name": "Southpoint Court",
+                        "property_name": "Residential Property 13",
                         "visit_date": visit_day,
                         "visit_time": "11:00 AM - 12:00 PM",
                     },
@@ -505,7 +505,7 @@ def test_second_live_booking_conversation_perfect_then_confirmed(monkeypatch):
 
         appts = db.scalars(select(Appointment)).all()
         assert len(appts) == 1
-        assert appts[0].property_name == "Southpoint Court"
+        assert appts[0].property_name == "Residential Property 13"
         assert appts[0].visiting_id.startswith("VIS-")
         assert appts[0].booking_status == "confirmed"
         assert len(sent_emails) == 2

@@ -75,7 +75,7 @@ def test_query_e_show_all_verified_property_projects():
 def test_query_f_mumbai_vs_thane_distinction():
     mumbai_resp = dispatch_agent_tool(None, "search_properties", {"city": "Mumbai"})
     assert _project_ids(mumbai_resp)[:3] == ["BM-0005", "BM-0012", "BM-0021"]
-    assert mumbai_resp.data["properties"][0]["project_name"] == "Olive Arcade"
+    assert mumbai_resp.data["properties"][0]["project_name"] == "Residential Property 5"
 
     thane_resp = dispatch_agent_tool(None, "search_properties", {"city": "Thane"})
     assert _project_ids(thane_resp) == []
@@ -95,7 +95,7 @@ def test_query_g_bangalore_3bhk_details_no_hallucination():
     )
     assert detail_resp.success is True
     assert detail_resp.data["project_id"] == "BM-0045"
-    assert detail_resp.data["project_name"] == "Parkside Grande"
+    assert detail_resp.data["project_name"] == "Residential Property 45"
     assert detail_resp.data["city"] == "Bengaluru"
 
 

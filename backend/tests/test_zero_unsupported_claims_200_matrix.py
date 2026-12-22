@@ -112,12 +112,13 @@ def test_gurugram_zero_results_and_southpoint_court_amenities(catalog_and_excel)
     assert sc.success is True
     assert sc.data["has_images"] is True
     assert len(sc.data["images"]) == 4
-    assert all(i["url"].startswith("https://") for i in sc.data["images"])
+    assert all(i["url"].startswith(("/property-images/demo-catalogue/", "/property-images/apartments/", "https://")) for i in sc.data["images"])
 
 
 def test_env_dry_run_disabled_and_mic_ui_status_fixed():
-    env_text = (BACKEND_ROOT / ".env").read_text(encoding="utf-8")
-    assert "DRY_RUN_TEST_MODE=False" in env_text
+    env_file = BACKEND_ROOT / (".env" if (BACKEND_ROOT / ".env").exists() else ".env.example")
+    env_text = env_file.read_text(encoding="utf-8")
+    assert "dry_run_test_mode=false" in env_text.lower()
 
     customer_tsx = (BACKEND_ROOT.parent / "frontend" / "src" / "app" / "customer" / "page.tsx").read_text(encoding="utf-8")
     assert "Microphone Inactive" in customer_tsx

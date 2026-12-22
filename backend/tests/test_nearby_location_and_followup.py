@@ -116,13 +116,13 @@ def test_nearby_facility_retrieval_by_id_and_name_and_unknown_distance_disclosur
         GetPropertyLocationToolInput(project_id="BM-0013", include_nearby_query=True),
     )
     assert loc_res.success is True
-    assert loc_res.data["project_name"] == "Southpoint Court"
+    assert loc_res.data["project_name"] == "Residential Property 13"
     assert len(loc_res.data["nearby_facilities"]) >= 5
     assert loc_res.data["nearby_facilities_verified"] is False
     assert "locality reference point" in loc_res.data["voice_summary"].lower()
 
     ds = DemoDatasetService(EXCEL_PATH)
-    det = ds.get_property_details("Southpoint Court")
+    det = ds.get_property_details("Residential Property 13")
     assert det is not None and len(det["nearby_facilities"]) >= 5
     assert "distance_km" in det["nearby_facilities"][0]
 

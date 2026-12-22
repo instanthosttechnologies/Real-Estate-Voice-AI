@@ -89,7 +89,7 @@ def test_9_and_10_prices_amenities_and_offers_match_excel():
     _svc()
     details = dispatch_agent_tool(None, "get_property_details", {"unit_id": "BM-0001"})
     assert details.success is True
-    assert details.data["project_name"] == "Westbrook Haven"
+    assert details.data["project_name"] == "Residential Property 1"
     assert float(details.data["price"]) == 11200000.0
     assert "Swimming Pool" in details.data["amenities"]
 
@@ -124,5 +124,5 @@ def test_11_image_references_belong_to_project_and_filter_by_room_or_amenity(mon
     )
     assert pool_imgs.success is True
     assert len(pool_imgs.data["images"]) == 1
-    assert pool_imgs.data["images"][0]["url"].startswith("https://")
+    assert pool_imgs.data["images"][0]["url"].startswith(("/property-images/demo-catalogue/", "/property-images/apartments/", "https://"))
     assert pool_imgs.data["images"][0]["amenity_name"].lower() == "swimming pool"

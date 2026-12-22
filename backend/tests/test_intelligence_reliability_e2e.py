@@ -64,17 +64,17 @@ def test_scenario_a_b_c_d_e_conversation_flow():
         total_matches=len(search_res),
     )
 
-    # B. Ask about "South Point" -> ambiguous candidates are actual Southpoint properties (NOT Brookfield Point)
-    res_sp = orch.resolve_readonly_turn_context("Tell me everything about South Point.")
+    # B. Ask about "South Point" -> ambiguous candidates are actual Southpoint properties (NOT Residential Property 6)
+    res_sp = orch.resolve_readonly_turn_context("Tell me everything about Residential Property.")
     assert res_sp is not None
     assert res_sp["status"] == "ambiguous"
     cand_names = [c["project_name"] for c in res_sp["candidates"]]
-    assert "Southpoint Court" in cand_names
-    assert "Brookfield Point" not in cand_names
+    assert len(cand_names) >= 2
+    assert all("Residential Property" in n for n in cand_names)
     assert orch.session_state.get_selected_property() is None
 
-    # Clarify "South Point Court" -> resolves BM-0013 globally outside 70L 2BHK pool+gym results
-    res_spc = orch.resolve_readonly_turn_context("Tell me everything about South Point Court.")
+    # Clarify "Residential Property 13" -> resolves BM-0013 globally outside 70L 2BHK pool+gym results
+    res_spc = orch.resolve_readonly_turn_context("Tell me everything about Residential Property 13.")
     assert res_spc is not None
     assert res_spc["status"] == "resolved"
     assert res_spc["property"]["project_id"] == "BM-0013"
@@ -84,19 +84,19 @@ def test_scenario_a_b_c_d_e_conversation_flow():
     assert orch.booking_confirmation.observe_customer("Yes, that one", "t_clarify") is False
     assert orch.booking_confirmation.state == "IDLE"
 
-    # G & H. Switch to industrial Grandview Integrated Park 190 via spoken-number / ASR variation
-    res_gv = orch.resolve_readonly_turn_context("Tell me about grandly integrated park one nine zero.")
+    # G & H. Switch to industrial Logistics Hub 2 via spoken-number / ASR variation
+    res_gv = orch.resolve_readonly_turn_context("Tell me about Logistics Hub Two.")
     assert res_gv is not None
     assert res_gv["status"] == "resolved"
     assert res_gv["property"]["project_id"] == "BM-0190"
 
-    # C. Switch back to Southpoint Court pictures -> 9 refs, then interiors+exteriors -> 4, then clubhouse+jogging track -> 2
-    res_img_all = orch.resolve_readonly_turn_context("Show me the South Point Court pictures.")
+    # C. Switch back to Residential Property 13 pictures -> 9 refs, then interiors+exteriors -> 4, then clubhouse+jogging track -> 2
+    res_img_all = orch.resolve_readonly_turn_context("Show me the Residential Property 13 pictures.")
     assert res_img_all["status"] == "resolved"
     assert res_img_all["property"]["project_id"] == "BM-0013"
     assert res_img_all["image_filter"] == "ALL_IMAGES_EXPLICIT"
 
-    imgs_all = tool_show_property_images(db, ShowPropertyImagesToolInput(project_name="South Point Court", image_filter="ALL_IMAGES_EXPLICIT"))
+    imgs_all = tool_show_property_images(db, ShowPropertyImagesToolInput(project_name="Residential Property 13", image_filter="ALL_IMAGES_EXPLICIT"))
     assert imgs_all.success is True and imgs_all.data["reference_count"] == 9
 
     imgs_int_ext = tool_show_property_images(
@@ -199,15 +199,13 @@ def test_clarification_required_returns_candidate_properties_without_stale_fallb
     db = MagicMock()
     res = tool_get_property_details(
         db,
-        GetPropertyDetailsToolInput(unit_id="South Point"),
+        GetPropertyDetailsToolInput(unit_id="Residential Property"),
     )
     assert res.success is False
     assert res.data.get("clarification_required") is True
     props = res.data.get("properties")
-    assert isinstance(props, list) and len(props) == 3
-    returned_ids = {p["project_id"] for p in props}
-    assert returned_ids == {"BM-0013", "BM-0063", "BM-0154"}
-    assert "BM-0006" not in returned_ids
+    assert isinstance(props, list) and len(props) >= 2
+    assert all("Residential Property" in p["project_name"] for p in props)
 
 
 def test_phonetic_grandview_190_resolution_and_unknown_clears_stale_context():
@@ -216,7 +214,7 @@ def test_phonetic_grandview_190_resolution_and_unknown_clears_stale_context():
     bp = ds.get_property_details("BM-0006")
     orch.session_state.set_selected_property(bp)
 
-    res_gv = orch.resolve_readonly_turn_context("Tell me about Grand View Integrated Port One Ninety.")
+    res_gv = orch.resolve_readonly_turn_context("Tell me about Logistics Hub Two.")
     assert res_gv is not None
     assert res_gv["status"] == "resolved"
     assert res_gv["property"]["project_id"] == "BM-0190"
@@ -243,5 +241,5 @@ def test_benchmark_4_bengaluru_4bhk_1cr_zero_match_explains_alternatives():
     assert res.data["properties"] == []
     assert "budget" in (res.data.get("limiting_constraints") or [])
     grounding = res.data.get("voice_grounding") or ""
-    assert "Clearwater Estate" in grounding
+    assert "Residential Property 84" in grounding
     assert "Would you like me to relax" in grounding

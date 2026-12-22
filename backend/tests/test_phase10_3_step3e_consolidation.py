@@ -69,16 +69,16 @@ def _run(events):
 
 
 def test_step3e_asr_contextual_normalization_preserves_raw_and_fixes_budget_and_property():
-    """'within one floor' -> 'within one crore', 'south point goa' -> 'Southpoint Court', non-budget 'one floor' untouched."""
+    """'within one floor' -> 'within one crore', 'Residential Property 13' -> 'Residential Property 13', non-budget 'one floor' untouched."""
     assert "within one crore" in VoiceSessionOrchestrator._normalize_asr_utterance("apartments within one floor").lower()
     assert "one floor" in VoiceSessionOrchestrator._normalize_asr_utterance("a villa on one floor").lower()
-    assert "Southpoint Court" in VoiceSessionOrchestrator._normalize_asr_utterance("show me south point goa")
+    assert "Residential Property 13" in VoiceSessionOrchestrator._normalize_asr_utterance("show me Residential Property 13")
 
     events = [
         _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="show me apartments in bangalore within one floor", is_final=True, turn_id="u1")),
         _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t1", tool_name="search_properties", arguments={"city": "Bengaluru", "property_type": "Apartment", "show_all": True})),
-        _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="show me front elevation of south point goa", is_final=True, turn_id="u2")),
-        _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t2", tool_name="show_property_images", arguments={"project_name": "south point goa", "image_filter": "FRONT_ELEVATION"})),
+        _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="show me front elevation of Residential Property 13", is_final=True, turn_id="u2")),
+        _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t2", tool_name="show_property_images", arguments={"project_name": "Residential Property 13", "image_filter": "FRONT_ELEVATION"})),
     ]
     orch, _, sent = _run(events)
     assert orch.session_state.requirements.budget_max == 10000000
@@ -108,7 +108,7 @@ def test_step3e_sanitizes_internal_query_narration_and_suppresses_duplicate_fina
 def test_step3e_bounded_correction_loop_and_no_pearl_villa_contamination():
     """Correction handler caps at 2 attempts per epoch; empty image fragment after compare does not fall back to Pearl Villa."""
     events = [
-        _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="compare Pearl Villa Enclave and Olive Villas", is_final=True, turn_id="u1")),
+        _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="compare Villa 1 and Villa 16", is_final=True, turn_id="u1")),
         _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t1", tool_name="compare_properties", arguments={"unit_ids": ["BM-0101", "BM-0116"]})),
         _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="show me the front elevation", is_final=True, turn_id="u2")),
         _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t2", tool_name="show_property_images", arguments={"image_filter": "FRONT_ELEVATION"})),

@@ -187,8 +187,8 @@ def test_category_switching_clears_incompatible_fields_and_pending_booking():
     s = _new_state()
     gate = BookingConfirmationGate()
     extract_multi_attribute_requirements("2 BHK apartment in Bangalore below 80 lakh with swimming pool", s, gate)
-    s.set_selected_property({"project_id": "BM-0013", "project_name": "Southpoint Court"}, explicit=True)
-    gate.prepare({"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": "2026-12-10", "visit_time": "11:00 AM - 12:00 PM"}, "t1")
+    s.set_selected_property({"project_id": "BM-0013", "project_name": "Residential Property 13"}, explicit=True)
+    gate.prepare({"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": "2026-12-10", "visit_time": "11:00 AM - 12:00 PM"}, "t1")
 
     res = extract_multi_attribute_requirements("Actually, I am looking for commercial property now.", s, gate)
     assert res["category_switched"] is True
@@ -238,8 +238,8 @@ def test_no_preference_skip_repeated_question_prevention_and_refinements(monkeyp
     summary = _calculate_catalog_price_summary(matches)
     s.set_search_context(criteria={"city": "Bengaluru"}, recommended=matches[:3], all_matches=matches, price_summary=summary, total_matches=len(matches))
     assert s.last_search_total_matches == 23
-    assert s.resolve_price_extremum("highest")["project_name"] == "Brookfield Villa Enclave"
-    assert s.resolve_price_extremum("lowest")["project_name"] == "Springvale Crest"
+    assert s.resolve_price_extremum("highest")["project_name"] == "Villa 17"
+    assert s.resolve_price_extremum("lowest")["project_name"] == "Residential Property 29"
 
 
 def test_zero_result_recovery_identifies_limiting_constraint_without_fabricating(monkeypatch):

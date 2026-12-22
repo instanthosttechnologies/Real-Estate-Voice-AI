@@ -26,7 +26,7 @@ def test_all_108_apartments_have_dedicated_front_elevation_distinct_from_exterio
         fe = str(p.get("Front_Elevation_URL") or "").strip()
         ex1 = str(p.get("Exterior_1_URL") or "").strip()
         ex2 = str(p.get("Exterior_2_URL") or "").strip()
-        assert fe.startswith("https://") or fe.startswith("/property-images/apartments/")
+        assert fe.startswith(("/property-images/demo-catalogue/", "/property-images/apartments/", "https://")) or fe.startswith("/property-images/apartments/")
         assert fe != ex1 and fe != ex2
 
 
@@ -83,7 +83,7 @@ def test_exact_indian_currency_precision_and_harbor_meadows_resolution():
     assert DemoDatasetService._format_inr_spoken(18_350_000) == "₹1.835 crore"
 
     orch = VoiceSessionOrchestrator(session_id="final-ref-harbor", driver=None, db=None)
-    ctx = orch.resolve_readonly_turn_context("I am interested in Harbor Meadows.")
+    ctx = orch.resolve_readonly_turn_context("I am interested in Residential Property 15.")
     assert ctx and ctx["property"]["project_id"] == "BM-0015"
 
     ores = tool_get_property_offers(None, GetPropertyOffersToolInput(project_identifier="all"))

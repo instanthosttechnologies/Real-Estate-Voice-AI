@@ -35,11 +35,11 @@ def test_available_locations_lookup_returns_only_five_approved_cities():
 
 def test_all_five_approved_projects_retrievable(db_session):
     expected = {
-        "BM-0006": ("Bengaluru", "Brookfield Point"),
-        "BM-0003": ("New Delhi", "Palm Residency"),
-        "BM-0005": ("Mumbai", "Olive Arcade"),
-        "BM-0001": ("Chennai", "Westbrook Haven"),
-        "BM-0002": ("Coimbatore", "Cobalt Estate"),
+        "BM-0006": ("Bengaluru", "Residential Property 6"),
+        "BM-0003": ("New Delhi", "Residential Property 3"),
+        "BM-0005": ("Mumbai", "Residential Property 5"),
+        "BM-0001": ("Chennai", "Residential Property 1"),
+        "BM-0002": ("Coimbatore", "Residential Property 2"),
     }
     for pid, (city, name) in expected.items():
         resp = tool_search_properties(

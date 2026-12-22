@@ -96,10 +96,22 @@ app = FastAPI(
 )
 
 # CORS configuration - Strict explicit HTTPS origins in production; localhost in development
+def _parse_cors_origins(raw: object) -> list[str]:
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        try:
+            import json as _json
+            parsed = _json.loads(text)
+            if isinstance(parsed, list):
+                return [str(o).strip() for o in parsed if str(o).strip() and str(o).strip() != "*"]
+        except Exception:
+            pass
+    return [o.strip() for o in text.split(",") if o.strip() and o.strip() != "*"]
+
 if str(getattr(settings, "ENVIRONMENT", "development")).strip().lower() == "production":
-    ALLOWED_ORIGINS = [
-        o.strip() for o in str(getattr(settings, "ALLOWED_CORS_ORIGINS", "") or "").split(",") if o.strip()
-    ]
+    ALLOWED_ORIGINS = _parse_cors_origins(getattr(settings, "ALLOWED_CORS_ORIGINS", ""))
     CORS_ORIGIN_REGEX = None
 else:
     ALLOWED_ORIGINS = [

@@ -110,7 +110,10 @@ export function PropertyImageGallery({ gallery, onClose }: PropertyImageGalleryP
         <div className="flex flex-col items-center justify-center py-6 px-4 rounded-xl bg-slate-950/70 border border-slate-800 text-center text-slate-300">
           <Building2 className="w-8 h-8 mb-2 text-slate-500" />
           <p className="text-sm font-medium">
-            {gallery.unavailable_reason || gallery.message || "Photos unavailable for this selection."}
+            {gallery.unavailable_reason ||
+              (gallery.message && !/^showing\s+\d+/i.test(gallery.message.trim())
+                ? gallery.message
+                : "Photos unavailable for this selection.")}
           </p>
         </div>
       </div>

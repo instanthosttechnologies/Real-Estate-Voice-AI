@@ -83,8 +83,21 @@ class BedrockSDKStreamConnection(BedrockStreamConnection):
             logger.debug("Input stream already closed", exc_info=True)
         try:
             await self._stream.__aexit__(None, None, None)
+        except RuntimeError as exc:
+            msg = str(exc)
+            if "asynchronous generator is already running" in msg or "AWS_ERROR_HTTP_STREAM_HAS_COMPLETED" in msg:
+                logger.debug("Bedrock SDK stream already closing/completed during teardown: %s", msg)
+            else:
+                raise
         finally:
-            await self._client.close()
+            try:
+                await self._client.close()
+            except RuntimeError as exc:
+                msg = str(exc)
+                if "asynchronous generator is already running" in msg or "AWS_ERROR_HTTP_STREAM_HAS_COMPLETED" in msg:
+                    logger.debug("Bedrock SDK client already closing during teardown: %s", msg)
+                else:
+                    raise
 
 
 class BedrockSDKStreamTransport(BedrockStreamTransport):

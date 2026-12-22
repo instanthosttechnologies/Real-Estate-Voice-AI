@@ -2089,7 +2089,11 @@ class DemoDatasetService:
         official_url = proj.get("Official_Project_Page_URL") or proj.get("Amenities_Official_Source_URL")
         is_updated = bool(proj.get("is_updated_catalog"))
         illustrative_demo_enabled = (
-            str(getattr(settings, "ENVIRONMENT", "")).lower() in {"development", "dev"}
+            (
+                str(getattr(settings, "ENVIRONMENT", "")).lower() in {"development", "dev"}
+                or (str(getattr(settings, "ENVIRONMENT", "")).lower() == "production"
+                    and bool(getattr(settings, "HOSTED_ILLUSTRATIVE_DEMO_IMAGES", False)))
+            )
             and bool(getattr(settings, "DEMO_DATASET_MODE", False))
             and bool(getattr(settings, "ILLUSTRATIVE_DEMO_IMAGES", False))
         )

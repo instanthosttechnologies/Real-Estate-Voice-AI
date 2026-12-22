@@ -74,7 +74,7 @@ def test_phase5_complete_customer_visitor_pass_reschedule_cancel_admin_and_remin
                 contact_number=cust_a.phone,
                 customer_id=cust_a.id,
                 project_id="BM-0013",
-                property_name="Southpoint Court",
+                property_name="Residential Property 13",
                 city="Bengaluru",
                 visit_date=visit_day,
                 visit_time="11:00 AM - 12:00 PM",
@@ -103,7 +103,7 @@ def test_phase5_complete_customer_visitor_pass_reschedule_cancel_admin_and_remin
         r_get_a = client.get(f"/api/v1/appointments/{appt_id}", headers={"Authorization": f"Bearer {tok_a}"})
         assert r_get_a.status_code == 200
         assert r_get_a.json()["visiting_id"] == visiting_id
-        assert r_get_a.json()["property_name"] == "Southpoint Court"
+        assert r_get_a.json()["property_name"] == "Residential Property 13"
         assert r_get_a.json()["booking_status"] == "confirmed"
 
         r_get_b = client.get(f"/api/v1/appointments/{appt_id}", headers={"Authorization": f"Bearer {tok_b}"})

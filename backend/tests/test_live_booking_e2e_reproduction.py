@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import json
 import uuid
 from datetime import date, timedelta
@@ -147,7 +147,7 @@ def test_live_nonfinal_approval_phrases_execute_independently(monkeypatch, appro
                         "toolUseId": "tool-prep-1",
                         "content": {
                             "project_id": "BM-0013",
-                            "property_name": "Southpoint Court",
+                            "property_name": "Residential Property 13",
                             "visit_date": visit_day,
                             "visit_time": "11:00 AM - 12:00 PM",
                         },
@@ -157,7 +157,7 @@ def test_live_nonfinal_approval_phrases_execute_independently(monkeypatch, appro
                     "textOutput": {
                         "contentName": "a_prop",
                         "role": "ASSISTANT",
-                        "content": f"Your requested visit is to Southpoint Court on {visit_day} at 11: 00 AM - 12: 00 PM. Shall I confirm your appointment?",
+                        "content": f"Your requested visit is to Residential Property 13 on {visit_day} at 11: 00 AM - 12: 00 PM. Shall I confirm your appointment?",
                     }
                 },
                 {"contentEnd": {"contentName": "a_prop", "stopReason": "END_TURN"}},
@@ -171,7 +171,7 @@ def test_live_nonfinal_approval_phrases_execute_independently(monkeypatch, appro
                         "toolUseId": "tool-retry-1",
                         "content": {
                             "project_id": "BM-0013",
-                            "property_name": "Southpoint Court",
+                            "property_name": "Residential Property 13",
                             "visit_date": visit_day,
                             "visit_time": "11:00 AM - 12:00 PM",
                         },
@@ -196,7 +196,7 @@ def test_live_nonfinal_approval_phrases_execute_independently(monkeypatch, appro
             assert len(appts) == 1
             appt = appts[0]
             assert appt.project_id == "BM-0013"
-            assert appt.property_name == "Southpoint Court"
+            assert appt.property_name == "Residential Property 13"
             assert appt.customer_id == customer.id
             assert appt.visit_date.isoformat() == visit_day
             assert appt.visit_time == "11:00 AM - 12:00 PM"
@@ -251,7 +251,7 @@ def test_negative_and_correction_phrases_never_create_appointments(monkeypatch, 
                 VoiceServerEvent(
                     event_type=VoiceEventType.TRANSCRIPT_DELTA,
                     session_id="neg-test",
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Southpoint Court.", is_final=True, turn_id="u1"),
+                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Residential Property 13.", is_final=True, turn_id="u1"),
                 ),
                 VoiceServerEvent(
                     event_type=VoiceEventType.TOOL_USE_REQUEST,
@@ -261,7 +261,7 @@ def test_negative_and_correction_phrases_never_create_appointments(monkeypatch, 
                         tool_use_id="prep-neg",
                         arguments={
                             "project_id": "BM-0013",
-                            "property_name": "Southpoint Court",
+                            "property_name": "Residential Property 13",
                             "visit_date": visit_day,
                             "visit_time": "11:00 AM - 12:00 PM",
                         },
@@ -272,7 +272,7 @@ def test_negative_and_correction_phrases_never_create_appointments(monkeypatch, 
                     session_id="neg-test",
                     transcript_payload=TranscriptDeltaPayload(
                         role="assistant",
-                        delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
                         is_final=True,
                         turn_id="a1",
                     ),
@@ -363,7 +363,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                         tool_use_id="p1",
                         arguments={
                             "project_id": "BM-0013",
-                            "property_name": "Southpoint Court",
+                            "property_name": "Residential Property 13",
                             "visit_date": visit_day,
                             "visit_time": "11:00 AM - 12:00 PM",
                         },
@@ -390,7 +390,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
             orch2, _ = _setup_orchestrator(monkeypatch, db, customer, [])
             orch2.booking_confirmation.max_age_seconds = 180
             orch2.booking_confirmation.prepare(
-                {"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                {"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                 "t1",
             )
             orch2.booking_confirmation.created_at -= 200.0
@@ -412,7 +412,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                     "contact_number": customer.phone,
                     "customer_email": customer.email,
                     "project_id": "BM-0013",
-                    "property_name": "Southpoint Court",
+                    "property_name": "Residential Property 13",
                     "visit_date": visit_day,
                     "visit_time": "03:00 PM - 04:00 PM",
                     "conversation_id": orch_rec.session_id,
@@ -427,7 +427,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
             asyncio.run(
                 orch_rec._execute_approved_booking(
                     turn_rec,
-                    {"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "03:00 PM - 04:00 PM"},
+                    {"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "03:00 PM - 04:00 PM"},
                     lambda m: asyncio.sleep(0, result=sent_rec.append(json.loads(m))),
                 )
             )
@@ -449,7 +449,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                 VoiceServerEvent(
                     event_type=VoiceEventType.TRANSCRIPT_DELTA,
                     session_id="edge-3",
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Southpoint Court", is_final=True, turn_id="u1"),
+                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Residential Property 13", is_final=True, turn_id="u1"),
                 ),
                 VoiceServerEvent(
                     event_type=VoiceEventType.TOOL_USE_REQUEST,
@@ -457,7 +457,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="book_site_visit",
                         tool_use_id="p3",
-                        arguments={"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                        arguments={"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                     ),
                 ),
                 VoiceServerEvent(
@@ -465,7 +465,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                     session_id="edge-3",
                     transcript_payload=TranscriptDeltaPayload(
                         role="assistant",
-                        delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
                         is_final=True,
                         turn_id="a3",
                     ),
@@ -491,7 +491,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="book_site_visit",
                         tool_use_id="p3",
-                        arguments={"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                        arguments={"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                     ),
                 ),
             ]
@@ -520,13 +520,13 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
                         tool_request_payload=ToolUseRequestPayload(
                             tool_name="book_site_visit",
                             tool_use_id="p_slot",
-                            arguments={"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                            arguments={"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                         ),
                     ),
                 ],
             )
             orch_slot.booking_confirmation.prepare(
-                {"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                {"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                 "t_slot",
             )
             orch_slot.booking_confirmation.confirmation_asked = True
@@ -543,7 +543,7 @@ def test_booking_edge_cases_expired_interrupted_duplicate_and_reconciliation(mon
             asyncio.run(
                 orch_dbfail._execute_approved_booking(
                     "tx-fail-1",
-                    {"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "04:00 PM - 05:00 PM"},
+                    {"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "04:00 PM - 05:00 PM"},
                     lambda m: asyncio.sleep(0, result=sent_dbfail.append(json.loads(m))),
                 )
             )
@@ -566,7 +566,7 @@ def test_changed_time_and_changed_property_cancel_old_and_book_new(monkeypatch):
                 VoiceServerEvent(
                     event_type=VoiceEventType.TRANSCRIPT_DELTA,
                     session_id="chg-1",
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Southpoint Court at 11 AM.", is_final=True, turn_id="u1"),
+                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Residential Property 13 at 11 AM.", is_final=True, turn_id="u1"),
                 ),
                 VoiceServerEvent(
                     event_type=VoiceEventType.TOOL_USE_REQUEST,
@@ -574,7 +574,7 @@ def test_changed_time_and_changed_property_cancel_old_and_book_new(monkeypatch):
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="book_site_visit",
                         tool_use_id="p1",
-                        arguments={"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                        arguments={"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                     ),
                 ),
                 VoiceServerEvent(
@@ -582,7 +582,7 @@ def test_changed_time_and_changed_property_cancel_old_and_book_new(monkeypatch):
                     session_id="chg-1",
                     transcript_payload=TranscriptDeltaPayload(
                         role="assistant",
-                        delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
                         is_final=True,
                         turn_id="a1",
                     ),
@@ -598,7 +598,7 @@ def test_changed_time_and_changed_property_cancel_old_and_book_new(monkeypatch):
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="book_site_visit",
                         tool_use_id="p2",
-                        arguments={"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "12:00 PM - 01:00 PM"},
+                        arguments={"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "12:00 PM - 01:00 PM"},
                     ),
                 ),
                 VoiceServerEvent(
@@ -606,7 +606,7 @@ def test_changed_time_and_changed_property_cancel_old_and_book_new(monkeypatch):
                     session_id="chg-1",
                     transcript_payload=TranscriptDeltaPayload(
                         role="assistant",
-                        delta=f"Your requested visit is to Southpoint Court on {visit_day} at 12:00 PM - 01:00 PM. Shall I confirm your appointment?",
+                        delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 12:00 PM - 01:00 PM. Shall I confirm your appointment?",
                         is_final=True,
                         turn_id="a2",
                     ),
@@ -649,7 +649,7 @@ def test_fragmented_negation_with_early_tool_and_audio_never_prematurely_commits
                 VoiceServerEvent(
                     event_type=VoiceEventType.TRANSCRIPT_DELTA,
                     session_id="frag-neg",
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Southpoint Court at 11 AM.", is_final=True, turn_id="u1"),
+                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Residential Property 13 at 11 AM.", is_final=True, turn_id="u1"),
                 ),
                 VoiceServerEvent(
                     event_type=VoiceEventType.TOOL_USE_REQUEST,
@@ -657,7 +657,7 @@ def test_fragmented_negation_with_early_tool_and_audio_never_prematurely_commits
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="book_site_visit",
                         tool_use_id="prep-frag",
-                        arguments={"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                        arguments={"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                     ),
                 ),
                 VoiceServerEvent(
@@ -665,7 +665,7 @@ def test_fragmented_negation_with_early_tool_and_audio_never_prematurely_commits
                     session_id="frag-neg",
                     transcript_payload=TranscriptDeltaPayload(
                         role="assistant",
-                        delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
                         is_final=True,
                         turn_id="a1",
                     ),
@@ -686,7 +686,7 @@ def test_fragmented_negation_with_early_tool_and_audio_never_prematurely_commits
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="book_site_visit",
                         tool_use_id="early-tool-1",
-                        arguments={"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                        arguments={"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                     ),
                 ),
                 VoiceServerEvent(
@@ -719,20 +719,20 @@ def test_interrupted_positive_transcript_never_commits_and_complete_approval_boo
             roles = {}
             buffers = {}
             raw_interrupted = [
-                {"textOutput": {"contentName": "u1", "role": "USER", "content": "Book Southpoint Court at 11 AM."}},
+                {"textOutput": {"contentName": "u1", "role": "USER", "content": "Book Residential Property 13 at 11 AM."}},
                 {"contentEnd": {"contentName": "u1", "stopReason": "END_TURN"}},
                 {
                     "toolUse": {
                         "toolName": "book_site_visit",
                         "toolUseId": "prep-int",
-                        "content": {"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                        "content": {"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                     }
                 },
                 {
                     "textOutput": {
                         "contentName": "a1",
                         "role": "ASSISTANT",
-                        "content": f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        "content": f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
                     }
                 },
                 {"contentEnd": {"contentName": "a1", "stopReason": "END_TURN"}},
@@ -751,7 +751,7 @@ def test_interrupted_positive_transcript_never_commits_and_complete_approval_boo
                 VoiceServerEvent(
                     event_type=VoiceEventType.TRANSCRIPT_DELTA,
                     session_id="frag-pos",
-                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Southpoint Court.", is_final=True, turn_id="u1"),
+                    transcript_payload=TranscriptDeltaPayload(role="user", delta="Book Residential Property 13.", is_final=True, turn_id="u1"),
                 ),
                 VoiceServerEvent(
                     event_type=VoiceEventType.TOOL_USE_REQUEST,
@@ -759,7 +759,7 @@ def test_interrupted_positive_transcript_never_commits_and_complete_approval_boo
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="book_site_visit",
                         tool_use_id="prep-pos",
-                        arguments={"project_id": "BM-0013", "property_name": "Southpoint Court", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                        arguments={"project_id": "BM-0013", "property_name": "Residential Property 13", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                     ),
                 ),
                 VoiceServerEvent(
@@ -767,7 +767,7 @@ def test_interrupted_positive_transcript_never_commits_and_complete_approval_boo
                     session_id="frag-pos",
                     transcript_payload=TranscriptDeltaPayload(
                         role="assistant",
-                        delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
                         is_final=True,
                         turn_id="a1",
                     ),
@@ -827,7 +827,7 @@ def test_real_captured_nova_sonic_none_content_name_replay_books_once(monkeypatc
                 {"userSpeechStart": {}},
                 {"userSpeechEnd": {}},
                 {"contentStart": {"role": "USER", "type": "TEXT"}},
-                {"textOutput": {"role": "USER", "content": f"Book Southpoint Court for {visit_day} at 11 AM."}},
+                {"textOutput": {"role": "USER", "content": f"Book Residential Property 13 for {visit_day} at 11 AM."}},
                 {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
                 {"contentStart": {"role": "TOOL", "type": "TOOL"}},
                 {
@@ -836,7 +836,7 @@ def test_real_captured_nova_sonic_none_content_name_replay_books_once(monkeypatc
                         "toolUseId": "tool-cap-1",
                         "content": {
                             "project_id": "BM-0013",
-                            "property_name": "Southpoint Court",
+                            "property_name": "Residential Property 13",
                             "visit_date": visit_day,
                             "visit_time": "11:00 AM - 12:00 PM",
                         },
@@ -847,7 +847,7 @@ def test_real_captured_nova_sonic_none_content_name_replay_books_once(monkeypatc
                 {
                     "textOutput": {
                         "role": "ASSISTANT",
-                        "content": f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. ",
+                        "content": f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. ",
                     }
                 },
                 {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
@@ -863,16 +863,16 @@ def test_real_captured_nova_sonic_none_content_name_replay_books_once(monkeypatc
             ]
             events = _parse_nova_chunks(sid, raw_captured_stream)
             orch, _ = _setup_orchestrator(monkeypatch, db, customer, events)
-            # Pre-seed search context where Brookfield Point (BM-0006) is first, to verify BM-0013 stays bound!
+            # Pre-seed search context where Residential Property 6 (BM-0006) is first, to verify BM-0013 stays bound!
             orch.session_state.set_search_context(
                 criteria={"city": "Bangalore", "property_type": "residential"},
                 recommended=[
-                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
-                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                    {"project_id": "BM-0006", "project_name": "Residential Property 6"},
+                    {"project_id": "BM-0013", "project_name": "Residential Property 13"},
                 ],
                 all_matches=[
-                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
-                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                    {"project_id": "BM-0006", "project_name": "Residential Property 6"},
+                    {"project_id": "BM-0013", "project_name": "Residential Property 13"},
                 ],
                 total_matches=2,
             )
@@ -884,7 +884,7 @@ def test_real_captured_nova_sonic_none_content_name_replay_books_once(monkeypatc
             appts = db.scalars(select(Appointment)).all()
             assert len(appts) == 1
             assert appts[0].project_id == "BM-0013"
-            assert appts[0].property_name == "Southpoint Court"
+            assert appts[0].property_name == "Residential Property 13"
             assert appts[0].visiting_id.startswith("VIS-")
             assert len(db.scalars(select(AppointmentReminder)).all()) == 2
             assert sum(
@@ -908,7 +908,7 @@ def test_real_captured_multichunk_negation_and_interrupted_with_none_content_nam
                 {"userSpeechStart": {}},
                 {"userSpeechEnd": {}},
                 {"contentStart": {"role": "USER", "type": "TEXT"}},
-                {"textOutput": {"role": "USER", "content": "Book South Point Court at 11 AM."}},
+                {"textOutput": {"role": "USER", "content": "Book Residential Property 13 at 11 AM."}},
                 {"contentEnd": {"type": "TEXT", "stopReason": "PARTIAL_TURN"}},
                 {
                     "toolUse": {
@@ -916,7 +916,7 @@ def test_real_captured_multichunk_negation_and_interrupted_with_none_content_nam
                         "toolUseId": "tool-cap-neg",
                         "content": {
                             "project_id": "",
-                            "property_name": "South Point Court",
+                            "property_name": "Residential Property 13",
                             "visit_date": visit_day,
                             "visit_time": "11:00 AM - 12:00 PM",
                         },
@@ -926,7 +926,7 @@ def test_real_captured_multichunk_negation_and_interrupted_with_none_content_nam
                 {
                     "textOutput": {
                         "role": "ASSISTANT",
-                        "content": f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        "content": f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
                     }
                 },
                 {"contentEnd": {"type": "TEXT", "stopReason": "END_TURN"}},
@@ -945,12 +945,12 @@ def test_real_captured_multichunk_negation_and_interrupted_with_none_content_nam
             orch.session_state.set_search_context(
                 criteria={"city": "Bangalore", "property_type": "residential"},
                 recommended=[
-                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
-                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                    {"project_id": "BM-0006", "project_name": "Residential Property 6"},
+                    {"project_id": "BM-0013", "project_name": "Residential Property 13"},
                 ],
                 all_matches=[
-                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
-                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                    {"project_id": "BM-0006", "project_name": "Residential Property 6"},
+                    {"project_id": "BM-0013", "project_name": "Residential Property 13"},
                 ],
                 total_matches=2,
             )
@@ -976,14 +976,14 @@ def test_explicit_selected_southpoint_court_overrides_model_guess_brookfield_poi
                     session_id="prop-bind",
                     transcript_payload=TranscriptDeltaPayload(role="user", delta="Book a site visit for tomorrow at 11 AM.", is_final=True, turn_id="u1"),
                 ),
-                # Model guesses BM-0006 (Brookfield Point) even though customer never said Brookfield Point and explicitly selected BM-0013
+                # Model guesses BM-0006 (Residential Property 6) even though customer never said Residential Property 6 and explicitly selected BM-0013
                 VoiceServerEvent(
                     event_type=VoiceEventType.TOOL_USE_REQUEST,
                     session_id="prop-bind",
                     tool_request_payload=ToolUseRequestPayload(
                         tool_name="book_site_visit",
                         tool_use_id="p-guess",
-                        arguments={"project_id": "BM-0006", "property_name": "Brookfield Point", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
+                        arguments={"project_id": "BM-0006", "property_name": "Residential Property 6", "visit_date": visit_day, "visit_time": "11:00 AM - 12:00 PM"},
                     ),
                 ),
                 VoiceServerEvent(
@@ -991,7 +991,7 @@ def test_explicit_selected_southpoint_court_overrides_model_guess_brookfield_poi
                     session_id="prop-bind",
                     transcript_payload=TranscriptDeltaPayload(
                         role="assistant",
-                        delta=f"Your requested visit is to Southpoint Court on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
+                        delta=f"Your requested visit is to Residential Property 13 on {visit_day} at 11:00 AM - 12:00 PM. Shall I confirm your appointment?",
                         is_final=True,
                         turn_id="a1",
                     ),
@@ -1006,16 +1006,16 @@ def test_explicit_selected_southpoint_court_overrides_model_guess_brookfield_poi
             orch.session_state.set_search_context(
                 criteria={"city": "Bangalore", "property_type": "residential"},
                 recommended=[
-                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
-                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                    {"project_id": "BM-0006", "project_name": "Residential Property 6"},
+                    {"project_id": "BM-0013", "project_name": "Residential Property 13"},
                 ],
                 all_matches=[
-                    {"project_id": "BM-0006", "project_name": "Brookfield Point"},
-                    {"project_id": "BM-0013", "project_name": "Southpoint Court"},
+                    {"project_id": "BM-0006", "project_name": "Residential Property 6"},
+                    {"project_id": "BM-0013", "project_name": "Residential Property 13"},
                 ],
                 total_matches=2,
             )
-            orch.session_state.set_selected_property({"project_id": "BM-0013", "project_name": "Southpoint Court"}, explicit=True)
+            orch.session_state.set_selected_property({"project_id": "BM-0013", "project_name": "Residential Property 13"}, explicit=True)
             sent = []
             asyncio.run(orch.run_pipeline(lambda m: asyncio.sleep(0, result=sent.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
             assert db.scalars(select(Appointment)).all() == []
@@ -1023,7 +1023,7 @@ def test_explicit_selected_southpoint_court_overrides_model_guess_brookfield_poi
             appts = db.scalars(select(Appointment)).all()
             assert len(appts) == 1
             assert appts[0].project_id == "BM-0013"
-            assert appts[0].property_name == "Southpoint Court"
+            assert appts[0].property_name == "Residential Property 13"
     finally:
         Base.metadata.drop_all(engine)
         engine.dispose()

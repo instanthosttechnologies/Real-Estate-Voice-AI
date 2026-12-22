@@ -96,15 +96,15 @@ def test_cleared_preferences_cannot_be_restored():
 
 def test_visit_name_extraction():
     assert explicit_visit_query(
-        "Before making a decision, I would like to visit Harbor Meadows."
-    ) == "Harbor Meadows"
+        "Before making a decision, I would like to visit Residential Property 15."
+    ) == "Residential Property 15"
 
     assert explicit_visit_query(
-        "I want to visit Harbor Meadows tomorrow"
-    ) == "Harbor Meadows"
+        "I want to visit Residential Property 15 tomorrow"
+    ) == "Residential Property 15"
 
     assert explicit_visit_query(
-        "I don't want to visit Harbor Meadows"
+        "I don't want to visit Residential Property 15"
     ) is None
 
     assert explicit_visit_query(
@@ -115,7 +115,7 @@ def test_visit_name_extraction():
 def test_verified_visit_resolution_without_booking():
     class Dataset:
         def resolve_property_with_confidence(self, query):
-            assert query == "Harbor Meadows"
+            assert query == "Residential Property 15"
 
             return {
                 "status": "resolved",
@@ -126,14 +126,14 @@ def test_verified_visit_resolution_without_booking():
         def get_property_details(self, project_id):
             return {
                 "project_id": project_id,
-                "project_name": "Harbor Meadows",
+                "project_name": "Residential Property 15",
                 "verification_status": "verified",
                 "publish_to_ai": True,
             }
 
     result = resolve_named_visit(
         Dataset(),
-        "I would like to visit Harbor Meadows",
+        "I would like to visit Residential Property 15",
     )
 
     assert result["project_id"] == "BM-0015"
@@ -346,7 +346,7 @@ def test_persistent_conversation_catalogue_replay():
     )
 
     resolved = ds.resolve_property_with_confidence(
-        "Harbor Meadows"
+        "Residential Property 15"
     )
 
     assert resolved["status"] == "resolved"

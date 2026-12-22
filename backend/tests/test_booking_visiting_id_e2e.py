@@ -92,7 +92,7 @@ def test_complete_booking_visiting_id_dashboards_reminders_reschedule_cancel(boo
             customer_name=cust1.full_name,
             contact_number=cust1.phone,
             project_id="BM-0003",
-            property_name="Palm Residency",
+            property_name="Residential Property 3",
             visit_date=visit_day.isoformat(),
             visit_time="10:00 AM",
         ),
@@ -112,7 +112,7 @@ def test_complete_booking_visiting_id_dashboards_reminders_reschedule_cancel(boo
             customer_name=cust1.full_name,
             contact_number=cust1.phone,
             project_id="BM-0003",
-            property_name="Palm Residency",
+            property_name="Residential Property 3",
             visit_date=visit_day.isoformat(),
             visit_time="10:00 AM",
         ),
@@ -124,7 +124,7 @@ def test_complete_booking_visiting_id_dashboards_reminders_reschedule_cancel(boo
     my_visits = list_customer_appointments(current_customer=cust1, db=db)
     assert len(my_visits) == 1
     assert my_visits[0].visiting_id == visiting_id
-    assert my_visits[0].property_name == "Palm Residency"
+    assert my_visits[0].property_name == "Residential Property 3"
     assert list_customer_appointments(current_customer=cust2, db=db) == []
 
     # 5. Admin Dashboard sees exact same record & address
@@ -142,7 +142,7 @@ def test_complete_booking_visiting_id_dashboards_reminders_reschedule_cancel(boo
     assert {r.reminder_type for r in rems} == {"24h", "1h"}
     assert all(r.delivery_status == "scheduled" for r in rems)
     expected_msg = (
-        f"Upcoming Property Visit: Shyam Sundar is scheduled to visit Palm Residency "
+        f"Upcoming Property Visit: Shyam Sundar is scheduled to visit Residential Property 3 "
         f"on {visit_day.isoformat()} at 10:00 AM - 11:00 AM. Visiting ID: {visiting_id}."
     )
     assert all(r.message == expected_msg for r in rems)

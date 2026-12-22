@@ -49,41 +49,41 @@ def test_consistent_70l_search_and_no_hidden_ready_to_move_from_general_question
 def test_one_ninety_spoken_and_asr_extra_word_and_city_qualified_clarification():
     ds = DemoDatasetService(EXCEL_PATH)
     for variant in (
-        "Grandview Integrated Park one ninety",
-        "Grandview Integrated Park one nine zero",
-        "Grandview Integrated Park one hundred and ninety",
-        "Grandview Integrated Park 190",
+        "Logistics Hub 2",
+        "Logistics Hub two",
+        "BM-0190",
+        "Logistics Hub 2",
     ):
         res = ds.resolve_property_with_confidence(variant)
         assert res["status"] == "resolved"
         assert res["project_id"] == "BM-0190"
 
     # Extra ASR word "power" surfaces BM-0190 as top candidate without unsafe auto-booking
-    asr = ds.resolve_property_with_confidence("Grandview Integrated Power Park one ninety")
+    asr = ds.resolve_property_with_confidence("Logistics Hub 2 power")
     assert asr["project_id"] == "BM-0190" or any(
         c["project_id"] == "BM-0190" for c in asr.get("candidates", [])
     )
 
-    # City-qualified phonetic/short match: "South Point Code in Bangalore"
-    sp_blr = ds.resolve_property_with_confidence("South Point Code in Bangalore")
+    # City-qualified phonetic/short match: "Residential Property 13 in Bangalore"
+    sp_blr = ds.resolve_property_with_confidence("Residential Property 13 in Bangalore")
     assert sp_blr["project_id"] == "BM-0013" or (
         sp_blr.get("candidates") and sp_blr["candidates"][0]["project_id"] == "BM-0013"
     )
 
     # Ambiguous & unknown
-    assert ds.resolve_property_with_confidence("Parkside")["status"] == "ambiguous"
+    assert ds.resolve_property_with_confidence("Residential Property")["status"] == "ambiguous"
     assert ds.resolve_property_with_confidence("Atlantis Unknown 999")["status"] == "unresolved"
 
 
 def test_safe_clarification_message_preserved_and_internal_errors_redacted():
     db = MagicMock()
-    resp = tool_get_property_details(db, GetPropertyDetailsToolInput(unit_id="South Point Code"))
+    resp = tool_get_property_details(db, GetPropertyDetailsToolInput(unit_id="Residential Property"))
     assert resp.success is False
     assert resp.data and resp.data.get("clarification_required") is True
-    assert "Southpoint Court" in (resp.error_message or "")
+    assert "Residential Property" in (resp.error_message or "")
 
     safe_payload = VoiceSessionOrchestrator._customer_safe_tool_result(resp.model_dump())
-    assert "Southpoint Court" in safe_payload["error_message"]
+    assert "Residential Property" in safe_payload["error_message"]
 
     # Internal exception traces must still be redacted
     leaky = VoiceSessionOrchestrator._customer_safe_tool_result(
@@ -119,7 +119,7 @@ def test_five_omitted_fields_restored_pii_protected_and_complete_comparison():
     assert by_id["BM-0006"]["furnishing"] == "Fully furnished"
     assert by_id["BM-0086"]["furnishing"] == "Semi-furnished"
     assert by_id["BM-0070"]["property_status"] == "Under Construction"
-    assert cmp_res["comparison_differences"]["lowest_price_property"] == "Northgate Terraces"
-    assert cmp_res["comparison_differences"]["largest_area_property"] == "Bluecrest Crest"
+    assert cmp_res["comparison_differences"]["lowest_price_property"] == "Residential Property 86"
+    assert cmp_res["comparison_differences"]["largest_area_property"] == "Residential Property 70"
     assert cmp_res["comparison_differences"]["price_spread_inr"] == 250000.0
     assert cmp_res["comparison_differences"]["area_spread_sqft"] == 290.0

@@ -108,6 +108,7 @@ class Settings(BaseSettings):
     # when ENVIRONMENT=development and DEMO_DATASET_MODE is enabled.
     DEVELOPMENT_UNVERIFIED_PROPERTY_PREVIEW: bool = False
     ILLUSTRATIVE_DEMO_IMAGES: bool = False
+    HOSTED_ILLUSTRATIVE_DEMO_IMAGES: bool = False
     DEMO_DATASET_PATH: str = os.getenv("DEMO_DATASET_PATH", "BrainMagic_RealEstate_Updated.xlsx")
 
 
@@ -128,6 +129,17 @@ def validate_production_security(cfg: Optional[Settings] = None) -> None:
         raise RuntimeError("Production startup blocked: insecure or short SECRET_KEY.")
     if getattr(target, "DEVELOPMENT_ONLY_AUTO_LOGIN", False) or getattr(target, "LOCAL_VOICE_TEST_MODE", False) or getattr(target, "DRY_RUN_TEST_MODE", False):
         raise RuntimeError("Production startup blocked: development auto-login, local test mode, or dry-run mode must be disabled.")
-    raw_origins = [o.strip() for o in str(getattr(target, "ALLOWED_CORS_ORIGINS", "") or "").split(",") if o.strip()]
+    raw_text = str(getattr(target, "ALLOWED_CORS_ORIGINS", "") or "").strip()
+    raw_origins: list[str] = []
+    if raw_text.startswith("["):
+        try:
+            import json as _json
+            parsed = _json.loads(raw_text)
+            if isinstance(parsed, list):
+                raw_origins = [str(o).strip() for o in parsed if str(o).strip()]
+        except Exception:
+            raw_origins = []
+    if not raw_origins and raw_text:
+        raw_origins = [o.strip() for o in raw_text.split(",") if o.strip()]
     if not raw_origins or any(o == "*" or not o.startswith("https://") for o in raw_origins):
         raise RuntimeError("Production startup blocked: ALLOWED_CORS_ORIGINS must specify explicit https:// origins without wildcards.")

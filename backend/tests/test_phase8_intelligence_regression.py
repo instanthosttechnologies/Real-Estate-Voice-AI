@@ -97,15 +97,15 @@ def test_phase8_unserved_city_and_unsupported_bhk_return_zero_not_full_catalog()
 
 def test_phase8_image_and_nearby_query_property_resolution():
     orch = VoiceSessionOrchestrator(session_id="p8-ctx", driver=None, db=None)
-    ctx1 = orch.resolve_readonly_turn_context("Show me the interiors and exteriors of Southpoint Court.")
+    ctx1 = orch.resolve_readonly_turn_context("Show me the interiors and exteriors of Residential Property 13.")
     assert ctx1 and ctx1["property"]["project_id"] == "BM-0013"
     assert ctx1["image_filter"] == "EXTERIOR_AND_INTERIOR"
 
-    ctx2 = orch.resolve_readonly_turn_context("Show me clubhouse pictures of Southpoint Court.")
+    ctx2 = orch.resolve_readonly_turn_context("Show me clubhouse pictures of Residential Property 13.")
     assert ctx2 and ctx2["property"]["project_id"] == "BM-0013"
     assert ctx2["image_filter"] == "clubhouse"
 
-    ctx3 = orch.resolve_readonly_turn_context("Which schools and hospitals are near Sapphire Residency?")
+    ctx3 = orch.resolve_readonly_turn_context("Which schools and hospitals are near Residential Property 22?")
     assert ctx3 and ctx3["property"]["project_id"] == "BM-0022"
 
 

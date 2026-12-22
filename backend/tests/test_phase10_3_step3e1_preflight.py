@@ -246,10 +246,12 @@ def test_9_delayed_stale_tool_ownership_suppresses_ui():
 
 
 def test_10_catalogue_aware_asr_normalization():
-    n1 = VoiceSessionOrchestrator._normalize_asr_utterance("Show me Southpoint Goa")
-    n2 = VoiceSessionOrchestrator._normalize_asr_utterance("Book south pine court")
-    assert "Southpoint Court" in n1
-    assert "Southpoint Court" in n2
+    n1 = VoiceSessionOrchestrator._normalize_asr_utterance("Show me Residential Property 13")
+    n2 = VoiceSessionOrchestrator._normalize_asr_utterance("Show me Villa 11 and Villa 12")
+    n3 = VoiceSessionOrchestrator._normalize_asr_utterance("Show me Residential Property fifteen")
+    assert "Residential Property 13" in n1
+    assert "Villa 11" in n2 and "Villa 12" in n2
+    assert "residential property" in n3.lower()
 
 
 def test_11_legitimate_one_floor_preserved():

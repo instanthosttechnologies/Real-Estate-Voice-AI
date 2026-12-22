@@ -50,7 +50,7 @@ export default function VerifyOtpPage() {
       return;
     }
     if (session.isVerified && !verifiedSuccessRef.current) {
-      router.replace(session.isReturningCustomer ? "/customer?guide=1" : "/welcome");
+      router.replace("/customer?guide=1");
     }
   }, [session, isLoading, router]);
 
@@ -154,7 +154,7 @@ export default function VerifyOtpPage() {
       setErrorMessage(null);
       setStatusMessage(null);
       setVerifiedSuccess(true);
-      const target = verified.isReturningCustomer ? "/customer?guide=1" : "/welcome";
+      const target = "/customer?guide=1";
       navTimeoutRef.current = setTimeout(() => {
         router.replace(target);
       }, 600);

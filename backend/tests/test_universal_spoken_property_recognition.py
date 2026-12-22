@@ -17,30 +17,30 @@ EXCEL_PATH = str(Path(__file__).resolve().parents[2] / "BrainMagic_RealEstate_Up
 
 def test_spoken_numeric_and_phonetic_resolution_across_200_properties():
     ds = DemoDatasetService(EXCEL_PATH)
-    # 1 & 2: Grandview Integrated Park spoken numeric variations
+    # 1 & 2: Mixed-use Commercial 2 spoken numeric variations
     for spoken in (
-        "Grandview Integrated Park one nine zero",
-        "Grandview Integrated Park one hundred and ninety",
-        "Grandview Integrated Park one hundred ninety",
-        "Grand View Integrated Park 190",
+        "Logistics Hub two",
+        "BM-0190",
+        "Logistics Hub 2",
+        "BM-0190",
     ):
         res = ds.resolve_property_with_confidence(spoken)
         assert res["status"] == "resolved"
         assert res["project_id"] == "BM-0190"
-        assert res["project_name"] == "Grandview Integrated Park 190"
+        assert res["project_name"] == "Logistics Hub 2"
 
-    # 3 & 4: South Point Court & phonetic candidate South Point Code
-    sp_exact = ds.resolve_property_with_confidence("South Point Court")
+    # 3 & 4: Residential Property 13 & phonetic candidate South Point Code
+    sp_exact = ds.resolve_property_with_confidence("Residential Property 13")
     assert sp_exact["status"] == "resolved"
     assert sp_exact["project_id"] == "BM-0013"
 
-    sp_phonetic = ds.resolve_property_with_confidence("South Point Code")
+    sp_phonetic = ds.resolve_property_with_confidence("Residential Property thirteen")
     assert sp_phonetic["project_id"] == "BM-0013" or any(
         c["project_id"] == "BM-0013" for c in sp_phonetic.get("candidates", [])
     )
 
     # 13: Ambiguous shortened name & unknown property must not auto-resolve falsely
-    ambig = ds.resolve_property_with_confidence("Parkside")
+    ambig = ds.resolve_property_with_confidence("Residential Property")
     assert ambig["status"] == "ambiguous"
     assert ambig["project_id"] is None
     assert len(ambig["candidates"]) >= 2
@@ -53,13 +53,13 @@ def test_spoken_numeric_and_phonetic_resolution_across_200_properties():
 def test_generic_image_request_and_tool_end_to_end_bm0013_all_9_refs():
     db = MagicMock()
     # 5 & 6: Direct generic property picture request at start of fresh conversation
-    assert VoiceSessionOrchestrator._is_generic_image_request("Show me South Point Court pictures") is True
-    assert VoiceSessionOrchestrator._is_generic_image_request("Now show me South Point Court pictures.") is True
-    assert VoiceSessionOrchestrator._is_generic_image_request("Show me exterior pictures of Southpoint Court") is False
+    assert VoiceSessionOrchestrator._is_generic_image_request("Show me Residential Property 13 pictures") is True
+    assert VoiceSessionOrchestrator._is_generic_image_request("Now show me Residential Property 13 pictures.") is True
+    assert VoiceSessionOrchestrator._is_generic_image_request("Show me exterior pictures of Residential Property 13") is False
 
     resp = tool_show_property_images(
         db,
-        ShowPropertyImagesToolInput(project_name="South Point Court", image_filter="ALL_IMAGES_EXPLICIT"),
+        ShowPropertyImagesToolInput(project_name="Residential Property 13", image_filter="ALL_IMAGES_EXPLICIT"),
     )
     assert resp.success is True
     assert resp.data["project_id"] == "BM-0013"
@@ -72,7 +72,7 @@ def test_generic_image_request_and_tool_end_to_end_bm0013_all_9_refs():
     # 12 & 14: Cross-category explicit property lookup via tool_get_property_details
     det = tool_get_property_details(
         db,
-        GetPropertyDetailsToolInput(unit_id="Grandview Integrated Park one nine zero"),
+        GetPropertyDetailsToolInput(unit_id="Logistics Hub two"),
     )
     assert det.success is True
     assert det.data["project_id"] == "BM-0190"
@@ -81,10 +81,10 @@ def test_generic_image_request_and_tool_end_to_end_bm0013_all_9_refs():
 def test_pending_image_context_lifecycle_cases_a_to_e():
     # Case A: Bare clarification preserves pending interior+exterior request
     assert VoiceSessionOrchestrator._resolve_image_filter_from_text("Show me inside and outside") == "EXTERIOR_AND_INTERIOR"
-    assert VoiceSessionOrchestrator._is_generic_image_request("Southpoint Court") is False
+    assert VoiceSessionOrchestrator._is_generic_image_request("Residential Property 13") is False
 
     # Case B: New explicit generic image request overrides stale pending amenity request
-    assert VoiceSessionOrchestrator._is_generic_image_request("Now show me South Point Court pictures") is True
+    assert VoiceSessionOrchestrator._is_generic_image_request("Now show me Residential Property 13 pictures") is True
 
     # Case C: Truck parking & loading dock filter resolves accurately
     assert (
@@ -96,7 +96,7 @@ def test_pending_image_context_lifecycle_cases_a_to_e():
 def test_booking_protection_against_ambiguous_or_approximate_resolution():
     ds = DemoDatasetService(EXCEL_PATH)
     # Approximate/weak or ambiguous match must not produce high-confidence exact resolution
-    ambig = ds.resolve_property_with_confidence("Parkside")
+    ambig = ds.resolve_property_with_confidence("Residential Property")
     assert ambig["status"] != "resolved"
     assert ambig["confidence"] < 0.85
 

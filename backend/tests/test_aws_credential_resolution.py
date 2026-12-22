@@ -14,7 +14,8 @@ from app.services.voice.bedrock_streaming import (
 from app.services.voice.nova_sonic_driver import AmazonNovaSonicDriver
 
 
-def test_named_profile_resolution_offline():
+def test_named_profile_resolution_offline(monkeypatch):
+    monkeypatch.setattr(settings, 'DISABLE_AWS_ACCESS', False)
     """Verify credentials resolve via named botocore session profile without network."""
     mock_b_session = MagicMock()
     mock_creds = ReadOnlyCredentials("AKIAMOCKPROFILE1234", "MOCKSECRETKEYPROFILE1234", None)
@@ -30,7 +31,8 @@ def test_named_profile_resolution_offline():
     assert resolved.token is None
 
 
-def test_actual_realestate_nova_profile_if_configured():
+def test_actual_realestate_nova_profile_if_configured(monkeypatch):
+    monkeypatch.setattr(settings, 'DISABLE_AWS_ACCESS', False)
     """Verify that if realestate-nova profile exists in ~/.aws/credentials, it resolves cleanly."""
     session = botocore.session.get_session()
     if "realestate-nova" in session.available_profiles:
@@ -99,7 +101,8 @@ def test_temporary_session_tokens_and_sigv4_signing():
     assert "ap-northeast-1" in headers_dict["Authorization"]
 
 
-def test_backward_compatibility_explicit_keys():
+def test_backward_compatibility_explicit_keys(monkeypatch):
+    monkeypatch.setattr(settings, 'DISABLE_AWS_ACCESS', False)
     """Verify explicit access keys override SDK provider chain and sign properly."""
     explicit_access = "TEST_ACCESS_KEY_ONLY"
     explicit_secret = "synthetic_test_secret_not_a_real_credential"

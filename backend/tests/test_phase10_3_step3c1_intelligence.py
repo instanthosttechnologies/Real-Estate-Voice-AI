@@ -83,20 +83,20 @@ def test_step3c1_live_session_1797233119616_comparison_and_combined_images():
         # Defect B: Fragmented combined image request ending in 'and' + 'interiors picture of south point court'
         _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="show me the front elevation of exteriors and", is_final=True, turn_id="u2")),
         _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="interiors picture of south point court", is_final=True, turn_id="u3")),
-        _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t-img", tool_name="show_property_images", arguments={"image_filter": "INTERIOR", "project_name": "Southpoint Court", "project_id": "BM-0013"})),
-        # Defect C: Missing-image follow-up rechecks authoritative inventory for Southpoint Court
+        _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t-img", tool_name="show_property_images", arguments={"image_filter": "INTERIOR", "project_name": "Residential Property 13", "project_id": "BM-0013"})),
+        # Defect C: Missing-image follow-up rechecks authoritative inventory for Residential Property 13
         _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="front elevation exteriors are missing", is_final=True, turn_id="u4")),
         _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t-fix", tool_name="show_property_images", arguments={"image_filter": "INTERIOR"})),
     ]
     orch, driver, sent = _run_events(events)
 
-    # Defect A check: both Parkside Garden Villas and Cedarbrook Villa Estates in voice_summary
+    # Defect A check: both Villa 6 and Villa 11 in voice_summary
     cmp_res = driver.tool_results[0]["result"]["data"]
     assert cmp_res["comparison_count"] == 2
-    assert "Parkside Garden Villas" in cmp_res["voice_summary"]
-    assert "Cedarbrook Villa Estates" in cmp_res["voice_summary"]
+    assert "Villa 6" in cmp_res["voice_summary"]
+    assert "Villa 11" in cmp_res["voice_summary"]
 
-    # Defect B check: 5 Southpoint Court images (front_elevation + exterior + interior)
+    # Defect B check: 5 Residential Property 13 images (front_elevation + exterior + interior)
     img_res = [m for m in sent if m.get("type") == "tool_call_complete" and m.get("tool_name") == "show_property_images"][0]["data"]
     assert img_res["project_id"] == "BM-0013"
     assert img_res["total_images"] == 5
@@ -110,10 +110,10 @@ def test_step3c1_live_session_1797233119616_comparison_and_combined_images():
 
 
 def test_step3c1_willow_integrated_park_unavailable_interior_preserved():
-    """Willow Integrated Park (BM-0155) continues to return exterior images and note unavailable interior images."""
+    """Residential Plot 2 (BM-0155) continues to return exterior images and note unavailable interior images."""
     events = [
         _ev(VoiceEventType.TRANSCRIPT_DELTA, transcript_payload=TranscriptDeltaPayload(role="user", delta="show me exterior and interior picture of willow integrated park in pune", is_final=True, turn_id="u1")),
-        _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t-willow", tool_name="show_property_images", arguments={"image_filter": "EXTERIOR_AND_INTERIOR", "project_name": "Willow Integrated Park"})),
+        _ev(VoiceEventType.TOOL_USE_REQUEST, tool_request_payload=ToolUseRequestPayload(tool_use_id="t-willow", tool_name="show_property_images", arguments={"image_filter": "EXTERIOR_AND_INTERIOR", "project_name": "Residential Plot 2"})),
     ]
     _, driver, sent = _run_events(events)
     img_res = [m for m in sent if m.get("type") == "tool_call_complete" and m.get("tool_name") == "show_property_images"][0]["data"]

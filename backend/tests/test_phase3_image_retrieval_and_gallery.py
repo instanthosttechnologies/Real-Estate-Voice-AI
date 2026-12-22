@@ -176,7 +176,7 @@ def test_pending_image_request_resumes_after_property_clarification_and_same_pic
         VoiceServerEvent(
             event_type=VoiceEventType.TRANSCRIPT_DELTA,
             session_id="img-ctx",
-            transcript_payload=TranscriptDeltaPayload(role="user", delta="Southpoint Court.", is_final=True, turn_id="u2"),
+            transcript_payload=TranscriptDeltaPayload(role="user", delta="Residential Property 13.", is_final=True, turn_id="u2"),
         ),
         # Model calls show_property_images without image_filter (or with default front_elevation)
         VoiceServerEvent(
@@ -185,7 +185,7 @@ def test_pending_image_request_resumes_after_property_clarification_and_same_pic
             tool_request_payload=ToolUseRequestPayload(
                 tool_name="show_property_images",
                 tool_use_id="img-1",
-                arguments={"project_name": "Southpoint Court", "image_filter": "front_elevation"},
+                arguments={"project_name": "Residential Property 13", "image_filter": "front_elevation"},
             ),
         ),
         # Now customer asks for the same pictures for the second property
@@ -224,12 +224,12 @@ def test_pending_image_request_resumes_after_property_clarification_and_same_pic
     orch.session_state.set_search_context(
         criteria={"city": "Bengaluru", "property_category": "residential"},
         recommended=[
-            {"project_id": "BM-0013", "project_name": "Southpoint Court"},
-            {"project_id": "BM-0006", "project_name": "Brookfield Point"},
+            {"project_id": "BM-0013", "project_name": "Residential Property 13"},
+            {"project_id": "BM-0006", "project_name": "Residential Property 6"},
         ],
         all_matches=[
-            {"project_id": "BM-0013", "project_name": "Southpoint Court"},
-            {"project_id": "BM-0006", "project_name": "Brookfield Point"},
+            {"project_id": "BM-0013", "project_name": "Residential Property 13"},
+            {"project_id": "BM-0006", "project_name": "Residential Property 6"},
         ],
         total_matches=2,
     )
@@ -238,7 +238,7 @@ def test_pending_image_request_resumes_after_property_clarification_and_same_pic
     sent = []
     asyncio.run(orch.run_pipeline(lambda m: asyncio.sleep(0, result=sent.append(json.loads(m))), lambda _b: asyncio.sleep(0)))
 
-    # First gallery: Southpoint Court (BM-0013) resumed EXTERIOR_AND_INTERIOR (4 refs, 3 unique)
+    # First gallery: Residential Property 13 (BM-0013) resumed EXTERIOR_AND_INTERIOR (4 refs, 3 unique)
     img_events = [e for e in sent if e.get("type") == "tool_call_complete" and e.get("tool_name") == "show_property_images"]
     assert len(img_events) == 2
     assert img_events[0]["data"]["project_id"] == "BM-0013"
@@ -246,7 +246,7 @@ def test_pending_image_request_resumes_after_property_clarification_and_same_pic
     assert img_events[0]["data"]["unique_url_count"] == 3
     assert [i["category"] for i in img_events[0]["data"]["images"]] == ["exterior", "exterior", "interior", "interior"]
 
-    # Second gallery: Brookfield Point (BM-0006) reused EXTERIOR_AND_INTERIOR
+    # Second gallery: Residential Property 6 (BM-0006) reused EXTERIOR_AND_INTERIOR
     assert img_events[1]["data"]["project_id"] == "BM-0006"
     assert img_events[1]["data"]["image_intent"] == "EXTERIOR_AND_INTERIOR"
     assert img_events[1]["data"]["reference_count"] == 4

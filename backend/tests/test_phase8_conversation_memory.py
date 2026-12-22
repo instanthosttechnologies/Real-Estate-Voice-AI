@@ -29,20 +29,20 @@ def test_phase8_bangalore_residential_price_extremum_and_memory(monkeypatch):
     # Highest priced
     highest = state.resolve_price_extremum("highest")
     assert highest is not None
-    assert highest["project_name"] == "Brookfield Villa Enclave"
+    assert highest["project_name"] == "Villa 17"
     assert highest["locality"] == "Yelahanka"
     assert highest["area_sqft"] == 4550
-    assert state.selected_property["project_name"] == "Brookfield Villa Enclave"
+    assert state.selected_property["project_name"] == "Villa 17"
 
     # Lowest priced
     lowest = state.resolve_price_extremum("lowest")
     assert lowest is not None
-    assert lowest["project_name"] == "Springvale Crest"
+    assert lowest["project_name"] == "Residential Property 29"
     assert lowest["locality"] == "Electronic City"
     assert lowest["area_sqft"] == 600
     assert state.selected_property["project_id"] == "BM-0029"
 
-    # Interior of selected lowest-priced property (Springvale Crest)
+    # Interior of selected lowest-priced property (Residential Property 29)
     img_resp = dispatch_agent_tool(
         None,
         "show_property_images",

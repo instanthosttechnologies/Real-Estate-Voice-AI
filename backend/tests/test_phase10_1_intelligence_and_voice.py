@@ -170,8 +170,8 @@ def test_phase10_1_multi_category_nearby_and_details_advantages():
     assert det.get("advantages")
     assert det.get("limitations")
 
-    # Harbor Meadows explicit visit + Cedarbrook details
+    # Residential Property 15 explicit visit + Cedarbrook details
     ds = DemoDatasetService.get_instance()
-    visit = resolve_named_visit(ds, "Before making a decision, I would like to visit Harbor Meadows.")
+    visit = resolve_named_visit(ds, "Before making a decision, I would like to visit Residential Property 15.")
     assert visit and visit["project_id"] == "BM-0015"
     assert is_readonly_customer_question("What are my current search preferences?")

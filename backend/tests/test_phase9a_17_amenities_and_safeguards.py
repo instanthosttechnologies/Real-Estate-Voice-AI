@@ -210,7 +210,7 @@ def test_orchestrator_price_extremum_and_context_persistence(monkeypatch):
         ),
     ]
     orch, driver, _ = _run_orchestrator_events(events, monkeypatch)
-    assert driver.tool_results[1]["result"]["data"]["project_name"] == "Brookfield Villa Enclave"
+    assert driver.tool_results[1]["result"]["data"]["project_name"] == "Villa 17"
     assert driver.tool_results[2]["result"]["data"]["project_id"] == "BM-0029"
     assert driver.tool_results[2]["result"]["data"]["has_images"] is True
     assert driver.tool_results[3]["result"]["data"]["project_id"] == "BM-0029"

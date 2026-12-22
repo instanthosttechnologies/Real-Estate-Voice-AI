@@ -26,7 +26,7 @@ def test_correct_address_for_selected_project_id(dataset: DemoDatasetService):
     resp = dispatch_agent_tool(None, "get_property_location", {"project_id": "BM-0003"})
     assert resp.success is True
     assert resp.data["project_id"] == "BM-0003"
-    assert resp.data["project_name"] == "Palm Residency"
+    assert resp.data["project_name"] == "Residential Property 3"
     assert resp.data["city"] == "New Delhi"
     assert resp.data["locality"] == "Mayur Vihar"
     assert resp.data["full_address"] == "No. 29, Maple Grove Street, Mayur Vihar, New Delhi, Delhi 110091, India"
@@ -53,7 +53,7 @@ def test_location_context_memory_and_ambiguous_missing_selection(dataset: DemoDa
 
     # Remembered selected property resolves exact Project_ID
     state = SessionState(session_id="loc-ctx-1")
-    state.set_selected_property({"project_id": "BM-0006", "project_name": "Brookfield Point"})
+    state.set_selected_property({"project_id": "BM-0006", "project_name": "Residential Property 6"})
     selected = state.get_selected_property()
     resolved = dispatch_agent_tool(None, "get_property_location", {"project_id": selected["project_id"]})
     assert resolved.success is True

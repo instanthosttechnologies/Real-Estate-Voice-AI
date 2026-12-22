@@ -37,7 +37,7 @@ def test_bengaluru_3bhk_total_count_15_and_pagination():
 
 def test_bhk_specific_price_not_misquoted():
     _svc()
-    # BM-0006 Brookfield Point has Featured_BHK = 2 BHK (price 6,150,000), 3 BHK in BHK_Options
+    # BM-0006 Residential Property 6 has Featured_BHK = 2 BHK (price 6,150,000), 3 BHK in BHK_Options
     resp = dispatch_agent_tool(
         None,
         "search_properties",
@@ -61,13 +61,13 @@ def test_amenity_gallery_and_no_false_display_claim(monkeypatch):
     amen_resp = dispatch_agent_tool(
         None,
         "show_property_images",
-        {"project_name": "Brookfield Point", "image_filter": "amenities"},
+        {"project_name": "Residential Property 6", "image_filter": "amenities"},
     )
     assert amen_resp.success is True
     assert amen_resp.data["project_id"] == "BM-0006"
     assert len(amen_resp.data["images"]) == 4
     assert all(img["category"] == "amenity" and img["amenity_name"] for img in amen_resp.data["images"])
-    assert all(img["url"].startswith("https://") for img in amen_resp.data["images"])
+    assert all(img["url"].startswith(("/property-images/demo-catalogue/", "/property-images/apartments/", "https://")) for img in amen_resp.data["images"])
 
 
 def test_parser_skips_speculative_duplicates_and_unknown_content_end():

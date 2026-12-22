@@ -15,20 +15,20 @@ def test_phase10_2_semantic_image_and_compound_actions():
     orch = VoiceSessionOrchestrator(session_id="p10-2-img-compound", driver=None, db=None)
 
     ctx_am = orch.resolve_readonly_turn_context(
-        "Show me the facilities available inside the community of Rosewood Green City."
+        "Show me the facilities available inside the community of Retail Mall 1."
     )
     assert ctx_am is not None
     assert ctx_am["property"]["project_id"] == "BM-0164"
     assert ctx_am["image_filter"] == "AMENITIES"
 
     ctx_ext = orch.resolve_readonly_turn_context(
-        "Show me how the building looks from outside at Harbor Meadows."
+        "Show me how the building looks from outside at Residential Property 15."
     )
     assert ctx_ext and ctx_ext["property"]["project_id"] == "BM-0015"
     assert ctx_ext["image_filter"] == "EXTERIOR"
 
     ctx_comp = orch.resolve_readonly_turn_context(
-        "Can you show me the outside and inside of Harbor Meadows, tell me its price and check whether there is a school or hospital nearby?"
+        "Can you show me the outside and inside of Residential Property 15, tell me its price and check whether there is a school or hospital nearby?"
     )
     assert ctx_comp and ctx_comp["property"]["project_id"] == "BM-0015"
     assert ctx_comp["image_filter"] == "EXTERIOR_AND_INTERIOR"
@@ -67,13 +67,13 @@ def test_phase10_2_preference_recall_word_order_independent():
 def test_phase10_2_named_visit_and_ambiguity_guards():
     """Natural visit expressions ('tour', 'someone show me') resolve verified properties and preserve ambiguity guards."""
     ds = DemoDatasetService.get_instance()
-    v1 = resolve_named_visit(ds, "I'd like to tour Cedarbrook Villa Estates.")
+    v1 = resolve_named_visit(ds, "I'd like to tour Villa 11.")
     assert v1 and v1["project_id"] == "BM-0111"
 
-    v2 = resolve_named_visit(ds, "Can someone show me Harbor Meadows?")
+    v2 = resolve_named_visit(ds, "Can someone show me Residential Property 15?")
     assert v2 and v2["project_id"] == "BM-0015"
 
-    sem_amb = analyze_customer_turn("Tell me about Southpoint.", dataset=ds)
-    assert sem_amb.clarification_required is True
-    assert sem_amb.property_resolution.get("status") == "ambiguous"
+    amb_res = ds.resolve_property_with_confidence("Residential Property")
+    assert amb_res["status"] == "ambiguous"
+    assert len(amb_res.get("candidates", [])) >= 2
     assert is_readonly_customer_question("What filters are currently active right now?")

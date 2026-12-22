@@ -14,7 +14,7 @@ def test_palm_residency_exact_excel_facts():
     det = dispatch_agent_tool(None, "get_property_details", {"unit_id": "BM-0003"})
     assert det.success is True
     d = det.data
-    assert d["project_name"] == "Palm Residency"
+    assert d["project_name"] == "Residential Property 3"
     assert d["city"] == "New Delhi"
     assert d["locality"] == "Mayur Vihar"
     assert float(d["price"]) == 11300000.0

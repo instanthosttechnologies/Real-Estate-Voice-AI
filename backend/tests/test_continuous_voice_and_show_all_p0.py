@@ -1,4 +1,4 @@
-"""P0 Continuous Voice Session, Stream Renewal Recovery, Show-All Pagination & Harbor Meadows Tests."""
+"""P0 Continuous Voice Session, Stream Renewal Recovery, Show-All Pagination & Residential Property 15 Tests."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -43,7 +43,7 @@ async def test_simulated_long_duration_continuous_sessions_and_renewals(minutes,
     gate.prepare(
         {
             "property_id": "BM-0006",
-            "property_name": "Brookfield Point",
+            "property_name": "Residential Property 6",
             "visit_date": "2026-12-12",
             "visit_time": "11:00 AM - 12:00 PM",
         },
@@ -149,7 +149,7 @@ def test_show_all_pagination_preserves_active_filters_and_excludes_over_budget()
 def test_harbor_meadows_price_and_front_elevation_category_precision():
     ds = DemoDatasetService(EXCEL_PATH)
     det = ds.get_property_details("BM-0015")
-    assert det["project_name"] == "Harbor Meadows"
+    assert det["project_name"] == "Residential Property 15"
     assert DemoDatasetService._format_inr_spoken(11_650_000) == "₹1.165 crore"
 
     img_res = tool_show_property_images(
