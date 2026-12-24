@@ -33,6 +33,7 @@ from app.services.voice.tools_spec import get_agent_tools_spec
 from app.services.voice.session_state import SessionState
 from app.services.real_estate.requirements import ExtractedCustomerRequirements
 from app.services.real_estate.utterance import detect_explicit_language_switch
+from app.services.voice.languages import resolve_language_config, is_supported_language
 
 logger = logging.getLogger("voice_orchestrator")
 
@@ -100,6 +101,13 @@ class VoiceSessionOrchestrator:
         self.is_verified = is_verified
         self.company_id = company_id
         self.english_only = english_only
+        self.language_event_callback = None
+        self.allow_language_switch = False
+        self._language_change_lock = asyncio.Lock()
+        # Server-side gate remains disabled until integration acceptance.
+        self._live_language_switch_enabled = False
+        self._language_switch_in_progress = False
+        self._provider_event_in_progress = False
         self.language = "en-US" if english_only else (language or "en-US")
         if english_only:
             self.voice_id = getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew")
@@ -1300,7 +1308,13 @@ class VoiceSessionOrchestrator:
             return None
         return token.capitalize() if token.islower() else token
 
-    def _build_system_preamble(self, returning_context: Optional[str] = None) -> str:
+    def _build_system_preamble(
+        self, returning_context: Optional[str] = None, *,
+        language_override: Optional[str] = None,
+        voice_override: Optional[str] = None,
+    ) -> str:
+        prompt_language = language_override or self.language
+        prompt_voice = voice_override or self.voice_id
         # Resolve the active property source internally; never expose its identity to the customer.
         active_ds = None
         try:
@@ -1316,7 +1330,7 @@ class VoiceSessionOrchestrator:
             return (
                 f"You are a professional voice assistant for {domain}. "
                 f"Initial greeting: {greeting}\n"
-                f"Reply in {self.language}; ask one brief clarification if needed. "
+                f"Reply in {prompt_language}; ask one brief clarification if needed. "
                 "Use query_business_dataset for every factual catalogue lookup, comparison, price or availability question. "
                 "Use only approved returned fields, never infer missing facts or consult the shared property catalogue. "
                 "The server supplies the company scope and current publication. "
@@ -1338,8 +1352,8 @@ class VoiceSessionOrchestrator:
                 f"Approved query fields: {', '.join(map(str, fields))}."
             )
 
-        is_hindi = self.language.lower().startswith("hi")
-        is_male = self.voice_id.lower() in ("arjun", "matthew")
+        is_hindi = prompt_language.lower().startswith("hi")
+        is_male = prompt_voice.lower() in ("arjun", "matthew")
         first_name = self._extract_first_name(self.customer_name)
 
         # Dynamic welcome greeting resolution
@@ -2034,7 +2048,10 @@ class VoiceSessionOrchestrator:
 
         return safe_result
 
-    def _build_renewal_preamble(self) -> str:
+    def _build_renewal_preamble(
+        self, *, language_override: Optional[str] = None,
+        voice_override: Optional[str] = None,
+    ) -> str:
         """
         Builds a context-rich prompt preamble for AWS Bedrock stream renewal.
         Incorporates:
@@ -2043,7 +2060,14 @@ class VoiceSessionOrchestrator:
         3. Summary of recent dialogue history from transcript_entries (last 8 turns).
         4. Strict continuation instruction prohibiting duplicate greetings.
         """
-        base = self._build_system_preamble()
+        base = (
+            self._build_system_preamble(
+                language_override=language_override,
+                voice_override=voice_override,
+            )
+            if language_override or voice_override
+            else self._build_system_preamble()
+        )
 
         # Format structured preferences
         req = self.session_state.requirements
@@ -2309,6 +2333,9 @@ class VoiceSessionOrchestrator:
         if not self.is_active:
             raise ValueError("Cannot stream audio to an inactive voice session.")
 
+        if self._language_switch_in_progress:
+            return
+
         if len(audio_bytes) > self.MAX_AUDIO_CHUNK_BYTES:
             raise ValueError(f"Audio frame exceeds maximum chunk limit ({len(audio_bytes)} > {self.MAX_AUDIO_CHUNK_BYTES}).")
 
@@ -2317,46 +2344,225 @@ class VoiceSessionOrchestrator:
             return
         await self.driver.send_audio_chunk(self.session_id, audio_bytes)
 
-    async def set_language(self, language: str, voice_id: Optional[str] = None) -> None:
-        """Updates language for non-demo sessions; the customer demo remains English-only."""
-        if self.english_only:
-            self.language = "en-US"
-            self.voice_id = getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew")
-        else:
-            self.language = language or "en-US"
-            if voice_id:
-                self.voice_id = voice_id
-            elif self.language.lower().startswith("hi"):
-                self.voice_id = "kiara"
-            else:
-                self.voice_id = getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew")
-
-        self.session_state.set_language(self.language, self.voice_id)
-        driver_set_language = getattr(self.driver, "set_language", None)
-        if driver_set_language:
-            await driver_set_language(self.session_id, self.language, self.voice_id)
-        logger.info("[Orchestrator] Session %s set voice language to %s", self.session_id, self.language)
-
-        self._record_audit_log(
-            action="VOICE_SESSION_LANGUAGE_CHANGED",
-            resource_type="voice_session",
-            resource_id=self.session_id,
-            meta_info={
+    async def _emit_language_result(
+        self, accepted: bool, message: str = "", *,
+        request_id: Optional[str] = None,
+    ) -> None:
+        if self.language_event_callback is not None:
+            event = {
+                "type": "language_changed" if accepted else "language_change_rejected",
                 "language": self.language,
                 "voice_id": self.voice_id,
-                "customer_id": str(self.customer_id) if self.customer_id else None,
-            },
-        )
+                "message": message,
+            }
+
+            if request_id is not None:
+                event["request_id"] = request_id
+
+            if (
+                not accepted
+                and not self.is_active
+                and self.driver.provider_name == "amazon_nova_sonic"
+            ):
+                event["requires_reconnect"] = True
+
+            await self.language_event_callback(json.dumps(event))
+
+    async def set_language(
+        self, language: str, voice_id: Optional[str] = None, *,
+        from_client_control: bool = False,
+        request_id: Optional[str] = None,
+    ) -> bool:
+        async def emit(accepted: bool, message: str = "") -> None:
+            await self._emit_language_result(
+                accepted, message, request_id=request_id,
+            )
+
+        async with self._language_change_lock:
+            if not is_supported_language(language):
+                await emit(
+                    False, "Unsupported conversation language."
+                )
+                return False
+
+            cfg = resolve_language_config(language, strict=True)
+            target = cfg.provider_locale
+
+            if voice_id is not None and voice_id not in (
+                cfg.default_voice_id, cfg.alternate_voice_id
+            ):
+                await emit(
+                    False, "Unsupported voice for the selected language."
+                )
+                return False
+
+            voice = voice_id or (
+                self.voice_id
+                if target == self.language
+                else cfg.default_voice_id
+            )
+
+            if (target, voice) == (self.language, self.voice_id):
+                await emit(True)
+                return True
+
+            live = self.driver.provider_name == "amazon_nova_sonic"
+
+            if self.english_only or (
+                self.driver.provider_name != "mock"
+                and not (
+                    live
+                    and self._live_language_switch_enabled
+                    and self.allow_language_switch
+                    and from_client_control
+                )
+            ):
+                await emit(
+                    False,
+                    "Live language switching is not yet available. "
+                    "Select the language before starting a new conversation."
+                )
+                return False
+
+            if (
+                self._booking_otp is not None
+                or self._booking_otp_issuing
+                or self.booking_confirmation.pending
+                or self._booking_execution_lock.locked()
+                or self._booking_otp_lock.locked()
+            ):
+                await emit(
+                    False,
+                    "Finish or cancel the pending booking verification "
+                    "before changing language."
+                )
+                return False
+
+            if live:
+                if (
+                    not self.is_active
+                    or self._is_closed
+                    or not self.current_voice_scope_valid()
+                    or self._pending_user_turn_id is not None
+                    or self._provider_event_in_progress
+                    or self._approved_booking_turn_id is not None
+                    or self._approved_mutation_turn_id is not None
+                ):
+                    await emit(
+                        False,
+                        "Wait until the current conversation turn has finished."
+                    )
+                    return False
+
+                self._language_switch_in_progress = True
+
+                try:
+                    preamble = self._build_renewal_preamble(
+                        language_override=target,
+                        voice_override=voice,
+                    )
+
+                    accepted = await self.driver.switch_language(
+                        self.session_id,
+                        target,
+                        voice,
+                        preamble,
+                    )
+
+                    if accepted is not True:
+                        reconnect = self.driver.language_switch_requires_reconnect(
+                            self.session_id
+                        )
+
+                        if reconnect:
+                            self.is_active = False
+
+                        await emit(
+                            False,
+                            "Language change failed. Please reconnect."
+                            if reconnect
+                            else "Language switch was not accepted. Previous language retained."
+                        )
+                        return False
+
+                    if (
+                        not self.is_active
+                        or self._is_closed
+                        or not self.current_voice_scope_valid()
+                    ):
+                        self.is_active = False
+                        await emit(
+                            False,
+                            "Session access changed. Please reconnect."
+                        )
+                        return False
+
+                except asyncio.CancelledError:
+                    self.is_active = False
+                    raise
+
+                except Exception:
+                    self.is_active = False
+                    logger.exception("Live language switch failed")
+
+                    await emit(
+                        False,
+                        "Language change failed. Please reconnect."
+                    )
+                    return False
+
+                finally:
+                    self._language_switch_in_progress = False
+
+            else:
+                try:
+                    await self.driver.set_language(
+                        self.session_id, target, voice
+                    )
+
+                except Exception:
+                    logger.exception("Voice driver rejected language change")
+
+                    await emit(
+                        False,
+                        "Language change failed. Previous language retained."
+                    )
+                    return False
+
+            self.language, self.voice_id = target, voice
+            self.session_state.set_language(target, voice)
+
+            self._record_audit_log(
+                action="VOICE_SESSION_LANGUAGE_CHANGED",
+                resource_type="voice_session",
+                resource_id=self.session_id,
+                meta_info={
+                    "language": target,
+                    "voice_id": voice,
+                    "customer_id": (
+                        str(self.customer_id)
+                        if self.customer_id else None
+                    ),
+                },
+            )
+
+            await emit(True)
+            return True
 
     async def handle_incoming_text(self, text: str) -> None:
         """Handles textual input while respecting the session's language policy."""
         if not self.is_active:
             raise RuntimeError("Cannot process text in an inactive voice session.")
 
-        if not self.english_only:
+        if self._language_switch_in_progress:
+            return
+
+        if self.allow_language_switch or not self.english_only:
             requested_language = detect_explicit_language_switch(text)
             if requested_language and requested_language != self.language:
+                # Language control must not be interpreted as booking input.
                 await self.set_language(requested_language)
+                return
 
         if self._booking_otp is not None or self._booking_otp_issuing:
             return
@@ -2558,6 +2764,14 @@ class VoiceSessionOrchestrator:
         await self.driver.send_tool_result(session_id=self.session_id,
             tool_use_id=tool_req.tool_use_id, result=result, is_error=not response.success)
 
+    async def _tracked_driver_events(self):
+        async for event in self.driver.receive_events(self.session_id):
+            self._provider_event_in_progress = True
+            try:
+                yield event
+            finally:
+                self._provider_event_in_progress = False
+
     async def run_pipeline(
         self,
         send_text: Callable[[str], Coroutine[Any, Any, None]],
@@ -2568,7 +2782,7 @@ class VoiceSessionOrchestrator:
         and streams audio/transcript deltas to the client.
         """
         try:
-            async for evt in self.driver.receive_events(self.session_id):
+            async for evt in self._tracked_driver_events():
                 if not self.is_active:
                     break
 
@@ -2581,6 +2795,8 @@ class VoiceSessionOrchestrator:
                             "model": self.driver.model_id,
                             "provider": self.driver.provider_name,
                             "driver_mode": "MOCK" if self.driver.provider_name == "mock" else "LIVE",
+                            "language": self.language,
+                            "voice_id": self.voice_id,
                             "read_recovery_supported": self.user_role == "customer" and self.company_id is None and self.customer_id is not None and not self._read_recovery,
                             "read_context_restored": bool(self._read_recovery),
                         })

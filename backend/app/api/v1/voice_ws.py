@@ -164,6 +164,7 @@ async def voice_websocket_endpoint(
     auth_token = None
     initial_language = "en-US"
     initial_voice_id = None
+    allow_language_switch = False
     resume_requested = False
     active_source = None
     try:
@@ -174,9 +175,16 @@ async def voice_websocket_endpoint(
             auth_token = data.get("token")
             resume_requested = data.get("resume_read_context") is True
             active_source = data.get("recover_preferences_from_session")
-            # Active demo sessions stay English-only regardless of client hints.
-            initial_language = "en-US"
-            initial_voice_id = None
+            from app.services.voice.languages import resolve_language_config
+            req_lang_cfg = resolve_language_config(data.get("language"))
+            initial_language = req_lang_cfg.provider_locale
+            initial_voice_id = (
+                data.get("voice_id")
+                if req_lang_cfg.locale == "hi-IN" and data.get("voice_id") in ("kiara", "arjun")
+                else req_lang_cfg.default_voice_id if req_lang_cfg.locale == "hi-IN" else None
+            )
+            allow_language_switch = data.get("allow_language_switch") is True
+            session_english_only = req_lang_cfg.locale != "hi-IN"
         else:
             await websocket.close(
                 code=status.WS_1008_POLICY_VIOLATION,
@@ -407,7 +415,7 @@ async def voice_websocket_endpoint(
             company_id=company_id,
             language=initial_language,
             voice_id=initial_voice_id,
-            english_only=True,
+            english_only=(session_english_only and not (allow_language_switch and driver.provider_name == "mock")),
         )
         orchestrator._enforce_current_voice_scope = True
         orchestrator._company_model_voice_loopback = bool(websocket.client and websocket.client.host in ("127.0.0.1", "::1"))
@@ -448,6 +456,9 @@ async def voice_websocket_endpoint(
                 await websocket.send_bytes(b)
             except Exception:
                 pass
+
+        orchestrator.language_event_callback = send_text_msg
+        orchestrator.allow_language_switch = allow_language_switch
 
         # Launch consumer pipeline
         pipeline_task = asyncio.create_task(
@@ -547,16 +558,7 @@ async def voice_websocket_endpoint(
                         if len(content) > 10000:
                             await websocket.send_text(json.dumps({"type": "error", "message": "Text frame exceeds maximum length limit (10,000 characters)."}))
                             continue
-                        previous_language = orchestrator.language
                         await orchestrator.handle_incoming_text(content)
-                        if orchestrator.language != previous_language:
-                            await websocket.send_text(
-                                json.dumps({
-                                    "type": "language_changed",
-                                    "language": orchestrator.language,
-                                    "voice_id": orchestrator.voice_id,
-                                })
-                            )
 
                     elif msg_type == "select_property":
                         proj_id = payload_json.get("project_id")
@@ -574,14 +576,29 @@ async def voice_websocket_endpoint(
                     elif msg_type == "set_language":
                         new_lang = payload_json.get("language", "en-US")
                         new_voice = payload_json.get("voice_id")
-                        await orchestrator.set_language(new_lang, new_voice)
-                        await websocket.send_text(
-                            json.dumps({
-                                "type": "language_changed",
-                                "language": orchestrator.language,
-                                "voice_id": orchestrator.voice_id,
-                            })
+                        request_id = payload_json.get("request_id")
+
+                        if request_id is not None and (
+                            not isinstance(request_id, str)
+                            or not 1 <= len(request_id) <= 80
+                            or not request_id.isascii()
+                            or not request_id.replace("-", "").replace("_", "").isalnum()
+                        ):
+                            await send_text_msg(json.dumps({
+                                "type": "language_change_rejected",
+                                "message": "Invalid language request identifier.",
+                            }))
+                            continue
+
+                        await orchestrator.set_language(
+                            new_lang,
+                            new_voice,
+                            from_client_control=request_id is not None,
+                            request_id=request_id,
                         )
+
+                        if not orchestrator.is_active:
+                            break
 
                     elif msg_type == "interrupt":
                         await orchestrator.handle_interruption()

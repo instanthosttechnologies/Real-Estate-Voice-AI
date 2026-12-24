@@ -24,9 +24,11 @@ def normalize_property_terms(text: str) -> str:
         "आवासीय": "residential", "घर": "residential", "मकान": "residential",
         "औद्योगिक": "industrial", "इंडस्ट्रियल": "industrial",
         "चेन्नै": "chennai", "चेन्नई": "chennai",
+        "बैंगलोर": "bangalore", "बेंगलुरु": "bangalore", "बंगलौर": "bangalore", "बंगलुरु": "bangalore",
         "मुझे": "", "मुझ": "", "चाहिए": "", "दिखाइए": "show", "दिखाइये": "show", "दिखाओ": "show",
         "प्रॉपर्टी": "property", "प्रॉपर्टीज़": "properties", "फ्लैट": "apartment", "अपार्टमेंट": "apartment",
-        "विला": "villa", "बेडरूम": "bedroom",
+        "विला": "villa", "बेडरूम": "bedroom", "बीएचके": "bhk",
+        "स्वीमिंग पूल": "swimming pool", "स्विमिंग पूल": "swimming pool", "वाला": "with", "वाली": "with",
         "तस्वीरें": "photos", "तस्वीर": "photo", "फोटो": "photo", "फ़ोटो": "photo", "चित्र": "image",
         "कीमत": "price", "दाम": "price", "लागत": "price", "छूट": "discount", "ऑफर": "offer",
         "विशेषताएं": "features", "विशेषताएँ": "features", "सुविधाएं": "amenities", "सुविधाएँ": "amenities",
@@ -35,11 +37,32 @@ def normalize_property_terms(text: str) -> str:
         "पहली": "first", "पहला": "first", "पहले": "first",
         "दूसरी": "second", "दूसरा": "second", "दूसरे": "second",
         "तीसरी": "third", "तीसरा": "third", "तीसरे": "third",
+        "पचास": "50", "अस्सी": "80", "साठ": "60", "सत्तर": "70", "नब्बे": "90",
+        "बीस": "20", "तीस": "30", "चालीस": "40", "सौ": "100",
         "एक": "one", "दो": "two", "तीन": "three", "चार": "four", "पांच": "five", "पाँच": "five",
-        "करोड़": "crore", "करोड": "crore", "रुपये": "rupees", "रुपए": "rupees", "रुपया": "rupees",
+        "करोड़": "crore", "करोड": "crore", "लाख": "lakh", "रुपये": "rupees", "रुपए": "rupees", "रुपया": "rupees",
+        "के अंदर": "under", "के बीच": "between", "से": "to",
         "सभी": "all", "सारी": "all", "सब": "all",
+        "सिर्फ": "only", "केवल": "only", "नहीं": "no", "में": "in",
     }
-    return _replace_terms(value, replacements)
+    normalized = _replace_terms(value, replacements)
+    # Also normalize common Romanized Hindi / Hinglish phrasing into canonical English tokens
+    hinglish_patterns = [
+        (r"\bmujhe\b", ""),
+        (r"\bchahiye\b", ""),
+        (r"\bdikhaiye\b|\bdikhao\b", "show"),
+        (r"\bmein\b|\bme\b", "in"),
+        (r"\bwala\b|\bwali\b", "with"),
+        (r"\bke\s+andar\b", "under"),
+        (r"\bke\s+beech\b", "between"),
+        (r"\bsirf\b", "only"),
+        (r"\bflat\b", "apartment"),
+        (r"\blac\b|\blacs\b|\blakhs\b", "lakh"),
+        (r"\bcrores\b", "crore"),
+    ]
+    for pat, repl in hinglish_patterns:
+        normalized = re.sub(pat, repl, normalized)
+    return re.sub(r"\s{2,}", " ", normalized).strip()
 
 
 def _replace_terms(value: str, replacements: dict[str, str]) -> str:
