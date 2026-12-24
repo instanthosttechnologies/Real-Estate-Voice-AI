@@ -44,8 +44,12 @@ assert(miniRobotSrc.includes("Play Welcome Audio"), "MiniRobotGuide must include
 assert(protectedSrc.includes("requireVerifiedCustomer") && protectedSrc.includes('session.isVerified !== true'));
 assert(!customerSrc.includes('?start=1'), "Customer portal must not auto-start voice session before explicit Start Conversation");
 assert(customerSrc.includes("data-spotlight-overlay") && customerSrc.includes("Click Here."));
-assert(customerSrc.includes("Welcome to Brainmagic! I'm your property assistant. Let's explore properties that match your preferences. When you find one you like, I can help you schedule a site visit. Select Start Conversation to begin."));
-assert(!customerSrc.includes("compare options"), "Mini robot intro must not mention compare options");
+const languagesSrc = fs.readFileSync(path.join(rootDir, "src/lib/languages.ts"), "utf8");
+assert(customerSrc.includes("activeLangConfig.spotlightIntro") && customerSrc.includes("data-language-selector"));
+assert(languagesSrc.includes("Welcome to Brainmagic! I'm your property assistant. Let's explore properties that match your preferences. When you find one you like, I can help you schedule a site visit. Select Start Conversation to begin."));
+assert(languagesSrc.includes("ब्रेनमैजिक में आपका स्वागत है! मैं आपका प्रॉपर्टी असिस्टेंट हूँ। आइए, आपकी पसंद और ज़रूरतों के अनुसार प्रॉपर्टी खोजते हैं। जब आपको कोई प्रॉपर्टी पसंद आए, तो मैं आपकी साइट विज़िट बुक करने में मदद कर सकता हूँ। शुरू करने के लिए बातचीत शुरू करें बटन चुनें।"));
+assert(languagesSrc.includes("बातचीत शुरू करें"));
+assert(!languagesSrc.includes("compare options"), "Mini robot intro must not mention compare options");
 assert(customerSrc.includes("bm-start-conversation-btn"));
 assert(customerSrc.includes("speechSynthesis.cancel()"));
 assert(customerSrc.includes("bm_spotlight_pending"));

@@ -6,6 +6,7 @@ import { Volume2, VolumeX } from "lucide-react";
 
 interface MiniRobotGuideProps {
   message: string;
+  lang?: string;
   compact?: boolean;
   autoSpeak?: boolean;
   pointDirection?: "down" | "up" | "none";
@@ -14,6 +15,7 @@ interface MiniRobotGuideProps {
 
 export function MiniRobotGuide({
   message,
+  lang = "en-US",
   compact = false,
   autoSpeak = true,
   pointDirection = "down",
@@ -38,7 +40,7 @@ export function MiniRobotGuide({
     try {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(message);
-      utterance.lang = "en-US";
+      utterance.lang = lang || "en-US";
       utterance.rate = 1.0;
       utterance.pitch = 1.08;
       utterance.onstart = () => {
@@ -90,7 +92,7 @@ export function MiniRobotGuide({
         window.speechSynthesis.cancel();
       }
     };
-  }, [message, autoSpeak]);
+  }, [message, lang, autoSpeak]);
 
   useEffect(() => {
     if (hasWebGL !== true || !stageRef.current) return;

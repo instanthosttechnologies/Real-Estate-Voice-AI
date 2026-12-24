@@ -7,6 +7,13 @@ import BookingVerification, {type BookingChallengeInfo} from "@/components/Booki
 import { VisitorPass } from "@/components/VisitorPass";
 import { RobotAvatar3D } from "@/components/RobotAvatar3D";
 import { MiniRobotGuide } from "@/components/MiniRobotGuide";
+import {
+  APP_LANGUAGE_REGISTRY,
+  DEFAULT_APP_LANGUAGE,
+  resolveAppLanguage,
+  SUPPORTED_APP_LANGUAGES,
+  type SupportedAppLocale,
+} from "@/lib/languages";
 import { PropertyImageGallery, PropertyGalleryData } from "@/components/PropertyImageGallery";
 import { VoiceClient, VoiceState, type AudioQualityState } from "@/lib/voice-client";
 import { RobotState, mapBackendEventToRobotState, ROBOT_STATE_CONFIGS } from "@/lib/robot-state-machine";
@@ -131,9 +138,19 @@ function PropertyCatalogueImage({ property }: { property: CatalogueProperty }) {
 }
 
 export default function CustomerPortal() {
+  const { session } = useAuth();
+  const ownerKey = session
+    ? JSON.stringify([session.role, session.userId, session.customerId])
+    : "signed-out";
+  return <CustomerPortalSession key={ownerKey} />;
+}
+
+function CustomerPortalSession() {
   const router = useRouter();
   const { session } = useAuth();
   const [conversationStarted, setConversationStarted] = useState(false);
+  const [selectedLanguage, setSelectedLanguage] = useState<SupportedAppLocale>(DEFAULT_APP_LANGUAGE);
+  const activeLangConfig = APP_LANGUAGE_REGISTRY[selectedLanguage];
   const [conversationSessionId, setConversationSessionId] = useState<string | null>(null);
   const [conversationStartedAt, setConversationStartedAt] = useState<Date | null>(null);
   const [customerDisplayName, setCustomerDisplayName] = useState(session?.fullName || "Valued Customer");
@@ -525,8 +542,10 @@ export default function CustomerPortal() {
     const client = new VoiceClient({
       sessionId,
       accessToken: validToken,
-      language: "en-US",
-      voiceId: "matthew",
+      language: activeLangConfig.wsLanguage,
+      allowLanguageSwitch: true,
+      onLanguageChange: (language) => setSelectedLanguage(resolveAppLanguage(language).locale),
+      voiceId: activeLangConfig.defaultVoiceId,
       echoGracePeriodMs: 400,
       bargeInRmsThreshold: 0.11,
       bargeInConsecutiveFrames: 3,
@@ -1089,6 +1108,49 @@ export default function CustomerPortal() {
             {/* Display Mode & Language Controls */}
             <div className="bm-banner-controls">
               {/* Language Selector */}
+              <div
+                className="inline-flex items-center rounded-full border border-sky-200/80 bg-white/90 p-0.5 shadow-sm"
+                role="group"
+                aria-label="Conversation language"
+                data-language-selector="true"
+              >
+                {SUPPORTED_APP_LANGUAGES.map((langCfg) => {
+                  const isActive = selectedLanguage === langCfg.locale;
+                  return (
+                    <button
+                      key={langCfg.locale}
+                      type="button"
+                      aria-pressed={isActive}
+                      data-language-option={langCfg.locale}
+                      onClick={() => {
+                        if (isActive) return;
+                        if (isSessionActive) {
+                          voiceClientRef.current?.setLanguage(
+                            langCfg.wsLanguage,
+                            langCfg.defaultVoiceId
+                          );
+                          return;
+                        }
+                        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                          try {
+                            window.speechSynthesis.cancel();
+                          } catch {
+                            // ignore
+                          }
+                        }
+                        setSelectedLanguage(langCfg.locale);
+                      }}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                        isActive
+                          ? "bg-sky-700 text-white shadow-sm"
+                          : "text-slate-700 hover:bg-sky-50"
+                      }`}
+                    >
+                      {langCfg.nativeLabel}
+                    </button>
+                  );
+                })}
+              </div>
 
               {!isSessionActive && (
                 <span className="bm-mic-status bm-mic-status-off"><span className="bm-status-dot"/> Microphone Inactive</span>
@@ -1720,7 +1782,7 @@ export default function CustomerPortal() {
                     ) : (
                       <>
                         <Mic className="w-6 h-6 animate-pulse" />
-                        <span>Start Conversation</span>
+                        <span>{activeLangConfig.startButtonLabel}</span>
                       </>
                     )}
                   </button>
@@ -1956,8 +2018,9 @@ export default function CustomerPortal() {
                     <MiniRobotGuide
                       compact={true}
                       autoSpeak={true}
+                      lang={activeLangConfig.speechLang}
                       pointDirection={placeAbove ? "down" : "up"}
-                      message="Welcome to Brainmagic! I'm your property assistant. Let's explore properties that match your preferences. When you find one you like, I can help you schedule a site visit. Select Start Conversation to begin."
+                      message={activeLangConfig.spotlightIntro}
                     />
                   </div>
                   {placeAbove && (

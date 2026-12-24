@@ -63,10 +63,11 @@ class MockVoiceDriver(VoiceDriver):
         return self._model_id
 
     async def set_language(self, session_id: str, language: str, voice_id: Optional[str] = None) -> None:
-        if session_id in self._session_queues:
-            self._session_languages[session_id] = language
-            if voice_id:
-                self._session_voices[session_id] = voice_id
+        if session_id not in self._session_queues:
+            raise ValueError("Voice session is not initialized.")
+        self._session_languages[session_id] = language
+        if voice_id:
+            self._session_voices[session_id] = voice_id
 
     def _generate_synthetic_pcm_audio(
         self,

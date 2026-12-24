@@ -429,6 +429,17 @@ class AmazonNovaSonicDriver(VoiceDriver):
             )
         )
 
+    def _is_current_stream(self, session_id, meta, connection, generation):
+        """Check stream identity again after acquiring the send lock."""
+        return (
+            self._active_sessions.get(session_id) is meta
+            and meta.get("connection") is connection
+            and meta.get("stream_gen", 1) == generation
+            and meta.get("lifecycle_phase") not in {
+                "error", "closed", "renewing"
+            }
+        )
+
     async def send_audio_chunk(self, session_id: str, audio_bytes: bytes) -> None:
         """
         Serializes raw PCM binary audio chunk into base64 Bedrock audioInput event
@@ -449,6 +460,7 @@ class AmazonNovaSonicDriver(VoiceDriver):
         if session_meta.get("lifecycle_phase") in {"error", "closed", "renewing"}:
             return
         connection: Optional[BedrockStreamConnection] = session_meta.get("connection")
+        generation = session_meta.get("stream_gen", 1)
 
         # Rate matching / resampling if incoming format differs from configured stream input rate
         format_enum = session_meta.get("format", AudioFormat.PCM_24KHZ_16BIT_MONO)
@@ -471,8 +483,12 @@ class AmazonNovaSonicDriver(VoiceDriver):
             stream_lock = session_meta.get("stream_lock")
             if stream_lock:
                 async with stream_lock:
+                    if not self._is_current_stream(session_id, session_meta, connection, generation):
+                        return
                     await connection.send_event(audio_evt)
             else:
+                if not self._is_current_stream(session_id, session_meta, connection, generation):
+                    return
                 await connection.send_event(audio_evt)
             session_meta["last_audio_input_at"] = datetime.now(timezone.utc)
             session_meta["last_sent_event"] = "audioInput"
@@ -495,11 +511,16 @@ class AmazonNovaSonicDriver(VoiceDriver):
 
         session_meta = self._active_sessions.get(session_id, {})
         connection: Optional[BedrockStreamConnection] = session_meta.get("connection")
+        generation = session_meta.get("stream_gen", 1)
+        if session_meta.get("lifecycle_phase") in {"error", "closed", "renewing"}:
+            raise RuntimeError("Text input rejected: stream unavailable")
         prompt_name = session_meta.get("prompt_name", f"prompt_{session_id}")
         content_name = f"user_text_{uuid.uuid4().hex[:8]}"
 
-        if echo:
-            # 1. Echo user transcript to client
+        async def echo_transcript():
+            if not echo:
+                return
+            # Echo only after the current stream identity has been verified.
             queue = self._session_queues[session_id]
             await queue.put(
                 VoiceServerEvent(
@@ -516,6 +537,9 @@ class AmazonNovaSonicDriver(VoiceDriver):
         # 2. Forward to Bedrock stream if connected
         if connection:
             async def send_sequence():
+                if not self._is_current_stream(session_id, session_meta, connection, generation):
+                    raise RuntimeError("Text input rejected: stale stream")
+                await echo_transcript()
                 await connection.send_event({
                     "event": {
                         "contentStart": {
@@ -548,6 +572,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     await send_sequence()
             else:
                 await send_sequence()
+        else:
+            await echo_transcript()
 
     async def send_tool_result(
         self,
@@ -567,12 +593,15 @@ class AmazonNovaSonicDriver(VoiceDriver):
         if session_meta.get("lifecycle_phase") in {"error", "closed", "renewing"}:
             return
         connection: Optional[BedrockStreamConnection] = session_meta.get("connection")
+        generation = session_meta.get("stream_gen", 1)
         prompt_name = session_meta["prompt_name"]
 
         if connection:
             stream_lock = session_meta.get("stream_lock")
             # Enforce atomic transmission of tool result events to prevent audio chunk interleaving
             async def _send_tool_sequence():
+                if not self._is_current_stream(session_id, session_meta, connection, generation):
+                    raise RuntimeError("Tool result rejected: stale stream")
                 # 1. Open TOOL content block
                 await connection.send_event(
                     BedrockNovaSonicSerializer.serialize_tool_result_content_start(
@@ -708,10 +737,45 @@ class AmazonNovaSonicDriver(VoiceDriver):
                 )
             )
 
+    def language_switch_requires_reconnect(self, session_id: str) -> bool:
+        meta = self._active_sessions.get(session_id)
+        return (
+            meta is None
+            or bool(meta.get("language_switch_failed"))
+            or meta.get("lifecycle_phase") in {"error", "closed"}
+            or meta.get("connection") is None
+        )
+
+    async def switch_language(
+        self, session_id: str, language: str, voice_id: str,
+        continuation_preamble: str,
+    ) -> bool:
+        """Provider primitive. Caller must quiesce the whole turn pipeline."""
+        from app.services.voice.languages import (
+            is_supported_language,
+            resolve_language_config,
+        )
+
+        if not is_supported_language(language) or not continuation_preamble.strip():
+            return False
+
+        cfg = resolve_language_config(language, strict=True)
+
+        if voice_id not in (cfg.default_voice_id, cfg.alternate_voice_id):
+            return False
+
+        return await self.renew_stream(
+            session_id,
+            continuation_preamble,
+            _language_switch=(cfg.provider_locale, voice_id),
+        )
+
     async def renew_stream(
         self,
         session_id: str,
         updated_preamble: Optional[str] = None,
+        *,
+        _language_switch: Optional[tuple[str, str]] = None,
     ) -> bool:
         """
         Renews the underlying Amazon Bedrock duplex HTTP/2 EventStream connection
@@ -731,6 +795,7 @@ class AmazonNovaSonicDriver(VoiceDriver):
 
         session_meta = self._active_sessions[session_id]
         stream_lock: Optional[asyncio.Lock] = session_meta.get("stream_lock")
+        requested_generation = session_meta.get("stream_gen", 1)
         renewals_count = session_meta.get("renewals_count", 0) + 1
 
         logger.info(
@@ -738,7 +803,47 @@ class AmazonNovaSonicDriver(VoiceDriver):
             f"for session {session_id}..."
         )
 
+        switch_started = False
+
         async def _do_renewal() -> bool:
+            nonlocal switch_started
+
+            if self._active_sessions.get(session_id) is not session_meta:
+                return False
+
+            if session_meta.get("language_switch_failed"):
+                return False
+            if not _language_switch and session_meta.get("stream_gen", 1) != requested_generation:
+                return False
+
+            renewals_count = session_meta.get("renewals_count", 0) + 1
+
+            if _language_switch:
+                queue = self._session_queues.get(session_id)
+                receiver = session_meta.get("receiver_task")
+
+                if (
+                    not stream_lock
+                    or queue is None
+                    or not queue.empty()
+                    or session_meta.get("lifecycle_phase") != "streaming"
+                    or not session_meta.get("connection")
+                    or session_meta.get("is_in_turn", False)
+                    or (receiver is not None and receiver.done())
+                ):
+                    return False
+
+                if _language_switch == (
+                    session_meta.get("language"),
+                    session_meta.get("voice_id"),
+                ):
+                    return True
+
+                if renewals_count > session_meta.get("max_renewals", 0):
+                    return False
+
+                switch_started = True
+
             session_meta["lifecycle_phase"] = "renewing"
             self._active_live_session_ids.add(session_id)
             # 1. Gracefully close old connection & stop old receiver task
@@ -747,7 +852,41 @@ class AmazonNovaSonicDriver(VoiceDriver):
             prompt_name = session_meta.get("prompt_name", f"prompt_{session_id}")
             audio_content_name = session_meta.get("audio_content_name", f"audio_{session_id}")
 
-            if old_conn:
+            if _language_switch:
+                if old_receiver and not old_receiver.done():
+                    old_receiver.cancel()
+                    await asyncio.wait_for(
+                        asyncio.gather(
+                            old_receiver,
+                            return_exceptions=True,
+                        ),
+                        timeout=5.0,
+                    )
+
+                if old_conn:
+                    try:
+                        for evt in (
+                            BedrockNovaSonicSerializer.serialize_content_end(
+                                prompt_name, audio_content_name
+                            ),
+                            BedrockNovaSonicSerializer.serialize_prompt_end(
+                                prompt_name
+                            ),
+                            BedrockNovaSonicSerializer.serialize_session_end(),
+                        ):
+                            await asyncio.wait_for(
+                                old_conn.send_event(evt),
+                                timeout=3.0,
+                            )
+                    finally:
+                        await asyncio.wait_for(
+                            old_conn.close(),
+                            timeout=5.0,
+                        )
+
+                session_meta["connection"] = None
+
+            elif old_conn:
                 try:
                     await old_conn.send_event(
                         BedrockNovaSonicSerializer.serialize_content_end(prompt_name, audio_content_name)
@@ -781,7 +920,8 @@ class AmazonNovaSonicDriver(VoiceDriver):
                         preamble_to_use = session_meta.get("preamble")
                 else:
                     preamble_to_use = session_meta.get("preamble")
-            session_meta["preamble"] = preamble_to_use
+            if not _language_switch:
+                session_meta["preamble"] = preamble_to_use
 
             # 3. Fresh UUID identifiers for new Bedrock stream
             new_prompt_name = str(uuid.uuid4())
@@ -813,6 +953,13 @@ class AmazonNovaSonicDriver(VoiceDriver):
             session_meta["connection"] = new_conn
 
             # 5. Launch listener for new stream
+            if _language_switch:
+                session_meta["stream_gen"] = (
+                    session_meta.get("stream_gen", 1) + 1
+                )
+                session_meta["audio_block_seq"] = 0
+                session_meta["resample_state"] = None
+
             new_receiver = asyncio.create_task(self._listen_stream(session_id, new_conn))
             session_meta["receiver_task"] = new_receiver
 
@@ -837,7 +984,14 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     0.04,
                 )
                 # promptStart with declared tools
-                voice_id_to_use = session_meta.get("voice_id", getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew"))
+                voice_id_to_use = (
+                    _language_switch[1]
+                    if _language_switch
+                    else session_meta.get(
+                        "voice_id",
+                        getattr(settings, "NOVA_SONIC_VOICE_ID", "matthew"),
+                    )
+                )
                 await _send_renewal_event(
                     BedrockNovaSonicSerializer.serialize_prompt_start(
                         prompt_name=new_prompt_name,
@@ -885,7 +1039,22 @@ class AmazonNovaSonicDriver(VoiceDriver):
                     "contentStart(AUDIO_USER)",
                     0.0,
                 )
+                if _language_switch:
+                    await asyncio.sleep(0)
+
+                    if (
+                        new_receiver.done()
+                        or session_meta.get("lifecycle_phase") != "renewing"
+                        or self._active_sessions.get(session_id) is not session_meta
+                    ):
+                        raise RuntimeError(
+                            "Provider stream did not remain active"
+                        )
+
             except Exception as hs_err:
+                if _language_switch:
+                    raise
+
                 logger.error(
                     f"[NovaSonicDriver] Handshake failed on renewed stream for session {session_id}: {hs_err}",
                     exc_info=True,
@@ -900,7 +1069,12 @@ class AmazonNovaSonicDriver(VoiceDriver):
 
             now_utc = datetime.now(timezone.utc)
             session_meta["renewals_count"] = renewals_count
-            session_meta["stream_gen"] = session_meta.get("stream_gen", 1) + 1
+            if _language_switch:
+                session_meta["language"], session_meta["voice_id"] = _language_switch
+                session_meta["preamble"] = preamble_to_use
+            else:
+                session_meta["stream_gen"] = session_meta.get("stream_gen", 1) + 1
+
             session_meta["audio_block_seq"] = 0
             session_meta["stream_start_time"] = now_utc
             session_meta["last_audio_input_at"] = now_utc
@@ -913,11 +1087,64 @@ class AmazonNovaSonicDriver(VoiceDriver):
             )
             return True
 
+        async def _guarded_renewal() -> bool:
+            try:
+                success = await _do_renewal()
+
+                if switch_started and not success:
+                    raise RuntimeError("Language stream renewal failed")
+
+                return success
+
+            except (Exception, asyncio.CancelledError) as exc:
+                if not switch_started:
+                    raise
+
+                session_meta["lifecycle_phase"] = "error"
+                session_meta["language_switch_failed"] = True
+
+                conn = session_meta.get("connection")
+                receiver = session_meta.get("receiver_task")
+
+                try:
+                    if receiver and not receiver.done():
+                        receiver.cancel()
+                        await asyncio.wait_for(
+                            asyncio.gather(
+                                receiver,
+                                return_exceptions=True,
+                            ),
+                            timeout=5.0,
+                        )
+
+                    if conn:
+                        await asyncio.wait_for(
+                            conn.close(),
+                            timeout=5.0,
+                        )
+
+                except Exception:
+                    logger.warning(
+                        "Failed to fully close rejected language stream"
+                    )
+
+                finally:
+                    session_meta["connection"] = None
+                    self.release_session(session_id)
+
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+
+                logger.warning(
+                    "Language stream renewal failed; session must reconnect"
+                )
+                return False
+
         if stream_lock:
             async with stream_lock:
-                return await _do_renewal()
-        else:
-            return await _do_renewal()
+                return await _guarded_renewal()
+
+        return await _guarded_renewal()
 
     async def _monitor_stream_renewal(self, session_id: str, stream_interval: float) -> None:
         """
@@ -932,7 +1159,7 @@ class AmazonNovaSonicDriver(VoiceDriver):
         try:
             while session_id in self._active_sessions:
                 session_meta = self._active_sessions.get(session_id)
-                if not session_meta:
+                if not session_meta or session_meta.get("language_switch_failed"):
                     break
                 stream_start = session_meta.get("stream_start_time", session_meta.get("start_time"))
                 if not stream_start:
@@ -972,6 +1199,9 @@ class AmazonNovaSonicDriver(VoiceDriver):
                 if session_id not in self._active_sessions:
                     break
 
+                current_meta = self._active_sessions.get(session_id)
+                if current_meta is not session_meta or current_meta.get("stream_start_time", current_meta.get("start_time")) != stream_start:
+                    continue
                 logger.info(
                     f"[NovaSonicDriver] Stream interval reached ({elapsed_stream:.1f}s >= {stream_interval}s). "
                     f"Triggering automatic stream renewal for session {session_id}..."
@@ -1008,6 +1238,7 @@ class AmazonNovaSonicDriver(VoiceDriver):
                 if not session_meta:
                     break
                 connection: Optional[BedrockStreamConnection] = session_meta.get("connection")
+                generation = session_meta.get("stream_gen", 1)
                 if not connection or session_meta.get("lifecycle_phase") != "streaming":
                     continue
                 last_audio = session_meta.get("last_audio_input_at") or session_meta.get("stream_start_time")
@@ -1025,8 +1256,12 @@ class AmazonNovaSonicDriver(VoiceDriver):
                 try:
                     if stream_lock:
                         async with stream_lock:
+                            if not self._is_current_stream(session_id, session_meta, connection, generation):
+                                continue
                             await connection.send_event(audio_evt)
                     else:
+                        if not self._is_current_stream(session_id, session_meta, connection, generation):
+                            continue
                         await connection.send_event(audio_evt)
                     session_meta["last_audio_input_at"] = datetime.now(timezone.utc)
                     session_meta["last_sent_event"] = "audioInput(keepalive)"

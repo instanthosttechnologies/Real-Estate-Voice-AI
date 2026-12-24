@@ -52,6 +52,7 @@ export interface VoiceClientOptions {
   onAudioQualityChange?: (info: AudioQualityInfo) => void;
   onVoiceQualityWarning?: (warning: { state: AudioQualityState; message: string }) => void;
   language?: string;
+  allowLanguageSwitch?: boolean;
   voiceId?: string;
   echoGracePeriodMs?: number;
   bargeInRmsThreshold?: number;
@@ -69,6 +70,11 @@ export class VoiceClient {
   private isMuted = false;
   private state: VoiceState = "idle";
   private language: string = "en-US";
+  private allowLanguageSwitch = false;
+  private pendingLanguageRequest: string | null = null;
+  private languageRequestSequence = 0;
+  private languagePlaybackGeneration = 0;
+  private languageSwitchTimer: ReturnType<typeof setTimeout> | null = null;
   private voiceId?: string;
 
   private audioQueue: AudioBuffer[] = [];
@@ -190,6 +196,7 @@ export class VoiceClient {
     this.onDriverModeChange = options.onDriverModeChange;
     this.onAudioQualityChange = options.onAudioQualityChange;
     this.onVoiceQualityWarning = options.onVoiceQualityWarning;
+    this.allowLanguageSwitch = options.allowLanguageSwitch === true;
     if (options.language) this.language = options.language;
     if (options.voiceId) this.voiceId = options.voiceId;
     if (typeof options.echoGracePeriodMs === "number") this.echoGracePeriodMs = options.echoGracePeriodMs;
@@ -235,6 +242,7 @@ export class VoiceClient {
   }
 
   private sendKeepaliveSilenceFrame(): void {
+    if (this.pendingLanguageRequest) return;
     if (!this.isConnected || this.driverMode !== "nova_sonic") return;
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const now = Date.now();
@@ -350,21 +358,71 @@ export class VoiceClient {
     return this.lipSyncEngine.update();
   }
 
+  private clearLanguageRequest(): void {
+    if (this.languageSwitchTimer) clearTimeout(this.languageSwitchTimer);
+    this.languageSwitchTimer = null;
+    this.pendingLanguageRequest = null;
+  }
+
+  private acceptLanguageAcknowledgement(msg: any): boolean {
+    if (this.pendingLanguageRequest) {
+      if (msg.request_id !== this.pendingLanguageRequest) {
+        this.stop();
+        this.onSessionNotice?.("Unexpected language acknowledgement. Please reconnect.");
+        return false;
+      }
+
+      this.clearLanguageRequest();
+      return true;
+    }
+
+    return msg.request_id == null;
+  }
+
   public setLanguage(language: string, voiceId?: string): void {
-    this.language = language;
-    if (voiceId) this.voiceId = voiceId;
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(
-        JSON.stringify({
-          type: "set_language",
-          language,
-          voice_id: voiceId,
-        })
-      );
+    if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      this.onSessionNotice?.("Wait until the voice connection is ready.");
+      return;
+    }
+
+    if (
+        this.pendingLanguageRequest ||
+        this.bookingVerificationPending ||
+        !["listening", "offline_preview"].includes(this.state) ||
+        this.isPlaying
+    ) {
+      this.onSessionNotice?.("Wait for the current response or verification to finish before switching language.");
+      return;
+    }
+
+    const requestId = "lang-" + this.startEpoch + "-" + (++this.languageRequestSequence);
+
+    this.pendingLanguageRequest = requestId;
+    this.onSessionNotice?.("Changing conversation language. Please wait.");
+
+    this.languageSwitchTimer = setTimeout(() => {
+      if (this.pendingLanguageRequest !== requestId) return;
+
+      this.stop();
+      this.onSessionNotice?.("Language change timed out. Please reconnect.");
+    }, 90000);
+
+    try {
+      this.ws.send(JSON.stringify({
+        type: "set_language",
+        language,
+        voice_id: voiceId,
+        request_id: requestId,
+      }));
+
+    } catch {
+      this.stop();
+      this.onSessionNotice?.("Language request could not be sent. Please reconnect.");
     }
   }
 
   public selectProperty(projectId: string): void {
+    if (this.pendingLanguageRequest) return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(
         JSON.stringify({
@@ -376,18 +434,21 @@ export class VoiceClient {
   }
 
   public sendBookingVerification(challengeId: string, code: string): boolean {
+    if (this.pendingLanguageRequest) return false;
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !/^\d{6}$/.test(code)) return false;
     this.ws.send(JSON.stringify({ type: "booking_otp", challenge_id: challengeId, code }));
     return true;
   }
 
   public cancelBookingVerification(challengeId: string): boolean {
+    if (this.pendingLanguageRequest) return false;
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify({ type: "booking_otp_cancel", challenge_id: challengeId }));
     return true;
   }
 
   public sendTextMessage(text: string): void {
+    if (this.pendingLanguageRequest) return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(
         JSON.stringify({
@@ -475,6 +536,7 @@ export class VoiceClient {
       console.info(`[VoiceStartDiag] websocket_connected url=${targetUrl}`);
       socket.send(JSON.stringify({
         type: "auth", token: this.accessToken, language: this.language, voice_id: this.voiceId,
+        ...(this.allowLanguageSwitch ? { allow_language_switch: true } : {}),
         ...(this.resumeReadContext ? { resume_read_context: true } : {}),
       }));
     };
@@ -485,7 +547,10 @@ export class VoiceClient {
         return;
       }
       if (typeof Blob !== "undefined" && event.data instanceof Blob) {
+        const generation = this.languagePlaybackGeneration;
         const buf = await event.data.arrayBuffer();
+
+        if (generation !== this.languagePlaybackGeneration) return;
         if (this.ws !== socket || !this.isConnected || this.manualStop || this.sessionCompleted) return;
         this.playAudioChunk(buf);
         return;
@@ -494,6 +559,12 @@ export class VoiceClient {
     };
     socket.onerror = () => {
       if (this.ws !== socket) return;
+
+      if (this.pendingLanguageRequest) {
+        this.stop();
+        this.onError?.("Connection failed during language change. Please reconnect.");
+        return;
+      }
       console.error(`[VoiceStartDiag] websocket_error url=${targetUrl}`);
       // For a negotiated recovery, the close event decides whether transport retry is safe.
       if (this.canRecoverReadContext()) return;
@@ -505,6 +576,8 @@ export class VoiceClient {
     };
     socket.onclose = (event) => {
       if (this.ws !== socket) return;
+
+      const languageSwitchWasPending = Boolean(this.pendingLanguageRequest);
       this.lastWsCloseCode = event.code;
       this.lastWsCloseReason = event.reason || null;
       console.warn(`[VoiceStartDiag] websocket_closed code=${event.code} clean=${event.wasClean}`);
@@ -516,6 +589,13 @@ export class VoiceClient {
         this.bookingVerificationPending = false;
         this.onBookingVerification?.({ type: "booking_otp_result", status: "expired", message: "Connection ended. Check My Property Visits before requesting a new verification." });
       }
+      if (languageSwitchWasPending) {
+        this.resumeReadContext = false;
+        this.setState("error");
+        this.onError?.("Connection ended during language change. Please reconnect.");
+        return;
+      }
+
       if (this.resumeReadContext) {
         this.resumeReadContext = false;
         this.setState("error");
@@ -677,6 +757,9 @@ export class VoiceClient {
         this.lastAudioFrameSentAt = Date.now();
         this.driverMode = String(msg.driver_mode || msg.provider || "").toUpperCase() === "MOCK" || msg.provider === "mock" ? "mock" : "nova_sonic";
         this.onDriverModeChange?.(this.driverMode);
+        this.language = msg.language || this.language;
+        this.voiceId = msg.voice_id || this.voiceId;
+        this.onLanguageChange?.(this.language, this.voiceId);
         if (this.driverMode === "nova_sonic") {
           void this.initializeMicrophone();
           if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
@@ -704,9 +787,33 @@ export class VoiceClient {
         break;
 
       case "language_changed":
+        if (!this.acceptLanguageAcknowledgement(msg)) break;
+
+        if (
+            (msg.language && msg.language !== this.language) ||
+            (msg.voice_id && msg.voice_id !== this.voiceId)
+        ) {
+          this.languagePlaybackGeneration++;
+          this.stopAudioPlayback("language_changed");
+
+          if (this.state === "speaking" || this.state === "thinking") {
+            this.setReadyState();
+          }
+        }
+
         this.language = msg.language || this.language;
         this.voiceId = msg.voice_id || this.voiceId;
         this.onLanguageChange?.(this.language, this.voiceId);
+
+        this.onSessionNotice?.("Language changed. Continue with your next question in the selected language.");
+        break;
+
+      case "language_change_rejected":
+        if (!this.acceptLanguageAcknowledgement(msg)) break;
+
+        if (msg.requires_reconnect === true) this.stop();
+
+        this.onSessionNotice?.(msg.message || "Language change was not accepted.");
         break;
 
       case "booking_otp_required":
@@ -1024,6 +1131,7 @@ export class VoiceClient {
       // Acoustic Echo Suppression: When the robot is speaking, prevent speaker audio from bleeding
       // into the microphone and triggering false Bedrock interruptions. Send silence frames to maintain stream.
       this.processor.onaudioprocess = (e) => {
+        if (this.pendingLanguageRequest) return;
         if (!this.isConnected) return;
         this.lastAudioCaptureAt = Date.now();
         if (this.isMuted || (this.pushToTalkEnabled && !this.pushToTalkActive)) {
@@ -1403,6 +1511,7 @@ export class VoiceClient {
   }
 
   public interrupt() {
+    if (this.pendingLanguageRequest) return;
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.stopAudioPlayback();
       this.ws.send(JSON.stringify({ type: "interrupt" }));
@@ -1440,6 +1549,8 @@ export class VoiceClient {
   }
 
   private teardownAudio() {
+    this.clearLanguageRequest();
+    this.languagePlaybackGeneration++;
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer);
       this.keepaliveTimer = null;

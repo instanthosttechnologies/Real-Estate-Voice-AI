@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
-$expectedRoot = "D:\Brain Magic\RealEstate_Agentic_Voice_AI_Development"
+$expectedRoot = "D:\Brain Magic\RealEstate_Voice_AI_English_Hindi_Development"
 $mutex = $null
 $mutexHeld = $false
 
