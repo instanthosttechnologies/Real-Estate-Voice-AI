@@ -20,6 +20,11 @@ class _Driver:
 
 def test_active_customer_profile_ignores_multilingual_client_switches():
     driver = _Driver()
+    events = []
+
+    async def capture_event(payload):
+        events.append(payload)
+
     orchestrator = VoiceSessionOrchestrator(
         session_id="english-only-test",
         driver=driver,
@@ -28,17 +33,25 @@ def test_active_customer_profile_ignores_multilingual_client_switches():
         voice_id="kiara",
         english_only=True,
     )
+    orchestrator.language_event_callback = capture_event
     assert orchestrator.language == "en-US"
     assert orchestrator.voice_id != "kiara"
 
     async def exercise():
-        await orchestrator.set_language("hi-IN", "kiara")
+        accepted = await orchestrator.set_language("hi-IN", "kiara")
+        assert accepted is False
         orchestrator.is_active = True
         await orchestrator.handle_incoming_text("Please speak in Hindi")
 
     asyncio.run(exercise())
 
     assert orchestrator.language == "en-US"
+    assert orchestrator.voice_id != "kiara"
     assert driver.text_inputs == ["Please speak in Hindi"]
-    assert driver.languages == [("en-US", orchestrator.voice_id)]
+    # V4 refuses the switch before touching the underlying driver and emits a rejection event.
+    assert driver.languages == []
+    import json
+    event = json.loads(events[0]) if isinstance(events[0], str) else events[0]
+    assert event.get("type") == "language_change_rejected"
+    assert event.get("language") == "en-US"
     assert "English-only mode" in orchestrator._build_system_preamble()

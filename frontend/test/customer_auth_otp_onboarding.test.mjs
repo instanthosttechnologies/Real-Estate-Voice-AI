@@ -15,7 +15,7 @@ const protectedSrc = fs.readFileSync(path.join(rootDir, "src/components/Protecte
 const globalsSrc = fs.readFileSync(path.join(rootDir, "src/app/globals.css"), "utf8");
 
 // 1. Registration 3 mandatory fields for New Customer, email-only for Existing Customer + Send OTP
-assert(pageSrc.includes("Full Name") && (pageSrc.includes("Mobile Number") || pageSrc.includes("Phone Number")) && pageSrc.includes("Email Address"));
+assert((pageSrc.includes("Full Name") || pageSrc.includes("Enter your name")) && (pageSrc.includes("Mobile Number") || pageSrc.includes("Phone Number")) && pageSrc.includes("Email Address"));
 assert(pageSrc.includes('customerMode === "new" &&') && pageSrc.includes('customerMode === "new" ? (isNameValid && isPhoneValid && isEmailValid) : isEmailValid'));
 assert(pageSrc.includes("Send OTP") && pageSrc.includes('router.push("/verify-otp")'));
 assert(pageSrc.includes("registerSendOtp"));

@@ -79,7 +79,26 @@ class BookingConfirmationGate:
     NEGATIVE_OR_CHANGE = re.compile(
         r"\b(?:no|not|never|wait|hold on|cancel|stop|change|changed|"
         r"move|reschedule|different|another|instead|think|later|maybe|"
-        r"what if|but|cannot|cant|dont|wont|didnt|wouldnt|shouldnt|couldnt|isnt|arent)\b"
+        r"what if|but|cannot|cant|dont|wont|didnt|wouldnt|shouldnt|couldnt|isnt|arent|"
+        r"nahi|nahin|na|ruko|radd|badlo|badal|alag|dusra|shayad|baad)\b"
+    )
+
+    POSITIVE_HINDI = {
+        "हाँ", "हां", "जी हाँ", "जी हां", "हाँ जी", "हां जी",
+        "पक्का", "बिल्कुल", "कन्फर्म", "कन्फर्म कर दीजिए", "कन्फर्म कर दो",
+        "बुक कर दीजिए", "बुक कर दो", "बुक कीजिए", "ठीक है बुक कर दो",
+        "हाँ बुक कर दीजिए", "हाँ बुक कर दो", "हाँ कन्फर्म कर दीजिए",
+        "हाँ कन्फर्म", "जी हाँ कन्फर्म", "जी हाँ बुक कर दीजिए",
+        "haan", "ha", "ji haan", "haan ji", "pakka", "bilkul",
+        "haan confirm", "haan book kar do", "haan book kar dijiye",
+        "confirm kar do", "confirm kar dijiye", "book kar do", "book kar dijiye",
+        "theek hai book kar do", "ji haan confirm", "ji haan book kar dijiye",
+    }
+
+    NEGATIVE_HINDI_TERMS = (
+        "नहीं", "नही", "ना", "मत", "रुको", "रद्द", "कैंसल",
+        "बदलो", "बदल", "अलग", "दूसरा", "सोचता", "बाद में", "शायद",
+        "लेकिन", "परंतु", "पर ",
     )
 
     def __init__(self):
@@ -474,15 +493,20 @@ class BookingConfirmationGate:
             self.clear()
             return False
 
+        raw_clean = " ".join(re.sub(r"[।.,!?]+", " ", str(text or "").strip().lower()).split())
+        has_hindi_negative = any(term in raw_clean for term in self.NEGATIVE_HINDI_TERMS)
+        hindi_explicit_approval = raw_clean in self.POSITIVE_HINDI
+
         explicit_approval = (
             normalized in self.POSITIVE
             or normalized in {"yes", "yeah", "yep", "sure", "okay", "ok", "confirm", "confirmed"}
             or bool(re.fullmatch(r"(?:yes|yeah|yep|okay|ok|sure)\s+(?:please\s+)?(?:confirm|book(?:\s+it)?)", normalized))
             or bool(re.fullmatch(r"(?:yes|yeah|yep)\s+(?:it is|it s)\s+confirmed", normalized))
             or bool(re.fullmatch(r"(?:go ahead|please|yes please)\s+(?:and\s+)?(?:confirm|book(?:\s+it|\s+this(?:\s+appointment)?)?)", normalized))
+            or hindi_explicit_approval
         )
 
-        if explicit_approval and not self.NEGATIVE_OR_CHANGE.search(normalized) and "?" not in raw_text:
+        if explicit_approval and not self.NEGATIVE_OR_CHANGE.search(normalized) and not has_hindi_negative and "?" not in raw_text:
             self.last_classification = "positive"
             self.last_rejection_reason = None
             self.approved_turn = turn_id
@@ -505,7 +529,7 @@ class BookingConfirmationGate:
             self.last_rejection_reason = "soft_acknowledgement_only"
             return False
 
-        if self.NEGATIVE_OR_CHANGE.search(normalized):
+        if self.NEGATIVE_OR_CHANGE.search(normalized) or has_hindi_negative:
             self.last_classification = "negative_or_change"
             self.last_rejection_reason = "negative_or_change"
             self.mark_cancelled()

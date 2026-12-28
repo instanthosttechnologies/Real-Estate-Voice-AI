@@ -21,7 +21,7 @@ from app.services.agent.dispatcher import dispatch_agent_tool
 from app.services import company_advisor, company_visit_voice, company_gallery_voice, company_search_memory_voice, company_model_voice
 from app.services.voice.booking_confirmation import BookingConfirmationGate
 from app.services.voice.voice_quality import VoiceQualityManager
-from app.services.real_estate.booking_date import INDIA_TIMEZONE, reconcile_model_date_with_utterance, resolve_booking_date
+from app.services.real_estate.booking_date import INDIA_TIMEZONE, reconcile_model_date_with_utterance, resolve_booking_date, resolve_hindi_time_slot
 from app.schemas.agent_tools import AgentToolResponse
 from app.services.voice.base import (
     AudioFormat,
@@ -650,7 +650,9 @@ class VoiceSessionOrchestrator:
                 await send_text(json.dumps({"type": "booking_otp_result", "status": "expired", "message": "No pending verification. Request the visit again."}))
                 return
             try:
-                result = challenge.verify(challenge_id, code, self.customer_id, self.session_id)
+                from app.services.booking_otp import normalize_spoken_otp_digits
+                normalized_code = normalize_spoken_otp_digits(code)
+                result = challenge.verify(challenge_id, normalized_code, self.customer_id, self.session_id)
             except Exception:
                 result = "failed"
                 challenge.used = True
@@ -4266,6 +4268,10 @@ class VoiceSessionOrchestrator:
                                         missing.append(
                                             "visit_date (valid calendar date)"
                                         )
+                                if not call_args.get("visit_time") and (self._latest_date_utterance or self._latest_user_utterance):
+                                    _hi_slot = resolve_hindi_time_slot(self._latest_date_utterance or self._latest_user_utterance)
+                                    if _hi_slot:
+                                        call_args["visit_time"] = _hi_slot
 
                                 proposal_error = None
 

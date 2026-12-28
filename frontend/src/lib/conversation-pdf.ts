@@ -11,6 +11,75 @@ type ConversationPdfInput = {
   fallbackEmail?: string;
 };
 
+export function containsDevanagari(text: string): boolean {
+  return /[\u0900-\u097F]/.test(String(text ?? ""));
+}
+
+const escapeHtml = (raw: string): string =>
+  String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+export function sanitizeConversationText(raw: string, preserveDevanagari = true): string {
+  const cleaned = String(raw ?? "")
+    .replace(/Bearer\s+[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+/gi, "[REDACTED]")
+    .replace(/\beyJ[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\b/g, "[REDACTED]")
+    .replace(/\[(Tool Call Result|BookingDiag|TranscriptDiag|NovaEventDiag|PerfDiag)[^\]]*\]/gi, "")
+    .replace(/[\u2022\u2023\u25E6\u2043\u2219]/g, "-")
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"');
+  if (preserveDevanagari) {
+    return cleaned.replace(/[^\x20-\x7E\r\n\u0900-\u097F\u20B9]/g, "").trim();
+  }
+  return cleaned.replace(/\u20B9/g, "INR ").replace(/[^\x20-\x7E\r\n]/g, "").trim();
+}
+
+export function buildConversationPdfHtml(input: ConversationPdfInput): string {
+  const safeEntries = Array.isArray(input.entries) ? input.entries : [];
+  const messages = safeEntries.filter((entry) => String(entry?.text ?? "").trim().length > 0);
+  if (!messages.length) throw new Error("A conversation transcript is required.");
+  const safeProfile = input.profile && typeof input.profile === "object" ? input.profile : {};
+  const rawDate = input.startedAt instanceof Date && !Number.isNaN(input.startedAt.getTime()) ? input.startedAt : new Date();
+  let formattedDate = "";
+  try {
+    formattedDate = rawDate.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  } catch {
+    formattedDate = rawDate.toISOString();
+  }
+  const rows = messages.map((entry) => {
+    const ts = String(entry?.timestamp || "").trim();
+    const speaker = String(entry?.speaker || (entry?.role === "user" ? "Customer" : "Robot")).trim();
+    const body = sanitizeConversationText(String(entry?.text ?? ""), true);
+    if (!body) return "";
+    const heading = ts ? `${ts} - ${speaker}` : speaker;
+    return `<div class="msg"><div class="speaker">${escapeHtml(heading)}</div><div class="body">${escapeHtml(body)}</div></div>`;
+  }).join("");
+  return `<!doctype html><html lang="hi"><head><meta charset="utf-8"><title>Real Estate Voice Conversation</title>
+<style>
+  @page { size: A4; margin: 15mm; }
+  body { font-family: "Nirmala UI", "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", sans-serif; color: #0f172a; line-height: 1.55; font-size: 10.5pt; }
+  h1 { font-size: 16pt; color: #0f3654; margin: 0 0 8pt; }
+  .meta { font-size: 9.5pt; color: #334155; margin-bottom: 12pt; }
+  .msg { margin-bottom: 10pt; page-break-inside: avoid; }
+  .speaker { font-weight: 700; color: #0f3654; font-size: 10pt; }
+  .body { white-space: pre-wrap; word-wrap: break-word; }
+</style></head><body>
+<h1>Real Estate Voice Conversation</h1>
+<div class="meta">
+  <div>Conversation reference: ${escapeHtml(String(input.sessionId || "Unavailable"))}</div>
+  <div>Conversation date and time: ${escapeHtml(formattedDate)}</div>
+  <div>Customer: ${escapeHtml(String(safeProfile.full_name || safeProfile.fullName || input.fallbackName || "Unavailable"))}</div>
+  <div>Mobile: ${escapeHtml(String(safeProfile.phone || safeProfile.mobile_number || input.fallbackPhone || "Not available in this session"))}</div>
+  <div>Email: ${escapeHtml(String(safeProfile.email || input.fallbackEmail || "Not available in this session"))}</div>
+</div>
+<h2>Complete conversation transcript</h2>
+${rows}
+</body></html>`;
+}
+
 export function buildConversationPdf({
   entries,
   sessionId,

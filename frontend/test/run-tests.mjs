@@ -33,12 +33,18 @@ const suites = [
   path.join(__dirname, "customer_auth_otp_onboarding.test.mjs"),
   path.join(__dirname, "voice_quality_and_ptt.test.mjs"),
   path.join(__dirname, "portals_and_super_owner.test.mjs"),
+  path.join(__dirname, "v4_h01_language_registry.test.mjs"),
+  path.join(__dirname, "v4_h02a_language_control.test.mjs"),
+  path.join(__dirname, "v4_h02b2ws_language_ack.test.mjs"),
 ];
 
 let allPassed = true;
 
 for (const suite of suites) {
-  const result = spawnSync("node", [suite], { stdio: "inherit" });
+  const args = path.basename(suite).startsWith("v4_")
+    ? ["--experimental-strip-types", suite]
+    : [suite];
+  const result = spawnSync("node", args, { stdio: "inherit" });
   if (result.status !== 0) {
     allPassed = false;
   }

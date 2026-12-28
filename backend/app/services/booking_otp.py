@@ -13,6 +13,37 @@ MAX_ATTEMPTS = 5
 _LOCK = threading.Lock()
 _WINDOWS = OrderedDict()
 
+_SPOKEN_OTP_DIGITS = {
+    "0": "0", "०": "0", "zero": "0", "oh": "0", "शून्य": "0", "जीरो": "0", "सिफर": "0", "shunya": "0",
+    "1": "1", "१": "1", "one": "1", "एक": "1", "ek": "1",
+    "2": "2", "२": "2", "two": "2", "दो": "2", "do": "2",
+    "3": "3", "३": "3", "three": "3", "तीन": "3", "teen": "3",
+    "4": "4", "४": "4", "four": "4", "चार": "4", "chaar": "4", "char": "4",
+    "5": "5", "५": "5", "five": "5", "पांच": "5", "पाँच": "5", "paanch": "5", "panch": "5",
+    "6": "6", "६": "6", "six": "6", "छह": "6", "छः": "6", "chhah": "6", "che": "6", "chhe": "6",
+    "7": "7", "७": "7", "seven": "7", "सात": "7", "saat": "7", "sat": "7",
+    "8": "8", "८": "8", "eight": "8", "आठ": "8", "aath": "8", "ath": "8",
+    "9": "9", "९": "9", "nine": "9", "नौ": "9", "nau": "9",
+}
+
+
+def normalize_spoken_otp_digits(text: str) -> str:
+    """Convert spoken English, Hindi (Devanagari), or Hinglish OTP digits to ASCII digits."""
+    raw = str(text or "").strip().lower()
+    raw = raw.translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+    # Handle contiguous ASCII/Devanagari digit strings first
+    compact = re.sub(r"[\s\-,\.।]+", "", raw)
+    if re.fullmatch(r"[0-9]{6}", compact):
+        return compact
+    tokens = re.split(r"[\s\-,\.।]+", raw)
+    digits = []
+    for tok in tokens:
+        if tok in _SPOKEN_OTP_DIGITS:
+            digits.append(_SPOKEN_OTP_DIGITS[tok])
+        elif tok.isdigit():
+            digits.extend(list(tok))
+    return "".join(digits)
+
 def limit_public_request(key, limit, window):
     # Bounded in-process protection; production reverse proxy should also rate-limit public routes.
     now = time.monotonic()
@@ -87,7 +118,13 @@ def issue_challenge(customer_id, name, email, session_id, turn_id, arguments):
     return challenge
 
 def build_site_visit_pdf_bytes(booking: dict) -> bytes:
-    """Build a standalone, verification-code-free Site Visit Confirmation PDF using PyMuPDF."""
+    """Build a standalone, verification-code-free Site Visit Confirmation PDF using PyMuPDF.
+
+    Uses PyMuPDF's HarfBuzz-backed HTML box renderer when Devanagari/non-ASCII text is present
+    so Hindi matras, conjuncts, and mixed English/Hindi text shape properly, while preserving
+    the exact existing English-only layout for pure ASCII bookings.
+    """
+    import html as _html
     import pymupdf
 
     visiting_id = str(booking.get("visiting_id") or "")
@@ -99,13 +136,6 @@ def build_site_visit_pdf_bytes(booking: dict) -> bytes:
     vdate = str(booking.get("visit_date") or "Not recorded")
     vtime = str(booking.get("visit_time") or "Not recorded")
     advisor = str(booking.get("assigned_agent") or booking.get("assigned_agent_name") or "").strip()
-
-    doc = pymupdf.open()
-    page = doc.new_page(width=595, height=842)
-    page.draw_rect(pymupdf.Rect(0, 0, 595, 110), color=(0.06, 0.21, 0.33), fill=(0.06, 0.21, 0.33))
-    page.insert_text((40, 38), "BRAINMAGIC REAL ESTATE AI", fontsize=12, color=(0.75, 0.9, 1.0))
-    page.insert_text((40, 68), "SITE VISIT CONFIRMATION PASS", fontsize=20, color=(1, 1, 1))
-    page.insert_text((40, 92), f"Status: {status}", fontsize=11, color=(0.85, 0.95, 1.0))
 
     lines = [
         ("VISITING ID", visiting_id or "Not recorded"),
@@ -119,18 +149,49 @@ def build_site_visit_pdf_bytes(booking: dict) -> bytes:
     if advisor:
         lines.append(("ASSIGNED ADVISOR", advisor))
 
-    y = 145
-    for label, val in lines:
-        page.insert_text((40, y), label, fontsize=9, color=(0.39, 0.45, 0.55))
-        page.insert_text((40, y + 16), val, fontsize=12, color=(0.06, 0.09, 0.16))
-        y += 42
+    has_devanagari = any(
+        any("\u0900" <= ch <= "\u097f" for ch in val)
+        for _, val in lines
+    ) or any("\u0900" <= ch <= "\u097f" for ch in status)
 
-    page.insert_text(
-        (40, min(790, y + 20)),
-        "Keep this Visiting ID for site visit reference. Verified digital appointment pass.",
-        fontsize=9,
-        color=(0.45, 0.5, 0.58),
-    )
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.draw_rect(pymupdf.Rect(0, 0, 595, 110), color=(0.06, 0.21, 0.33), fill=(0.06, 0.21, 0.33))
+    page.insert_text((40, 38), "BRAINMAGIC REAL ESTATE AI", fontsize=12, color=(0.75, 0.9, 1.0))
+    page.insert_text((40, 68), "SITE VISIT CONFIRMATION PASS", fontsize=20, color=(1, 1, 1))
+    page.insert_text((40, 92), f"Status: {status}" if not has_devanagari else "Status: CONFIRMED", fontsize=11, color=(0.85, 0.95, 1.0))
+
+    if has_devanagari:
+        rows_html = "".join(
+            f'<div style="margin-bottom:14pt;">'
+            f'<div style="font-size:8.5pt;color:#64748b;font-weight:bold;">{_html.escape(label)}</div>'
+            f'<div style="font-size:12pt;color:#0f172a;margin-top:2pt;">{_html.escape(val)}</div>'
+            f'</div>'
+            for label, val in lines
+        )
+        body_html = (
+            '<!doctype html><html><head><meta charset="utf-8">'
+            '<style>body{font-family:"Nirmala UI","Noto Sans Devanagari","Kohinoor Devanagari","Mangal",sans-serif;'
+            'margin:0;padding:0;line-height:1.5;}</style></head><body>'
+            f'{rows_html}'
+            '<div style="margin-top:20pt;font-size:9pt;color:#738094;">'
+            'Keep this Visiting ID for site visit reference. Verified digital appointment pass.</div>'
+            '</body></html>'
+        )
+        page.insert_htmlbox(pymupdf.Rect(40, 132, 555, 800), body_html)
+    else:
+        y = 145
+        for label, val in lines:
+            page.insert_text((40, y), label, fontsize=9, color=(0.39, 0.45, 0.55))
+            page.insert_text((40, y + 16), val, fontsize=12, color=(0.06, 0.09, 0.16))
+            y += 42
+
+        page.insert_text(
+            (40, min(790, y + 20)),
+            "Keep this Visiting ID for site visit reference. Verified digital appointment pass.",
+            fontsize=9,
+            color=(0.45, 0.5, 0.58),
+        )
     pdf_bytes = doc.tobytes()
     doc.close()
     return pdf_bytes

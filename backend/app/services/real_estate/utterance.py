@@ -25,10 +25,13 @@ def normalize_property_terms(text: str) -> str:
         "औद्योगिक": "industrial", "इंडस्ट्रियल": "industrial",
         "चेन्नै": "chennai", "चेन्नई": "chennai",
         "बैंगलोर": "bangalore", "बेंगलुरु": "bangalore", "बंगलौर": "bangalore", "बंगलुरु": "bangalore",
+        "हैदराबाद": "hyderabad", "कोयंबटूर": "coimbatore", "मुंबई": "mumbai", "पुणे": "pune",
+        "दिल्ली": "delhi", "नोएडा": "noida", "कोलकाता": "kolkata", "जयपुर": "jaipur",
         "मुझे": "", "मुझ": "", "चाहिए": "", "दिखाइए": "show", "दिखाइये": "show", "दिखाओ": "show",
         "प्रॉपर्टी": "property", "प्रॉपर्टीज़": "properties", "फ्लैट": "apartment", "अपार्टमेंट": "apartment",
-        "विला": "villa", "बेडरूम": "bedroom", "बीएचके": "bhk",
+        "विला": "villa", "प्लॉट": "plot", "बेडरूम": "bedroom", "बीएचके": "bhk", "ऑप्शन": "option",
         "स्वीमिंग पूल": "swimming pool", "स्विमिंग पूल": "swimming pool", "वाला": "with", "वाली": "with",
+        "जिम": "gym", "पार्किंग": "parking", "क्लबहाउस": "clubhouse", "गार्डन": "garden", "सिक्योरिटी": "security",
         "तस्वीरें": "photos", "तस्वीर": "photo", "फोटो": "photo", "फ़ोटो": "photo", "चित्र": "image",
         "कीमत": "price", "दाम": "price", "लागत": "price", "छूट": "discount", "ऑफर": "offer",
         "विशेषताएं": "features", "विशेषताएँ": "features", "सुविधाएं": "amenities", "सुविधाएँ": "amenities",
@@ -78,6 +81,8 @@ def extract_property_ordinal(text: str) -> Optional[int]:
         1: ("first", "1st", "पहली", "पहला", "पहले", "प्रथम", "pehli", "pahli", "pehla", "pahla"),
         2: ("second", "2nd", "दूसरी", "दूसरा", "दूसरे", "dusri", "doosri", "dusra", "doosra"),
         3: ("third", "3rd", "तीसरी", "तीसरा", "तीसरे", "teesri", "teesra"),
+        4: ("fourth", "4th", "चौथी", "चौथा", "चौथे", "chauthi", "chautha"),
+        5: ("fifth", "5th", "पांचवीं", "पांचवां", "पाँचवीं", "पाँचवां", "panchvi", "paanchvi"),
     }
     for ordinal, terms in ordinal_terms.items():
         for term in terms:

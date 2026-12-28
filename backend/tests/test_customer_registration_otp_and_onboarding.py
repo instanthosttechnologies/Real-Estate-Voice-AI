@@ -420,7 +420,8 @@ def test_prepared_uniqueness_migration_enforces_db_uniqueness_on_isolated_db(tmp
     Base.metadata.create_all(engine)
     engine.dispose()
 
-    script = r"D:\Brain Magic\RealEstate_Agentic_Voice_AI_Development\backend\scripts\prepare_customer_uniqueness_migration.py"
+    from pathlib import Path
+    script = str(Path(__file__).resolve().parents[1] / "scripts" / "prepare_customer_uniqueness_migration.py")
     res = subprocess.run(
         [sys.executable, script, "--db", str(db_file), "--apply"],
         capture_output=True,

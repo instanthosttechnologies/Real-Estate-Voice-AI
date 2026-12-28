@@ -1,7 +1,7 @@
 import csv
 import io
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 import openpyxl
 
@@ -291,7 +291,7 @@ def inspect_dataset_workbook(
     metadata_registry = {
         "filename": filename,
         "file_size_bytes": len(file_bytes),
-        "inspection_timestamp": datetime.utcnow().isoformat(),
+        "inspection_timestamp": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
         "primary_sheet": primary_sheet,
         "total_worksheets": len(sheets_data),
         "total_primary_rows": total_primary_rows,
