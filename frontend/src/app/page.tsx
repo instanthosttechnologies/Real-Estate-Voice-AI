@@ -11,6 +11,9 @@ import {
   validateInternationalPhone,
   type PhoneCountry,
 } from "@/lib/phone-countries";
+const CUSTOMER_OTP_INSTRUCTION =
+  "A 6-digit OTP will be sent to your email. Check your Inbox, Spam or Junk folder. Valid for 4 minutes.";
+
 export default function WelcomePage() {
   const { isLoading, registerSendOtp } = useAuth();
   const router = useRouter();
@@ -564,15 +567,9 @@ export default function WelcomePage() {
                     )}
                   </div>
                 </label>
-                {customerMode === "new" ? (
-                  <p className="bm-otp-info-new">
-                    A 6-digit OTP will be sent to your email. Check your Inbox, Spam or Junk folder. Valid for 4 minutes.
-                  </p>
-                ) : (
-                  <p className="text-xs text-slate-500">
-                    Enter your registered email address to receive a 6-digit OTP and sign in.
-                  </p>
-                )}
+                <p className="bm-otp-info-new">
+                  {CUSTOMER_OTP_INSTRUCTION}
+                </p>
                 <button
                   type="submit"
                   disabled={!isFormValid || submitting}

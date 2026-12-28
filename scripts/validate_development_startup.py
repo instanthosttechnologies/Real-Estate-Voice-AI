@@ -9,7 +9,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_ROOT = PROJECT_ROOT / "backend"
 EXPECTED_EXCEL_NAME = "BrainMagic_RealEstate_Updated.xlsx"
-EXPECTED_EXCEL_SHA256 = "4205f6576d2b92cde4bab9ba96ed14d8484bc8c041d8630b0c17bdb891683d5d"
+# Approved V3/V4 master dataset (200 projects, 1,814 nearby facilities; matches RealEstate_Voice_AI\BrainMagic_RealEstate_Updated.xlsx)
+EXPECTED_EXCEL_SHA256 = "2055f59fbc068626bc5fc86f6ba54d455b35ffd3896c1968a4d4fdb4cbfaf162"
 sys.path.insert(0, str(BACKEND_ROOT))
 
 

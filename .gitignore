@@ -163,4 +163,6 @@ secrets.json
 backups/
 verification/
 artifacts/
+V4_Backups/
+V4_Verification/
 *.sha256
