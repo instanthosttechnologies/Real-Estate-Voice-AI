@@ -34,9 +34,9 @@ from app.models import (
 from app.schemas.ingestion import ConflictResolutionStrategy
 from app.services.ingestion.pipeline import execute_ingestion_batch, execute_rollback
 
-PG_PORT = 5433
-PG_HOST = "127.0.0.1"
-PG_USER = "postgres"
+PG_PORT = int(os.getenv("PG_TEST_PORT", "5433"))
+PG_HOST = os.getenv("PG_TEST_HOST", "127.0.0.1")
+PG_USER = os.getenv("PG_TEST_USER", "postgres")
 PG_URL = f"postgresql+psycopg2://{PG_USER}@{PG_HOST}:{PG_PORT}/realestate_ai"
 PG_DATA_DIR = r"d:\Brain Magic\RealEstate_Agentic_Voice_AI\pg_test_data"
 

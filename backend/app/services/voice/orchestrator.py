@@ -1396,8 +1396,10 @@ class VoiceSessionOrchestrator:
                 f"{grammatical_directive}"
                 f"1. प्रारंभिक अभिवादन (Initial Greeting): हमेशा बातचीत की शुरुआत इस स्वाभाविक वाक्य से करें: '{base_greeting}'\n"
                 "2. संपत्ति प्रकार और स्थान स्पष्टीकरण (Max Two Initial Clarification Questions):\n"
-                "   - यदि ग्राहक कहे 'मुझे प्रॉपर्टी चाहिए' या 'I'm looking for a property', तो तुरंत पूछें:\n"
+                "   - श्रेणी अनुमान (CRITICAL — कभी अनावश्यक प्रश्न न पूछें): यदि ग्राहक ने 'फ्लैट', 'अपार्टमेंट', 'विला', 'घर', 'मकान', 'बेडरूम', 'बीएचके', 'flat', 'apartment', 'villa', 'home', 'house', 'BHK', या 'bedroom' में से कुछ भी बोला है, तो श्रेणी अपने-आप 'आवासीय (residential)' मान लें। ऐसी स्थिति में कभी भी 'क्या आप आवासीय, वाणिज्यिक, या औद्योगिक प्रॉपर्टी देख रहे हैं?' न पूछें और तुरंत 'search_properties' कॉल करें।\n"
+                "   - केवल तभी जब ग्राहक बिल्कुल सामान्य रूप से कहे 'मुझे प्रॉपर्टी चाहिए' या 'I'm looking for a property' (बिना फ्लैट/अपार्टमेंट/विला/BHK/श्रेणी के), तभी पूछें:\n"
                 "     'क्या आप आवासीय (residential), वाणिज्यिक (commercial), या औद्योगिक (industrial) प्रॉपर्टी देख रहे हैं?'\n"
+                "   - अज्ञात मूल्य नियम: यदि किसी शहर में अनुरोधित BHK उपलब्ध हो परंतु उस विशिष्ट BHK की सत्यापित कीमत डेटासेट में उपलब्ध न हो, तो यह न कहें कि प्रॉपर्टी उपलब्ध नहीं है — बल्कि स्पष्ट बताएं कि कॉन्फ़िगरेशन उपलब्ध है पर उसका विशिष्ट मूल्य अभी सत्यापित नहीं है। कभी भी किसी अन्य Featured BHK की कीमत को अनुरोधित BHK की पक्की कीमत न बताएं।\n"
                 "   - इसके बाद ग्राहक से उनका पसंदीदा शहर या क्षेत्र पूछें (जैसे: 'आप किस शहर या इलाके में प्रॉपर्टी देखना पसंद करेंगे?')।\n"
                 "   - उपयोगी परिणाम प्रस्तुत करने से पहले अधिकतम दो आवश्यक स्पष्टीकरण प्रश्न पूछें।\n"
                 "   - खरीदना (buying), किराए पर लेना (renting) और लीज (leasing) को अलग-अलग प्राथमिकताओं के रूप में समझें, और केवल आवश्यकता पड़ने पर ही पूछें।\n"
@@ -1475,6 +1477,7 @@ class VoiceSessionOrchestrator:
                 "   - Understand three major categories: Residential, Commercial, and Industrial.\n"
                 "   - If a customer says 'I'm looking for a property' without naming a category, ask immediately: "
                 "'Are you looking for residential, commercial, or industrial property?', then ask 'Which city or area do you prefer?' when city is missing.\n"
+                "   - Category Inference (CRITICAL): If the customer already mentions flat, apartment, villa, home, house, BHK, bedroom, फ्लैट, अपार्टमेंट, विला, घर, मकान, बेडरूम, or बीएचके, treat the category as RESIDENTIAL immediately and NEVER ask whether they want residential, commercial, or industrial property.\n"
                 "   - RESIDENTIAL: Ask only relevant questions (city, subtype such as apartment/villa/plot, BHK only for apartments/villas—NEVER for plots—budget, locality, status/amenities).\n"
                 "   - COMMERCIAL: Ask only commercial questions (office space/retail space/business centre, city/business location, floor area in sq ft, budget, parking/conference hall/co-working lounge/power backup/fire safety). NEVER ask BHK, bedrooms, or children's play area.\n"
                 "   - INDUSTRIAL: Ask only industrial questions (warehouse/industrial shed/logistics hub/industrial plot, city/industrial zone, floor area in sq ft, truck parking/loading dock/power backup/fire safety). NEVER ask BHK, bedrooms, swimming pool, or family amenities.\n"
@@ -1673,24 +1676,41 @@ class VoiceSessionOrchestrator:
         arguments: Dict[str, Any],
         language: str,
         total_matches: Optional[int] = None,
+        min_eligible_price_inr: Optional[float] = None,
     ) -> str:
         records = list(properties) if arguments.get("show_all") else properties[:3]
         if not records:
             city = str(arguments.get("city") or arguments.get("location_query") or "").strip()
+            max_budget = arguments.get("max_budget")
+            prop_type = str(arguments.get("property_type") or "").strip().lower()
+            min_price_note_en = ""
+            min_price_note_hi = ""
+            if isinstance(min_eligible_price_inr, (int, float)) and min_eligible_price_inr > 0:
+                if min_eligible_price_inr >= 10_000_000:
+                    cr = min_eligible_price_inr / 10_000_000.0
+                    min_price_note_en = f" Eligible options in {city} start around ₹{cr:.2f} crore." if city else f" Eligible options start around ₹{cr:.2f} crore."
+                    min_price_note_hi = f" {city} में उपलब्ध विकल्प लगभग ₹{cr:.2f} करोड़ से शुरू होते हैं।" if city else f" उपलब्ध विकल्प लगभग ₹{cr:.2f} करोड़ से शुरू होते हैं।"
+                else:
+                    lk = min_eligible_price_inr / 100_000.0
+                    min_price_note_en = f" Eligible options in {city} start around ₹{lk:.0f} lakh." if city else f" Eligible options start around ₹{lk:.0f} lakh."
+                    min_price_note_hi = f" {city} में उपलब्ध विकल्प लगभग ₹{lk:.0f} लाख से शुरू होते हैं।" if city else f" उपलब्ध विकल्प लगभग ₹{lk:.0f} लाख से शुरू होते हैं।"
             if language == "hi-IN":
+                if city and max_budget:
+                    return f"मुझे {city} में आपके बजट के अंदर कोई मेल खाती प्रॉपर्टी नहीं मिली।{min_price_note_hi} क्या आप बजट बढ़ाना या कोई दूसरी जगह देखना चाहेंगे?"
                 if city:
                     return f"मुझे {city} में आपकी शर्तों से मेल खाती कोई प्रकाशित प्रॉपर्टी नहीं मिली। क्या आप कोई दूसरी जगह देखना चाहेंगे?"
                 return "मुझे आपकी शर्तों से मेल खाती कोई प्रकाशित प्रॉपर्टी नहीं मिली। क्या आप अपनी पसंद बदलना या कोई शहर चुनना चाहेंगे?"
             if city:
                 constraints = []
-                if arguments.get("max_budget"):
+                if max_budget:
                     constraints.append("budget")
                 if arguments.get("min_carpet_area"):
                     constraints.append("floor area")
                 if arguments.get("required_amenities"):
                     constraints.append("amenities")
                 if constraints:
-                    return f"No matching properties were found in {city} for that {' and '.join(constraints)}. You can relax any of those filters or check another location."
+                    label = f"{prop_type} " if prop_type else ""
+                    return f"No matching {label}properties were found in {city} for that {' and '.join(constraints)}.{min_price_note_en} You can relax any of those filters or check another location."
                 return f"I couldn't find published property matches in {city}. Would you like to try another area?"
             return "I couldn't find published property matches for those preferences. Would you like to adjust your criteria or specify a city?"
 
@@ -3297,6 +3317,22 @@ class VoiceSessionOrchestrator:
                         )
                     elif tool_req.tool_name == "search_properties":
                         active_req = self.session_state.requirements
+                        _search_diag_orig = copy.deepcopy(tool_req.arguments) if settings.ENVIRONMENT != "production" else None
+                        _search_diag_prev = (
+                            {
+                                "city": active_req.preferred_city,
+                                "location": active_req.preferred_location,
+                                "property_type": active_req.property_type,
+                                "property_category": active_req.property_category,
+                                "configuration_type": active_req.configuration_type,
+                                "budget_min": float(active_req.budget_min) if active_req.budget_min is not None else None,
+                                "budget_max": float(active_req.budget_max) if active_req.budget_max is not None else None,
+                                "desired_amenities": list(active_req.desired_amenities or []),
+                                "excluded_amenities": list(active_req.excluded_amenities or []),
+                            }
+                            if settings.ENVIRONMENT != "production"
+                            else None
+                        )
                         last_user = next(
                             (t.lower() for t in reversed(self.transcript_entries) if t.startswith(("User:", "Customer:", "[User]:", "[Customer]:"))),
                             "",
@@ -3324,12 +3360,15 @@ class VoiceSessionOrchestrator:
                             tool_req.arguments.pop("min_budget", None)
 
                         raw_city_pre = str(tool_req.arguments.get("city") or "").strip()
+                        last_search_city_low = str((self.session_state.last_search_criteria or {}).get("city") or "").strip().lower()
                         prev_city_low = (active_req.preferred_city or "").strip().lower()
                         city_switched = bool(
                             raw_city_pre
                             and raw_city_pre.lower() not in {"all", "any", "anywhere", "all cities", "none", "null"}
-                            and prev_city_low
-                            and raw_city_pre.lower() != prev_city_low
+                            and (
+                                (prev_city_low and raw_city_pre.lower() != prev_city_low)
+                                or (last_search_city_low and raw_city_pre.lower() != last_search_city_low)
+                            )
                         )
                         if raw_city_pre and raw_city_pre.lower() not in {"all", "any", "anywhere", "all cities", "none", "null"}:
                             active_req.preferred_city = raw_city_pre
@@ -3431,9 +3470,27 @@ class VoiceSessionOrchestrator:
                                 tool_req.arguments["min_carpet_area"] = active_req.min_area_sqft
                             if not tool_req.arguments.get("max_carpet_area") and active_req.max_area_sqft:
                                 tool_req.arguments["max_carpet_area"] = active_req.max_area_sqft
-                            if not tool_req.arguments.get("property_status") and active_req.property_status:
+                            _status_in_utt = bool(
+                                re.search(
+                                    r"\b(?:ready\s*to\s*move|under\s*construction|new\s*launch|possession)\b|रेडी\s*टू\s*मूव|अंडर\s*कंस्ट्रक्शन",
+                                    f"{current_search_utterance} {last_user}",
+                                    re.IGNORECASE,
+                                )
+                            )
+                            if city_switched and not tool_req.arguments.get("property_status") and not _status_in_utt:
+                                active_req.property_status = None
+                            elif not tool_req.arguments.get("property_status") and active_req.property_status:
                                 tool_req.arguments["property_status"] = active_req.property_status
-                            if not tool_req.arguments.get("furnishing") and active_req.furnishing:
+                            _furn_in_utt = bool(
+                                re.search(
+                                    r"\b(?:semi[\s-]*furnished|un[\s-]*furnished|fully[\s-]*furnished|furnished)\b|सेमी\s*फर्निश्ड|अनफर्निश्ड|फर्निश्ड",
+                                    f"{current_search_utterance} {last_user}",
+                                    re.IGNORECASE,
+                                )
+                            )
+                            if city_switched and not tool_req.arguments.get("furnishing") and not _furn_in_utt:
+                                active_req.furnishing = None
+                            elif not tool_req.arguments.get("furnishing") and active_req.furnishing:
                                 tool_req.arguments["furnishing"] = active_req.furnishing
 
                             effective_cat = str(tool_req.arguments.get("property_category") or active_req.property_category or "").strip().lower()
@@ -3456,29 +3513,100 @@ class VoiceSessionOrchestrator:
                                     tool_req.arguments["property_type"] = active_req.property_type
                                 if active_req.property_category:
                                     tool_req.arguments["property_category"] = active_req.property_category
+                            _orig_has_min_b = (
+                                tool_req.arguments.get("min_budget") is not None
+                                and isinstance(tool_req.arguments.get("min_budget"), (int, float))
+                                and float(tool_req.arguments.get("min_budget")) > 0
+                            )
+                            _has_explicit_budget_arg = (
+                                tool_req.arguments.get("max_budget") is not None
+                                and isinstance(tool_req.arguments.get("max_budget"), (int, float))
+                                and float(tool_req.arguments.get("max_budget")) > 0
+                            )
+                            # Minimum-only replacement (e.g. previous max=1Cr, new search "above 1Cr"):
+                            # never re-inject stale budget_max when min >= max or city switched.
+                            if _orig_has_min_b and not _has_explicit_budget_arg:
+                                if city_switched or (
+                                    active_req.budget_max is not None
+                                    and float(active_req.budget_max) <= float(tool_req.arguments["min_budget"])
+                                ):
+                                    active_req.budget_max = None
+                                    tool_req.arguments.pop("max_budget", None)
+                            _budget_text_src = f"{current_search_utterance} {last_user}"
                             if "budget_max" in active_req.no_preference_fields or (
-                                active_req.budget_max is None and not re.search(r"\b(?:lakh|lac|crore|cr|budget)\b", last_user)
+                                active_req.budget_max is None
+                                and not _has_explicit_budget_arg
+                                and not re.search(
+                                    r"\b(?:lakh|lac|lakhs|lacs|crore|crores|cr|budget)\b|(?:लाख|करोड़|करोड|बजट|रुपये|रुपए|डेढ़|ढाई)",
+                                    _budget_text_src,
+                                    re.IGNORECASE,
+                                )
                             ):
                                 tool_req.arguments.pop("max_budget", None)
-                            elif not tool_req.arguments.get("max_budget") and active_req.budget_max:
+                            elif (
+                                not tool_req.arguments.get("max_budget")
+                                and active_req.budget_max
+                                and not (_orig_has_min_b and not _has_explicit_budget_arg)
+                            ):
                                 tool_req.arguments["max_budget"] = float(active_req.budget_max)
+                            # Prevent stale min_budget carryover creating an impossible/degenerate range (min >= max)
+                            _arg_max_b = tool_req.arguments.get("max_budget")
                             if not tool_req.arguments.get("min_budget") and active_req.budget_min:
-                                tool_req.arguments["min_budget"] = float(active_req.budget_min)
+                                if _arg_max_b is None or float(active_req.budget_min) < float(_arg_max_b):
+                                    tool_req.arguments["min_budget"] = float(active_req.budget_min)
+                                else:
+                                    active_req.budget_min = None
+                            elif tool_req.arguments.get("min_budget") and _arg_max_b is not None:
+                                if float(tool_req.arguments["min_budget"]) > float(_arg_max_b) or (
+                                    _orig_has_min_b
+                                    and not _has_explicit_budget_arg
+                                    and float(tool_req.arguments["min_budget"]) >= float(_arg_max_b)
+                                ):
+                                    if _orig_has_min_b and not _has_explicit_budget_arg:
+                                        tool_req.arguments.pop("max_budget", None)
+                                        active_req.budget_max = None
+                                    else:
+                                        tool_req.arguments.pop("min_budget", None)
+                                        active_req.budget_min = None
                             if active_req.desired_amenities:
                                 tool_req.arguments["required_amenities"] = list(active_req.desired_amenities)
                             else:
                                 raw_amen = tool_req.arguments.get("required_amenities")
                                 if raw_amen:
-                                    # Strip model-hallucinated amenities (e.g. 'Covered Parking') unless explicitly requested in the current utterance
-                                    kept_amen = [
-                                        a for a in (raw_amen if isinstance(raw_amen, list) else [raw_amen])
-                                        if str(a or "").strip().lower() in last_user
-                                    ]
+                                    # Strip model-hallucinated or explicitly dropped/excluded amenities
+                                    _drop_exc_re = re.compile(
+                                        r"\b(?:drop|remove|skip|without|exclude|no\s+need|don'?t\s+need|hata\s+do|hata\s+dijiye|nahi\s+chahiye|nahin\s+chahiye)\b"
+                                        r"|(?:हटा\s*दीजिए|हटा\s*दो|की\s*शर्त\s*हटा|नहीं\s*चाहिए|के\s*बिना)",
+                                        re.IGNORECASE,
+                                    )
+                                    _exc_set = {str(x).strip().lower() for x in (active_req.excluded_amenities or [])}
+                                    kept_amen = []
+                                    for a in (raw_amen if isinstance(raw_amen, list) else [raw_amen]):
+                                        _al = str(a or "").strip().lower()
+                                        if not _al or _al in _exc_set:
+                                            continue
+                                        _pos = last_user.find(_al)
+                                        if _pos == -1:
+                                            continue
+                                        _win = last_user[max(0, _pos - 35): min(len(last_user), _pos + len(_al) + 35)]
+                                        if _drop_exc_re.search(_win):
+                                            continue
+                                        kept_amen.append(a)
                                     if kept_amen:
                                         tool_req.arguments["required_amenities"] = kept_amen
                                     else:
                                         tool_req.arguments.pop("required_amenities", None)
-                            if "furnishing" in active_req.no_preference_fields or not active_req.furnishing or (
+                            # On city switch with explicit min_budget only (e.g. "above 1 crore"), drop stale max_budget
+                            if city_switched and tool_req.arguments.get("min_budget") and not re.search(
+                                r"\b(?:under|below|upto|up\s+to|max|maximum|between|to)\b|के\s*अंदर|से\s*कम|तक|के\s*बीच",
+                                f"{current_search_utterance} {last_user}",
+                                re.IGNORECASE,
+                            ):
+                                tool_req.arguments.pop("max_budget", None)
+                                active_req.budget_max = None
+                            if "furnishing" in active_req.no_preference_fields or (
+                                not active_req.furnishing and not tool_req.arguments.get("furnishing")
+                            ) or (
                                 tool_req.arguments.get("show_all") and "furnish" not in last_user
                             ):
                                 tool_req.arguments.pop("furnishing", None)
@@ -4536,6 +4664,42 @@ class VoiceSessionOrchestrator:
                         tool_resp.data["recommendation_project_ids"] = unique_ids
                         tool_resp.data["unique_project_ids"] = unique_ids
                         tool_resp.data["result_id"] = f"{initiating_turn_id}:{tool_req.tool_use_id}"
+                        if settings.ENVIRONMENT != "production":
+                            _cr = self.session_state.requirements
+                            _diag_payload = {
+                                "session_id": self.session_id,
+                                "turn_id": initiating_turn_id,
+                                "tool_use_id": tool_req.tool_use_id,
+                                "prev_req": _search_diag_prev if "_search_diag_prev" in locals() else None,
+                                "curr_req": {
+                                    "city": _cr.preferred_city,
+                                    "location": _cr.preferred_location,
+                                    "property_type": _cr.property_type,
+                                    "property_category": _cr.property_category,
+                                    "configuration_type": _cr.configuration_type,
+                                    "budget_min": float(_cr.budget_min) if _cr.budget_min is not None else None,
+                                    "budget_max": float(_cr.budget_max) if _cr.budget_max is not None else None,
+                                    "desired_amenities": list(_cr.desired_amenities or []),
+                                    "excluded_amenities": list(_cr.excluded_amenities or []),
+                                },
+                                "orig_args": _search_diag_orig if "_search_diag_orig" in locals() else None,
+                                "effective_args": {
+                                    k: (list(v) if isinstance(v, list) else v)
+                                    for k, v in call_args.items()
+                                    if k in {
+                                        "city", "location_query", "locality", "project_name", "property_type",
+                                        "property_category", "category", "configuration_type",
+                                        "allowed_bhks", "min_budget", "max_budget",
+                                        "required_amenities", "excluded_amenities",
+                                        "nearby_facilities", "property_status", "furnishing",
+                                        "show_all", "limit",
+                                    }
+                                },
+                                "total_matches": tool_resp.data.get("total_matches"),
+                                "returned_ids": unique_ids,
+                                "limit": call_args.get("limit"),
+                            }
+                            logger.warning("[SearchArgsDiag] %s", json.dumps(_diag_payload, ensure_ascii=False, default=str))
                         self.session_state.last_authoritative_response = {
                             "turn_id": initiating_turn_id,
                             "turn_epoch": initiating_epoch,

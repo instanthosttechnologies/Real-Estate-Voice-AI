@@ -853,6 +853,8 @@ class DemoDatasetService:
         Supports both specific property types (Apartment, Villa) and high-level categories (Residential, Commercial, Industrial).
         """
         results: List[Dict[str, Any]] = []
+        featured_bhk_miss_candidates: List[Dict[str, Any]] = []
+        allowed_set = set(int(x) for x in (allowed_bhks or ([bhk] if bhk is not None else [])) if x is not None)
         excluded_ids = {str(pid).strip().upper() for pid in (exclude_project_ids or []) if str(pid).strip()}
         preview_allowed = include_unverified_preview and self._development_preview_enabled()
 
@@ -936,7 +938,22 @@ class DemoDatasetService:
             pconfig_raw = str(proj.get("Configuration") or "").lower()
             combined_type = f"{pcategory} {ptype_raw} {pcatalog_group} {psource_sheet}"
             if property_type:
-                target_type = property_type.lower().strip()
+                _ptype_aliases = {
+                    "flat": "apartment",
+                    "flats": "apartment",
+                    "apartments": "apartment",
+                    "फ्लैट": "apartment",
+                    "अपार्टमेंट": "apartment",
+                    "villas": "villa",
+                    "विला": "villa",
+                    "house": "residential",
+                    "home": "residential",
+                    "homes": "residential",
+                    "घर": "residential",
+                    "मकान": "residential",
+                }
+                raw_target_type = property_type.lower().strip()
+                target_type = _ptype_aliases.get(raw_target_type, raw_target_type)
                 if not self._matches_property_type_filter(target_type, effective_categories, combined_type, pconfig_raw):
                     continue
 
@@ -962,7 +979,7 @@ class DemoDatasetService:
                 if req_furn and req_furn not in cur_furn:
                     continue
 
-            allowed_set = set(int(x) for x in (allowed_bhks or ([bhk] if bhk is not None else [])) if x is not None)
+            _is_featured_bhk_match = True
             if proj.get("is_updated_catalog") and allowed_set:
                 featured_match = re.search(
                     r"\b(\d+)\s*bhk\b",
@@ -970,7 +987,11 @@ class DemoDatasetService:
                     flags=re.IGNORECASE,
                 )
                 if not featured_match or int(featured_match.group(1)) not in allowed_set:
-                    continue
+                    avail_ints = {int(x) for x in (proj.get("Available_BHK_Ints") or []) if x is not None}
+                    if avail_ints & allowed_set:
+                        _is_featured_bhk_match = False
+                    else:
+                        continue
 
             # Check matching demo apartments & configurations for BHK / budget
             apts = self.project_demo_apartments.get(proj_id, [])
@@ -1201,7 +1222,7 @@ class DemoDatasetService:
                 if image.get("Image_Role") and image.get("Image_URL")
             }
             image_metadata = project_image_records[0] if project_image_records else {}
-            results.append({
+            (results if _is_featured_bhk_match else featured_bhk_miss_candidates).append({
                 "project_id": proj_id,
                 "project_name": proj.get("Project_Name"),
                 "record_type": proj.get("Record_Type"),
@@ -1321,6 +1342,8 @@ class DemoDatasetService:
             if len(results) >= limit:
                 break
 
+        if not results and max_budget is None and featured_bhk_miss_candidates:
+            results.extend(featured_bhk_miss_candidates[:limit])
         return results
 
     def format_demo_price_script(self, raw_price_range: Optional[str]) -> str:
