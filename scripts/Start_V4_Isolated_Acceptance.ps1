@@ -16,6 +16,8 @@ $expectedExcelSha = "2055f59fbc068626bc5fc86f6ba54d455b35ffd3896c1968a4d4fdb4cbf
 $dbPath = Join-Path $env:TEMP "bm_v4_acceptance_isolated.sqlite3"
 $otpInbox = Join-Path $env:TEMP "bm_v4_acceptance_mock_otp.json"
 $stateFile = Join-Path $env:TEMP "bm_v4_acceptance_pids.json"
+$feBuildManifest = Join-Path $root "frontend\.next\bm_v4_build_manifest.json"
+$feBuildIdFile = Join-Path $root "frontend\.next\BUILD_ID"
 $beOutLog = Join-Path $env:TEMP "bm_v4_be.out.log"
 $beErrLog = Join-Path $env:TEMP "bm_v4_be.err.log"
 $feOutLog = Join-Path $env:TEMP "bm_v4_fe.out.log"
@@ -78,6 +80,77 @@ function Test-PortBindable([int]$Port, $ExcludedRanges) {
     } catch {
         return $false
     }
+}
+
+function Test-OwnedV4Process([int]$TargetPid, [string]$Role) {
+    if ($TargetPid -le 0) { return $false }
+    try {
+        $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$TargetPid" -ErrorAction SilentlyContinue
+        if (-not $cim -or -not $cim.CommandLine) { return $false }
+        $cmd = [string]$cim.CommandLine
+        if ($Role -eq "backend") {
+            return ($cmd -match "uvicorn\s+app\.main:app") -and ($cmd -match [regex]::Escape($root) -or $cmd -match "127\.0\.0\.1")
+        }
+        if ($Role -eq "frontend") {
+            return ($cmd -match "next\\dist\\bin\\next|next/dist/bin/next") -and ($cmd -match "start") -and ($cmd -match [regex]::Escape($root))
+        }
+        return ($cmd -match [regex]::Escape($root))
+    } catch {
+        return $false
+    }
+}
+
+function Get-FrontendSourceHash {
+    $feRoot = Join-Path $root "frontend"
+    $files = @()
+    foreach ($rel in @("package.json", "package-lock.json", "tsconfig.json", "next.config.ts", "next.config.mjs", "next.config.js")) {
+        $p = Join-Path $feRoot $rel
+        if (Test-Path -LiteralPath $p) { $files += (Get-Item -LiteralPath $p) }
+    }
+    $srcDir = Join-Path $feRoot "src"
+    if (Test-Path -LiteralPath $srcDir) {
+        $files += Get-ChildItem -LiteralPath $srcDir -Recurse -File -ErrorAction SilentlyContinue | Sort-Object FullName
+    }
+    $lines = foreach ($f in ($files | Sort-Object FullName -Unique)) {
+        $relPath = $f.FullName.Substring($feRoot.Length).Replace("\", "/")
+        $fh = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()
+        "${relPath}:${fh}"
+    }
+    $joined = ($lines -join "`n")
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($joined)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return ([System.BitConverter]::ToString($sha.ComputeHash($bytes))).Replace("-", "").ToLower()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-FrontendRebuildReason([int]$TargetBePort, [string]$ApiUrl, [string]$WsUrl, [string]$CurrentSourceHash) {
+    if (-not (Test-Path -LiteralPath $feBuildIdFile)) {
+        return "missing .next/BUILD_ID"
+    }
+    if (-not (Test-Path -LiteralPath $feBuildManifest)) {
+        return "missing .next/bm_v4_build_manifest.json"
+    }
+    try {
+        $manifest = Get-Content -LiteralPath $feBuildManifest -Raw | ConvertFrom-Json
+    } catch {
+        return "unreadable .next/bm_v4_build_manifest.json"
+    }
+    if ([string]$manifest.api_url -ne $ApiUrl) {
+        return "NEXT_PUBLIC_API_URL changed ($($manifest.api_url) -> $ApiUrl)"
+    }
+    if ([string]$manifest.ws_url -ne $WsUrl) {
+        return "NEXT_PUBLIC_WS_URL changed ($($manifest.ws_url) -> $WsUrl)"
+    }
+    if ([int]$manifest.backend_port -ne $TargetBePort) {
+        return "backend port changed ($($manifest.backend_port) -> $TargetBePort)"
+    }
+    if ([string]$manifest.source_hash -ne $CurrentSourceHash) {
+        return "frontend source files changed"
+    }
+    return $null
 }
 
 function Read-State {
@@ -212,18 +285,20 @@ $feProcId = 0
 
 if ($existing -and $existing.Mode -eq $Mode -and $existing.BackendPort) {
     $ep = [int]$existing.BackendPort
-    if ((Get-ListenerPid $ep) -gt 0 -and (Get-HttpStatus "http://127.0.0.1:$ep/api/v1/health") -eq 200) {
+    $elpid = Get-ListenerPid $ep
+    if ($elpid -gt 0 -and (Test-OwnedV4Process $elpid "backend") -and (Get-HttpStatus "http://127.0.0.1:$ep/api/v1/health") -eq 200) {
         $bePort = $ep
-        $beProcId = Get-ListenerPid $ep
+        $beProcId = $elpid
         $startBe = $false
         Write-Host "      [OK] Reusing healthy V4 backend ($Mode) on port $bePort (PID $beProcId)."
     }
 }
 if ($existing -and $existing.Mode -eq $Mode -and $existing.FrontendPort) {
     $fp = [int]$existing.FrontendPort
-    if ((Get-ListenerPid $fp) -gt 0 -and (Get-HttpStatus "http://127.0.0.1:$fp/") -eq 200) {
+    $flpid = Get-ListenerPid $fp
+    if ($flpid -gt 0 -and (Test-OwnedV4Process $flpid "frontend") -and (Get-HttpStatus "http://127.0.0.1:$fp/") -eq 200) {
         $fePort = $fp
-        $feProcId = Get-ListenerPid $fp
+        $feProcId = $flpid
         $startFe = $false
         Write-Host "      [OK] Reusing healthy V4 frontend ($Mode) on port $fePort (PID $feProcId)."
     }
@@ -286,64 +361,100 @@ if ($Mode -eq "Live") {
 
 $beProc = $null
 $feProc = $null
+$stateWritten = $false
 
-if ($startBe) {
-    Write-Host "[6/8] Starting V4 backend on 127.0.0.1:$bePort..."
-    $beProc = Start-Process -FilePath $pythonExe `
-        -ArgumentList @("-u", "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "$bePort", "--log-level", "info") `
-        -WorkingDirectory (Join-Path $root "backend") `
-        -RedirectStandardOutput $beOutLog `
-        -RedirectStandardError $beErrLog `
-        -WindowStyle Hidden -PassThru
-    $beProcId = $beProc.Id
-}
+try {
+    if ($startBe) {
+        Write-Host "[6/8] Starting V4 backend on 127.0.0.1:$bePort..."
+        $beProc = Start-Process -FilePath $pythonExe `
+            -ArgumentList @("-u", "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "$bePort", "--log-level", "info") `
+            -WorkingDirectory (Join-Path $root "backend") `
+            -RedirectStandardOutput $beOutLog `
+            -RedirectStandardError $beErrLog `
+            -WindowStyle Hidden -PassThru
+        $beProcId = $beProc.Id
+    }
 
-if ($startFe) {
-    $builtPortFile = Join-Path $env:TEMP "bm_v4_last_built_be_port.txt"
-    $lastBuiltPort = if (Test-Path -LiteralPath $builtPortFile) { (Get-Content -LiteralPath $builtPortFile -Raw).Trim() } else { "8001" }
-    if (-not $SkipRebuild -and $lastBuiltPort -ne "$bePort") {
-        Write-Host "[7/8] Rebuilding frontend for backend port $bePort..."
-        Push-Location (Join-Path $root "frontend")
-        try {
-            npm run build | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Frontend rebuild failed for port $bePort." }
-            "$bePort" | Set-Content -LiteralPath $builtPortFile -Encoding UTF8
-        } finally {
-            Pop-Location
+    if ($startFe) {
+        $currentSourceHash = Get-FrontendSourceHash
+        $rebuildReason = Get-FrontendRebuildReason -TargetBePort $bePort -ApiUrl $env:NEXT_PUBLIC_API_URL -WsUrl $env:NEXT_PUBLIC_WS_URL -CurrentSourceHash $currentSourceHash
+        if (-not $SkipRebuild -and $rebuildReason) {
+            Write-Host "[7/8] Rebuilding frontend ($rebuildReason)..."
+            Push-Location (Join-Path $root "frontend")
+            try {
+                npm run build | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw "Frontend rebuild failed for port $bePort ($rebuildReason)." }
+                @{
+                    api_url = $env:NEXT_PUBLIC_API_URL
+                    ws_url = $env:NEXT_PUBLIC_WS_URL
+                    backend_port = $bePort
+                    source_hash = $currentSourceHash
+                    built_at = (Get-Date).ToString("o")
+                } | ConvertTo-Json | Set-Content -LiteralPath $feBuildManifest -Encoding UTF8
+            } finally {
+                Pop-Location
+            }
+        } elseif ($rebuildReason) {
+            Write-Host "[7/8] [WARN] -SkipRebuild specified despite stale build ($rebuildReason)."
+        } else {
+            Write-Host "[7/8] [OK] Reusing up-to-date frontend build for API=$($env:NEXT_PUBLIC_API_URL)."
         }
+        Write-Host "[7/8] Starting V4 frontend on 127.0.0.1:$fePort (API -> $bePort)..."
+        $feProc = Start-Process -FilePath "node.exe" `
+            -ArgumentList @("`"$nextCli`"", "start", "--hostname", "127.0.0.1", "--port", "$fePort") `
+            -WorkingDirectory (Join-Path $root "frontend") `
+            -RedirectStandardOutput $feOutLog `
+            -RedirectStandardError $feErrLog `
+            -WindowStyle Hidden -PassThru
+        $feProcId = $feProc.Id
     }
-    Write-Host "[7/8] Starting V4 frontend on 127.0.0.1:$fePort (API -> $bePort)..."
-    $feProc = Start-Process -FilePath "node.exe" `
-        -ArgumentList @("`"$nextCli`"", "start", "--hostname", "127.0.0.1", "--port", "$fePort") `
-        -WorkingDirectory (Join-Path $root "frontend") `
-        -RedirectStandardOutput $feOutLog `
-        -RedirectStandardError $feErrLog `
-        -WindowStyle Hidden -PassThru
-    $feProcId = $feProc.Id
+
+    Write-Host "[8/8] Waiting for HTTP 200 readiness (up to 60s)..."
+    $beReady = $false; $feReady = $false
+    for ($i = 0; $i -lt 60; $i++) {
+        if ($startBe -and $beProc -and $beProc.HasExited) {
+            $tail = if (Test-Path -LiteralPath $beErrLog) { (Get-Content -LiteralPath $beErrLog -Tail 15) -join "`n" } else { "(no log)" }
+            throw "Backend exited prematurely. Log:`n$tail"
+        }
+        if ($startFe -and $feProc -and $feProc.HasExited) {
+            $tail = if (Test-Path -LiteralPath $feErrLog) { (Get-Content -LiteralPath $feErrLog -Tail 15) -join "`n" } else { "(no log)" }
+            throw "Frontend exited prematurely. Log:`n$tail"
+        }
+        if (-not $beReady) { $beReady = ((Get-HttpStatus "http://127.0.0.1:$bePort/api/v1/health") -eq 200) }
+        if (-not $feReady) { $feReady = ((Get-HttpStatus "http://127.0.0.1:$fePort/") -eq 200) }
+        if ($beReady -and $feReady) { break }
+        Start-Sleep -Seconds 1
+    }
+
+    if (-not $beReady) { throw "Backend did not return HTTP 200 on port $bePort within 60s. Check log: $beErrLog" }
+    if (-not $feReady) { throw "Frontend did not return HTTP 200 on port $fePort within 60s. Check log: $feErrLog" }
+
+    @{
+        BackendPid = $beProcId
+        FrontendPid = $feProcId
+        BackendPort = $bePort
+        FrontendPort = $fePort
+        Mode = $Mode
+        ApiUrl = $env:NEXT_PUBLIC_API_URL
+        WsUrl = $env:NEXT_PUBLIC_WS_URL
+        StartedAt = (Get-Date).ToString("o")
+    } | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
+    $stateWritten = $true
+} catch {
+    Write-Host "[RECOVERY] Startup failed; cleaning up newly started processes..."
+    if ($startFe -and $feProc -and -not $feProc.HasExited) {
+        Stop-Process -Id $feProc.Id -Force -ErrorAction SilentlyContinue
+        Write-Host "[RECOVERY] Stopped newly started frontend (PID $($feProc.Id))."
+    }
+    if ($startBe -and $beProc -and -not $beProc.HasExited) {
+        Stop-Process -Id $beProc.Id -Force -ErrorAction SilentlyContinue
+        Write-Host "[RECOVERY] Stopped newly started backend (PID $($beProc.Id))."
+    }
+    if ($stateWritten) {
+        Remove-Item -LiteralPath $stateFile -Force -ErrorAction SilentlyContinue
+    }
+    throw
 }
-
-@{ BackendPid = $beProcId; FrontendPid = $feProcId; BackendPort = $bePort; FrontendPort = $fePort; Mode = $Mode; StartedAt = (Get-Date).ToString("o") } |
-    ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding UTF8
-
-Write-Host "[8/8] Waiting for HTTP 200 readiness (up to 60s)..."
-$beReady = $false; $feReady = $false
-for ($i = 0; $i -lt 60; $i++) {
-    if ($startBe -and $beProc -and $beProc.HasExited) {
-        $tail = if (Test-Path -LiteralPath $beErrLog) { (Get-Content -LiteralPath $beErrLog -Tail 15) -join "`n" } else { "(no log)" }
-        throw "Backend exited prematurely. Log:`n$tail"
-    }
-    if ($startFe -and $feProc -and $feProc.HasExited) {
-        $tail = if (Test-Path -LiteralPath $feErrLog) { (Get-Content -LiteralPath $feErrLog -Tail 15) -join "`n" } else { "(no log)" }
-        throw "Frontend exited prematurely. Log:`n$tail"
-    }
-    if (-not $beReady) { $beReady = ((Get-HttpStatus "http://127.0.0.1:$bePort/api/v1/health") -eq 200) }
-    if (-not $feReady) { $feReady = ((Get-HttpStatus "http://127.0.0.1:$fePort/") -eq 200) }
-    if ($beReady -and $feReady) { break }
-    Start-Sleep -Seconds 1
-}
-
-if (-not $beReady) { throw "Backend did not return HTTP 200 on port $bePort within 60s. Check log: $beErrLog" }
-if (-not $feReady) { throw "Frontend did not return HTTP 200 on port $fePort within 60s. Check log: $feErrLog" }
 
 Show-Status
 if (-not $NoBrowser) {

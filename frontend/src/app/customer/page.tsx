@@ -356,15 +356,34 @@ function CustomerPortalSession() {
   }, [session?.fullName]);
 
   useEffect(() => {
-    return () => {
+    const cleanupActiveVoice = () => {
       // React Strict Mode replays effect cleanup in Development. Release session
       // resources here without changing the visible initial/ended UI state.
       if (initWatchdogRef.current) {
         clearTimeout(initWatchdogRef.current);
         initWatchdogRef.current = null;
       }
+      if (voiceQualityWarningTimerRef.current) {
+        clearTimeout(voiceQualityWarningTimerRef.current);
+        voiceQualityWarningTimerRef.current = null;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // ignore speech synthesis cancellation errors
+        }
+      }
       voiceClientRef.current?.stop();
       voiceClientRef.current = null;
+    };
+
+    window.addEventListener("pagehide", cleanupActiveVoice);
+    window.addEventListener("beforeunload", cleanupActiveVoice);
+    return () => {
+      window.removeEventListener("pagehide", cleanupActiveVoice);
+      window.removeEventListener("beforeunload", cleanupActiveVoice);
+      cleanupActiveVoice();
     };
   }, []);
 
@@ -441,31 +460,29 @@ function CustomerPortalSession() {
     setConversationPdfError(null);
     try {
       const profile = await api.customer.getProfile().catch(() => ({} as Record<string, any>));
-      const { buildConversationPdf } = await import("@/lib/conversation-pdf");
-      const doc = buildConversationPdf({
-        entries,
-        sessionId: conversationSessionId,
-        startedAt: conversationStartedAt,
-        profile: profile && typeof profile === "object" ? profile : {},
-        fallbackName: session?.fullName || customerDisplayName,
-        fallbackPhone: session?.phone,
-        fallbackEmail: session?.email,
-      });
+      const safeProfile = profile && typeof profile === "object" ? profile : {};
       const safeReference = (conversationSessionId || "conversation").replace(/[^a-zA-Z0-9_-]/g, "_");
       const filename = `conversation-${safeReference}.pdf`;
-      try {
-        doc.save(filename);
-      } catch {
-        const blob = doc.output("blob");
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      const startedAtIso =
+        conversationStartedAt instanceof Date && !Number.isNaN(conversationStartedAt.getTime())
+          ? conversationStartedAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
+          : null;
+      const blob = await api.customer.downloadConversationPdfBlob({
+        entries,
+        session_id: conversationSessionId,
+        started_at: startedAtIso,
+        customer_name: safeProfile.full_name || safeProfile.fullName || session?.fullName || customerDisplayName,
+        customer_phone: safeProfile.phone || safeProfile.mobile_number || session?.phone || null,
+        customer_email: safeProfile.email || session?.email || null,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       const errorName = err instanceof Error ? err.name : typeof err;
       const errorMessage = err instanceof Error ? err.message : "unknown_pdf_error";
@@ -543,7 +560,7 @@ function CustomerPortalSession() {
       sessionId,
       accessToken: validToken,
       language: activeLangConfig.wsLanguage,
-      allowLanguageSwitch: true,
+      allowLanguageSwitch: false,
       onLanguageChange: (language) => setSelectedLanguage(resolveAppLanguage(language).locale),
       voiceId: activeLangConfig.defaultVoiceId,
       echoGracePeriodMs: 400,
@@ -580,6 +597,13 @@ function CustomerPortalSession() {
         setPushToTalkActive(info.pushToTalkActive);
       },
       onVoiceQualityWarning: ({ state, message }) => {
+        if (!voiceClientRef.current || voiceClientRef.current.getIsMuted()) {
+          return;
+        }
+        const activeState = voiceClientRef.current.getState();
+        if (activeState === "completed" || activeState === "idle" || activeState === "error") {
+          return;
+        }
         setAudioQualityState(state);
         setVoiceQualityWarning(message);
         if (voiceQualityWarningTimerRef.current) {
@@ -588,10 +612,11 @@ function CustomerPortalSession() {
         voiceQualityWarningTimerRef.current = setTimeout(() => {
           setVoiceQualityWarning(null);
         }, 7000);
-        if (typeof window !== "undefined" && "speechSynthesis" in window && voiceClientRef.current?.getState() !== "speaking") {
+        if (typeof window !== "undefined" && "speechSynthesis" in window && activeState !== "speaking") {
           try {
             window.speechSynthesis.cancel();
             const utt = new SpeechSynthesisUtterance(message);
+            utt.lang = activeLangConfig.locale;
             utt.rate = 1.0;
             window.speechSynthesis.speak(utt);
           } catch {
@@ -648,7 +673,14 @@ function CustomerPortalSession() {
         }
         setErrorMessage(err);
         setRobotState("ERROR");
-        if (err.includes("1008") || err.toLowerCase().includes("authentication") || err.toLowerCase().includes("expired")) {
+        // Only clear customer authentication on genuine token rejection — NEVER on
+        // generic WS 1008 policy/recovery/session errors during normal voice stop/switch.
+        const errLow = err.toLowerCase();
+        const isGenuineTokenFailure =
+          errLow.includes("invalid or expired authentication token") ||
+          errLow.includes("invalid customer session") ||
+          errLow.includes("missing authentication token");
+        if (isGenuineTokenFailure) {
           clearStoredSession();
         }
       },
@@ -931,6 +963,17 @@ function CustomerPortalSession() {
       clearTimeout(initWatchdogRef.current);
       initWatchdogRef.current = null;
     }
+    if (voiceQualityWarningTimerRef.current) {
+      clearTimeout(voiceQualityWarningTimerRef.current);
+      voiceQualityWarningTimerRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speech synthesis cancellation errors
+      }
+    }
     voiceClientRef.current?.stop();
     voiceClientRef.current = null;
     setVoiceState("idle");
@@ -966,6 +1009,16 @@ function CustomerPortalSession() {
     if (voiceClientRef.current) {
       const muted = voiceClientRef.current.toggleMute();
       setIsMuted(muted);
+      if (muted) {
+        if (voiceQualityWarningTimerRef.current) {
+          clearTimeout(voiceQualityWarningTimerRef.current);
+          voiceQualityWarningTimerRef.current = null;
+        }
+        setVoiceQualityWarning(null);
+        setRobotState("IDLE");
+      } else if (voiceState === "listening" || voiceState === "interrupted") {
+        setRobotState("LISTENING");
+      }
     }
   };
 

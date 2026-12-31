@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import React, { useState } from "react";
+import { api } from "@/lib/api";
 
 export interface VisitorPassData {
   id?: string;
@@ -62,87 +63,18 @@ export function VisitorPass({
     setError("");
 
     try {
-      const { jsPDF } = await import("jspdf");
-
-      const doc = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
-
-      doc.setProperties({
-        title: `Visitor Pass - ${visitingId}`,
-        subject: "Property Site Visit Appointment",
-        author: "BrainMagic Real Estate AI",
-      });
-
-      doc.setFillColor(15, 53, 85);
-      doc.rect(0, 0, 210, 48, "F");
-
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(12);
-      doc.text("BRAINMAGIC REAL ESTATE AI", 15, 13);
-
-      doc.setFontSize(24);
-      doc.text("DIGITAL VISITOR PASS", 15, 26);
-
-      doc.setFontSize(11);
-      doc.text(
-        `Appointment status: ${status.toUpperCase()}`,
-        15,
-        38
-      );
-
-      doc.setTextColor(30, 41, 59);
-      doc.setFontSize(10);
-      doc.text("VISITING ID", 15, 60);
-
-      doc.setFontSize(19);
-      doc.setFont("helvetica", "bold");
-      doc.text(visitingId, 15, 70);
-
-      doc.setDrawColor(203, 213, 225);
-      doc.line(15, 77, 195, 77);
-
-      let y = 87;
-
-      for (const [label, value] of fields) {
-        doc.setFontSize(9);
-        doc.setFont("helvetica", "normal");
-
-        const lines = doc.splitTextToSize(value, 175);
-        const height = 10 + lines.length * 5;
-
-        if (y + height > 270) {
-          doc.addPage();
-          y = 20;
-        }
-
-        doc.setTextColor(100, 116, 139);
-        doc.text(label.toUpperCase(), 15, y);
-
-        doc.setTextColor(15, 23, 42);
-        doc.setFontSize(11);
-        doc.text(lines, 15, y + 6);
-
-        y += height;
-      }
-
-      if (y > 265) {
-        doc.addPage();
-        y = 20;
-      }
-
-      doc.setFontSize(9);
-      doc.setTextColor(100, 116, 139);
-      doc.text(
-        "Development demo appointment - not a real-world admission pass.",
-        15,
-        y + 4
-      );
-
       const safeId = visitingId.replace(/[^a-zA-Z0-9_-]/g, "_");
-      doc.save(`Visitor_Pass_${safeId}.pdf`);
+      const blob = booking.id
+        ? await api.customer.downloadAppointmentPdfBlob(booking.id)
+        : await api.customer.downloadSiteVisitPdfBlob(booking);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Visitor_Pass_${safeId}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       setError("Unable to generate the PDF. Please try again.");
     } finally {

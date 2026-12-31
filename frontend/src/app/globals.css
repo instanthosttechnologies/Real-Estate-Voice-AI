@@ -28,7 +28,7 @@ body {
 }
 * { box-sizing: border-box; }
 .bm-estate-world { min-height: 100vh; position: relative; isolation:isolate; overflow-x: clip; color: var(--bm-navy); font-family: Arial, "Segoe UI", ui-sans-serif, system-ui, sans-serif; background-color: #c9eafb; background-image: linear-gradient(rgba(236,248,255,.10),rgba(229,246,255,.08)), url('/design/estate-scenery-background.webp'); background-position: center center, center center; background-size: cover, cover; background-repeat:no-repeat; }
-.bm-estate-world::after { content:""; position:absolute; inset:auto -12% 0; height:180px; pointer-events:none; background:radial-gradient(ellipse at 45% 12%, rgba(255,255,255,.55),transparent 62%); }
+.bm-estate-world::after { content:""; position:absolute; inset:auto 0 0; height:180px; pointer-events:none; background:radial-gradient(ellipse at 45% 12%, rgba(255,255,255,.55),transparent 62%); }
 .bm-estate-world button:focus-visible,.bm-estate-world a:focus-visible,.bm-navbar button:focus-visible,.bm-navbar a:focus-visible { outline: 3px solid #047cb4; outline-offset: 3px; }
 .bm-estate-world button:disabled { cursor: not-allowed; }
 

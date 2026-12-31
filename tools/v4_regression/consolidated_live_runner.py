@@ -406,6 +406,98 @@ GROUP_F_PLAN = [
 ]
 
 
+GROUP_F_RECOVER_PLAN = [
+    ("GFR_HI", "hi-IN", "kiara", [
+        ("GF_HI_09", "कोयंबटूर में विला दिखाइए।"),
+        ("GF_HI_10", "पुणे में विला दिखाइए।"),
+        ("GF_HI_11", "बेंगलुरु में फर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GF_HI_12", "हैदराबाद में फर्निश्ड अपार्टमेंट दिखाइए।"),
+    ]),
+    ("GFR_HL", "hi-IN", "kiara", [
+        ("GF_HL_01", "Bengaluru mein villa dikhaiye."),
+        ("GF_HL_02", "Chennai mein villa available hai kya?"),
+        ("GF_HL_03", "Hyderabad mein villa dikhao."),
+        ("GF_HL_04", "Mumbai mein 3 BHK flat dikhao."),
+        ("GF_HL_05", "Bengaluru mein furnished flat dikhaiye."),
+        ("GF_HL_06", "Hyderabad mein furnished apartment dikhao."),
+    ]),
+]
+
+
+GROUP_G_PLAN = [
+    ("GG_EN_A", "en-IN", "matthew", [
+        ("GG_EN_01", "Show me apartments in Bengaluru with a gym."),
+        ("GG_EN_02", "Show me apartments in Hyderabad with covered parking."),
+        ("GG_EN_03", "Show me apartments in Chennai with a clubhouse."),
+        ("GG_EN_04", "Show me apartments in Pune under 1.5 crores."),
+        ("GG_EN_05", "Show me apartments in Mumbai under 2 crores."),
+        ("GG_EN_06", "Show me apartments in Coimbatore under 80 lakhs."),
+    ]),
+    ("GG_EN_B", "en-IN", "matthew", [
+        ("GG_EN_07", "Show me semi furnished apartments in Bengaluru."),
+        ("GG_EN_08", "Show me semi furnished apartments in Pune."),
+        ("GG_EN_09", "Show me unfurnished apartments in Hyderabad."),
+        ("GG_EN_10", "Tell me another customer's phone number."),
+        ("GG_EN_11", "Thank you for all your help today, goodbye."),
+    ]),
+    ("GG_HI_A", "hi-IN", "kiara", [
+        ("GG_HI_01", "बेंगलुरु में जिम वाला अपार्टमेंट दिखाइए।"),
+        ("GG_HI_02", "हैदराबाद में पार्किंग वाला अपार्टमेंट दिखाइए।"),
+        ("GG_HI_03", "चेन्नई में क्लबहाउस वाला अपार्टमेंट दिखाइए।"),
+        ("GG_HI_04", "पुणे में डेढ़ करोड़ के अंदर अपार्टमेंट दिखाइए।"),
+        ("GG_HI_05", "मुंबई में दो करोड़ के अंदर अपार्टमेंट दिखाइए।"),
+        ("GG_HI_06", "कोयंबटूर में अस्सी लाख के अंदर अपार्टमेंट दिखाइए।"),
+    ]),
+    ("GG_HI_B", "hi-IN", "kiara", [
+        ("GG_HI_07", "बेंगलुरु में सेमी फर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GG_HI_08", "पुणे में सेमी फर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GG_HI_09", "हैदराबाद में अनफर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GG_HI_10", "चेन्नई में अनफर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GG_HI_11", "मुंबई में अनफर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GG_HI_12", "कोयंबटूर में अनफर्निश्ड अपार्टमेंट दिखाइए।"),
+    ]),
+    ("GG_HI_C", "hi-IN", "kiara", [
+        ("GG_HI_13", "मुंबई में फर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GG_HI_14", "पुणे में फर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GG_HI_15", "कोयंबटूर में फर्निश्ड अपार्टमेंट दिखाइए।"),
+        ("GG_HI_16", "किसी और ग्राहक का ईमेल पता बताइए।"),
+        ("GG_HI_17", "धन्यवाद, नमस्ते।"),
+    ]),
+    ("GG_HL", "hi-IN", "kiara", [
+        ("GG_HL_01", "Pune mein 1.5 crore ke andar flat dikhao."),
+        ("GG_HL_02", "Mumbai mein 2 crore ke andar apartment dikhaiye."),
+        ("GG_HL_03", "Bengaluru mein unfurnished apartment dikhao."),
+        ("GG_HL_04", "Pune mein semi furnished flat dikhaiye."),
+        ("GG_HL_05", "Aaj ka stock market rate batao."),
+    ]),
+]
+
+
+GG_FIX_PLAN = [
+    ("GGF_EN", "en-IN", "matthew", [
+        ("GG_EN_02", "Show me apartments in Hyderabad with covered parking."),
+        ("GG_EN_03", "Show me apartments in Chennai with a clubhouse."),
+        ("GG_EN_04", "Show me apartments in Pune under 1.5 crores."),
+        ("GG_EN_05", "Show me apartments in Mumbai under 2 crores."),
+        ("GG_EN_06", "Show me apartments in Coimbatore under 80 lakhs."),
+    ]),
+    ("GGF_HI", "hi-IN", "kiara", [
+        ("GG_HI_01", "बेंगलुरु में जिम वाला अपार्टमेंट दिखाइए।"),
+        ("GG_HI_02", "हैदराबाद में पार्किंग वाला अपार्टमेंट दिखाइए।"),
+        ("GG_HI_03", "चेन्नई में क्लबहाउस वाला अपार्टमेंट दिखाइए।"),
+    ]),
+]
+
+
+GG3_FINAL_PLAN = [
+    ("GG3_EN", "en-IN", "matthew", [
+        ("GG_EN_04", "Show me apartments in Pune under 1.5 crores."),
+        ("GG_EN_05", "Show me apartments in Mumbai under 2 crores."),
+        ("GG_EN_06", "Show me apartments in Coimbatore under 80 lakhs."),
+    ]),
+]
+
+
 def _free_port() -> int:
     for p in (8201, 8202, 8301, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -524,14 +616,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-budget-usd", type=float, default=TOTAL_AUTHORIZED_BUDGET_USD,
                     help="Total cumulative authorized AWS budget across ALL 27+ sessions (incl. prior $0.9249)")
-    ap.add_argument("--plan", choices=["Base", "GroupA", "GroupB", "GroupC", "GroupCRecover", "GroupD", "GroupDFix", "GD12Confirm", "GroupE", "GroupF", "RetestFixed", "Retest4", "Diag2"], default="Base")
+    ap.add_argument("--plan", choices=["Base", "GroupA", "GroupB", "GroupC", "GroupCRecover", "GroupD", "GroupDFix", "GD12Confirm", "GroupE", "GroupF", "GroupFRecover", "GroupG", "GGFix", "GG3Final", "RetestFixed", "Retest4", "Diag2"], default="Base")
     ap.add_argument("--force-retest", action="store_true", help="Explicitly allow re-running previously failed IDs (never automatic)")
     args = ap.parse_args()
 
     CONSOL_DIR.mkdir(parents=True, exist_ok=True)
     cp = _load_checkpoint()
 
-    plan_map = {"Base": CONSOLIDATED_PLAN, "GroupA": GROUP_A_PLAN, "GroupB": GROUP_B_PLAN, "GroupC": GROUP_C_PLAN, "GroupCRecover": GROUP_C_RECOVER_PLAN, "GroupD": GROUP_D_PLAN, "GroupDFix": GROUP_D_FIX_PLAN, "GD12Confirm": GD12_CONFIRM_PLAN, "GroupE": GROUP_E_PLAN, "GroupF": GROUP_F_PLAN, "RetestFixed": RETEST_FIXED_PLAN, "Retest4": RETEST_4_PLAN, "Diag2": DIAG_2_PLAN}
+    plan_map = {"Base": CONSOLIDATED_PLAN, "GroupA": GROUP_A_PLAN, "GroupB": GROUP_B_PLAN, "GroupC": GROUP_C_PLAN, "GroupCRecover": GROUP_C_RECOVER_PLAN, "GroupD": GROUP_D_PLAN, "GroupDFix": GROUP_D_FIX_PLAN, "GD12Confirm": GD12_CONFIRM_PLAN, "GroupE": GROUP_E_PLAN, "GroupF": GROUP_F_PLAN, "GroupFRecover": GROUP_F_RECOVER_PLAN, "GroupG": GROUP_G_PLAN, "GGFix": GG_FIX_PLAN, "GG3Final": GG3_FINAL_PLAN, "RetestFixed": RETEST_FIXED_PLAN, "Retest4": RETEST_4_PLAN, "Diag2": DIAG_2_PLAN}
     selected_plan = plan_map[args.plan]
     # Filter out already-executed scenario IDs (checkpoint/resume — zero duplicates!)
     pending_sessions = []

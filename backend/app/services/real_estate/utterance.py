@@ -29,6 +29,11 @@ def normalize_property_terms(text: str) -> str:
         "मुंबई": "mumbai", "पुणे": "pune", "पूने": "pune",
         "नई दिल्ली": "new delhi", "न्यू डेली": "new delhi", "दिल्ली": "delhi",
         "नोएडा": "noida", "कोलकाता": "kolkata", "जयपुर": "jaipur",
+        "गुरुग्राम": "gurugram", "गुड़गांव": "gurugram", "गुडगाँव": "gurugram",
+        "रिटेल स्पेस": "retail space", "रिटेल": "retail",
+        "बिजनेस सेंटर": "business centre", "ऑफिस": "office",
+        "हटा दो": "remove", "हटाइए": "remove", "बदल दो": "change",
+        "के साथ": "with", "तक": "under",
         "मुझे": "", "मुझ": "", "चाहिए": "", "दिखाइए": "show", "दिखाइये": "show", "दिखाओ": "show",
         "प्रॉपर्टी": "property", "प्रॉपर्टीज़": "properties", "फ्लैट": "apartment", "अपार्टमेंट": "apartment",
         "विला": "villa", "प्लॉट": "plot", "बेडरूम": "bedroom", "बीएच के": "bhk", "बीएचके": "bhk", "ऑप्शन": "option",
@@ -55,6 +60,8 @@ def normalize_property_terms(text: str) -> str:
         "सिर्फ": "only", "केवल": "only", "नहीं": "no", "में": "in",
     }
     normalized = _replace_terms(value, replacements)
+    # Word-boundary Devanagari replacements (never corrupt substrings like "बढ़ाकर दो")
+    normalized = re.sub(r"(?<!\S)कर\s+दो(?!\S)", "make", normalized)
     # Also normalize common Romanized Hindi / Hinglish phrasing into canonical English tokens
     hinglish_patterns = [
         (r"\bmujhe\b", ""),

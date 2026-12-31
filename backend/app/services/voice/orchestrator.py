@@ -1659,7 +1659,9 @@ class VoiceSessionOrchestrator:
                 "- Site Visit Requests: Never invent visiting hours, dates, availability, or confirmation. Ask for the customer's preferred date and time; state that the request is unconfirmed unless a verified schedule and saved booking are explicitly returned. "
                 "A simulated or unsaved booking must be clearly described as not saved and not confirmed.\n"
                 + (
-                    "- English-only mode: Speak and transcribe in English. Do not switch languages automatically.\n"
+                    "- English-only mode: Speak and transcribe in English. Do not switch languages automatically. "
+                    "If the customer speaks Hindi or requests Hindi during this English session, do NOT say you can only speak English; "
+                    "instead politely say: 'Please end this conversation, select Hindi from the language selector at the top, and start a new conversation.'\n"
                     if self.english_only
                     else "- Language Continuity: Reply in the customer's current language (English, Hindi, or Hinglish) and honor explicit language requests.\n"
                 )
@@ -3568,12 +3570,29 @@ class VoiceSessionOrchestrator:
                                     else:
                                         tool_req.arguments.pop("min_budget", None)
                                         active_req.budget_min = None
+                            # On city_switched, do not carry over stale desired_amenities from the previous city
+                            # unless the customer explicitly mentions them in the current utterance.
+                            from app.services.real_estate.utterance import normalize_property_terms as _norm_pt
+                            _norm_amen_src = _norm_pt(f"{current_search_utterance} {last_user}")
+                            _orig_req_amen = tool_req.arguments.get("required_amenities")
+                            _is_new_search_no_amen = bool(
+                                not _orig_req_amen
+                                and re.search(r"\b(?:show\s+me|find\s+me|looking\s+for|search\s+for)\b|दिखाइए|दिखाओ|dikhao|dikhaiye", _norm_amen_src, re.IGNORECASE)
+                                and not re.search(r"\b(?:gym|pool|swimming|parking|clubhouse|garden|security|lift|backup)\b|जिम|पूल|पार्किंग|क्लबहाउस|गार्डन|सिक्योरिटी", _norm_amen_src, re.IGNORECASE)
+                                and not re.search(r"\b(?:keep|same|still|also|too)\b|भी|वही", _norm_amen_src, re.IGNORECASE)
+                            )
+                            if city_switched or _is_new_search_no_amen:
+                                if _orig_req_amen:
+                                    active_req.desired_amenities = list(_orig_req_amen) if isinstance(_orig_req_amen, list) else [_orig_req_amen]
+                                else:
+                                    active_req.desired_amenities = []
                             if active_req.desired_amenities:
                                 tool_req.arguments["required_amenities"] = list(active_req.desired_amenities)
                             else:
                                 raw_amen = tool_req.arguments.get("required_amenities")
                                 if raw_amen:
                                     # Strip model-hallucinated or explicitly dropped/excluded amenities
+                                    # Normalize Devanagari/Hinglish terms so "जिम"/"पार्किंग"/"क्लबहाउस" match!
                                     _drop_exc_re = re.compile(
                                         r"\b(?:drop|remove|skip|without|exclude|no\s+need|don'?t\s+need|hata\s+do|hata\s+dijiye|nahi\s+chahiye|nahin\s+chahiye)\b"
                                         r"|(?:हटा\s*दीजिए|हटा\s*दो|की\s*शर्त\s*हटा|नहीं\s*चाहिए|के\s*बिना)",
@@ -3585,10 +3604,10 @@ class VoiceSessionOrchestrator:
                                         _al = str(a or "").strip().lower()
                                         if not _al or _al in _exc_set:
                                             continue
-                                        _pos = last_user.find(_al)
+                                        _pos = _norm_amen_src.find(_al)
                                         if _pos == -1:
                                             continue
-                                        _win = last_user[max(0, _pos - 35): min(len(last_user), _pos + len(_al) + 35)]
+                                        _win = _norm_amen_src[max(0, _pos - 35): min(len(_norm_amen_src), _pos + len(_al) + 35)]
                                         if _drop_exc_re.search(_win):
                                             continue
                                         kept_amen.append(a)

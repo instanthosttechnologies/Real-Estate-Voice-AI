@@ -997,6 +997,48 @@ export const api = {
       if (!res.ok) throw new Error("Failed to load my property visits");
       return res.json();
     },
+
+    async downloadConversationPdfBlob(payload: {
+      entries: any[];
+      session_id?: string | null;
+      started_at?: string | null;
+      customer_name?: string | null;
+      customer_phone?: string | null;
+      customer_email?: string | null;
+    }): Promise<Blob> {
+      const res = await fetchWithAuth("/customer/pdf/conversation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to generate conversation PDF" }));
+        throw new Error(err.detail || "Failed to generate conversation PDF");
+      }
+      return res.blob();
+    },
+
+    async downloadSiteVisitPdfBlob(booking: Record<string, any>): Promise<Blob> {
+      const res = await fetchWithAuth("/customer/pdf/site-visit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(booking),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to generate site visit PDF" }));
+        throw new Error(err.detail || "Failed to generate site visit PDF");
+      }
+      return res.blob();
+    },
+
+    async downloadAppointmentPdfBlob(appointmentId: string): Promise<Blob> {
+      const res = await fetchWithAuth(`/customer/appointments/${encodeURIComponent(appointmentId)}/pdf`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: "Failed to generate appointment PDF" }));
+        throw new Error(err.detail || "Failed to generate appointment PDF");
+      }
+      return res.blob();
+    },
   },
 
   superOwner: {

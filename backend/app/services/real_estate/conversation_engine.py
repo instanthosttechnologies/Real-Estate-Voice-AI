@@ -231,7 +231,12 @@ def extract_multi_attribute_requirements(
     """Extract category, subtype, city, locality, BHK, budget, area, status, furnishing,
     and amenities from a customer utterance and update session_state.requirements in place."""
     raw = str(text or "").strip()
-    low = raw.lower()
+    if any("\u0900" <= ch <= "\u097F" for ch in raw):
+        from app.services.real_estate.utterance import normalize_property_terms
+
+        low = normalize_property_terms(raw).lower()
+    else:
+        low = raw.lower()
     req = session_state.requirements
     before_dump = req.model_dump() if hasattr(req, "model_dump") else {}
     result: Dict[str, Any] = {
@@ -556,9 +561,14 @@ def extract_multi_attribute_requirements(
         elif re.search(r"\bunfurnished\b", low):
             req.furnishing = "Unfurnished"
             _mark_unique(result["updated_fields"], "furnishing")
+        elif re.search(r"\bfurnished\b", low):
+            req.furnishing = "Furnished"
+            _mark_unique(result["updated_fields"], "furnishing")
 
-    # 7. Amenities add, remove & exclude
+    # 7. Amenities add, remove & exclude (supports both SVO "remove pool" and Hindi SOV "pool remove")
     remove_match = re.search(r"\b(?:remove|without|drop|no|exclude)\s+(?:the\s+)?(.+?)(?:\s+requirement|\s+amenity|$)", low)
+    if not remove_match:
+        remove_match = re.search(r"(?:^|[\s,])(swimming\s+pool|gym|clubhouse|parking|garden|security)\s+(?:remove|drop|hatana|hatao)\b", low)
     if remove_match:
         removed_seg = remove_match.group(1)
         is_excl = "exclude" in low

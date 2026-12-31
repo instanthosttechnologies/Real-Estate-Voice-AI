@@ -162,7 +162,9 @@ class VoiceQualityManager:
             )
 
         # 2. Empty, noise markers, or filler-only non-speech
-        alpha_chars = re.sub(r"[^A-Za-z0-9]", "", cleaned)
+        # Preserve Devanagari (\u0900-\u097F) and Indic scripts so pure Hindi utterances
+        # are never misclassified as empty/unclear speech.
+        alpha_chars = re.sub(r"[^A-Za-z0-9\u0900-\u097F]", "", cleaned)
         if (
             not cleaned
             or len(alpha_chars) <= 1

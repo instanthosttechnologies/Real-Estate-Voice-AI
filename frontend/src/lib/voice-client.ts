@@ -260,6 +260,13 @@ export class VoiceClient {
         t.enabled = false;
       });
     }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speech synthesis cancellation errors
+      }
+    }
   }
 
   public unmute(): void {
@@ -845,12 +852,18 @@ export class VoiceClient {
         break;
 
       case "voice_quality":
+        if (this.manualStop || this.isMuted) {
+          break;
+        }
         if (msg.state) {
           this.emitAudioQuality(msg.state as AudioQualityState, 0);
         }
         break;
 
       case "voice_quality_warning":
+        if (this.manualStop || this.isMuted || !this.isConnected) {
+          break;
+        }
         if (msg.state) {
           this.emitAudioQuality(msg.state as AudioQualityState, 0);
         }
